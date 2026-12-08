@@ -10,6 +10,49 @@ function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
 }
 
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function valueOrExisting(body, existing, key) {
+  return hasOwn(body, key) ? body[key] : existing[key];
+}
+
+function withExistingTime(raw, existingRaw) {
+  const next = String(raw || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(next)) return raw;
+  const existing = String(existingRaw || '');
+  const match = existing.match(/\d{4}-\d{2}-\d{2}[ T](\d{2}:\d{2}:\d{2})/);
+  return match ? `${next} ${match[1]}` : raw;
+}
+
+export function buildDongTienUpdate(existing, body = {}) {
+  const ngayGiaoDich = valueOrExisting(body, existing, 'ngay_giao_dich');
+  return {
+    ngay_giao_dich: hasOwn(body, 'ngay_giao_dich')
+      ? withExistingTime(ngayGiaoDich, existing.ngay_giao_dich)
+      : ngayGiaoDich,
+    loai_giao_dich: valueOrExisting(body, existing, 'loai_giao_dich'),
+    chieu_tien: valueOrExisting(body, existing, 'chieu_tien'),
+    tai_khoan_tien_id: valueOrExisting(body, existing, 'tai_khoan_tien_id'),
+    tai_khoan_nhan_id: valueOrExisting(body, existing, 'tai_khoan_nhan_id'),
+    so_tien: valueOrExisting(body, existing, 'so_tien'),
+    doi_tuong_id: valueOrExisting(body, existing, 'doi_tuong_id'),
+    khach_hang_id: valueOrExisting(body, existing, 'khach_hang_id'),
+    nha_cung_cap_id: valueOrExisting(body, existing, 'nha_cung_cap_id'),
+    hop_dong_id: valueOrExisting(body, existing, 'hop_dong_id'),
+    hop_dong_mua_id: valueOrExisting(body, existing, 'hop_dong_mua_id'),
+    hang_muc_thu_chi_id: valueOrExisting(body, existing, 'hang_muc_thu_chi_id'),
+    mo_ta_giao_dich: valueOrExisting(body, existing, 'mo_ta_giao_dich'),
+    so_tai_khoan_doi_ung: valueOrExisting(body, existing, 'so_tai_khoan_doi_ung'),
+    ten_tai_khoan_doi_ung: valueOrExisting(body, existing, 'ten_tai_khoan_doi_ung'),
+    so_du_sau_giao_dich: valueOrExisting(body, existing, 'so_du_sau_giao_dich'),
+    ma_giao_dich_ngan_hang: valueOrExisting(body, existing, 'ma_giao_dich_ngan_hang'),
+    ghi_chu: valueOrExisting(body, existing, 'ghi_chu'),
+    trang_thai: valueOrExisting(body, existing, 'trang_thai'),
+  };
+}
+
 const LIST_SELECT = `
   SELECT dt.*,
     tkt.ten_tai_khoan, tkt.loai_tai_khoan, tkt.ngan_hang,
@@ -224,17 +267,19 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
       const item = items[i] || {};
       const excelRow = item._excelRow || i + 2;
       try {
-        const ngayGD = parseNgayGiaoDich(item.ngay_giao_dich);
-        const ngayHT = parseNgayHachToan(item.ngay_giao_dich);
-        const soTien = Number(item.so_tien) || 0;
-        if (!item.loai_giao_dich || !item.tai_khoan_tien_id || soTien <= 0) {
+        const existing = item.id
+          ? await queryOne('SELECT * FROM dong_tien_moi WHERE id = ?', [item.id])
+          : null;
+        if (item.id && !existing) throw new Error(`Không tìm thấy ID ${item.id}`);
+        const update = existing ? buildDongTienUpdate(existing, item) : item;
+        const ngayGD = parseNgayGiaoDich(update.ngay_giao_dich);
+        const ngayHT = parseNgayHachToan(update.ngay_giao_dich);
+        const soTien = Number(update.so_tien) || 0;
+        if (!update.loai_giao_dich || !update.tai_khoan_tien_id || soTien <= 0) {
           throw new Error('Thiếu loại GD, tài khoản hoặc số tiền');
         }
 
         if (item.id) {
-          const exists = await queryOne('SELECT id FROM dong_tien_moi WHERE id = ?', [item.id]);
-          if (!exists) throw new Error(`Không tìm thấy ID ${item.id}`);
-
           await query(
             `UPDATE dong_tien_moi SET
               ngay_giao_dich=?, ngay_hach_toan=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?,
@@ -245,23 +290,23 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
             [
               ngayGD,
               ngayHT,
-              item.loai_giao_dich,
-              item.chieu_tien || null,
-              item.tai_khoan_tien_id,
-              item.tai_khoan_nhan_id || null,
+              update.loai_giao_dich,
+              update.chieu_tien || null,
+              update.tai_khoan_tien_id,
+              update.tai_khoan_nhan_id || null,
               soTien,
-              item.hang_muc_thu_chi_id || null,
-              item.mo_ta_giao_dich || null,
-              item.khach_hang_id || null,
-              item.nha_cung_cap_id || null,
-              item.hop_dong_id || null,
-              item.hop_dong_mua_id || null,
-              item.so_tai_khoan_doi_ung || null,
-              item.ten_tai_khoan_doi_ung || null,
-              item.so_du_sau_giao_dich ?? null,
-              item.ma_giao_dich_ngan_hang || null,
-              item.ghi_chu || null,
-              item.trang_thai || 'hoan_thanh',
+              update.hang_muc_thu_chi_id || null,
+              update.mo_ta_giao_dich || null,
+              update.khach_hang_id || null,
+              update.nha_cung_cap_id || null,
+              update.hop_dong_id || null,
+              update.hop_dong_mua_id || null,
+              update.so_tai_khoan_doi_ung || null,
+              update.ten_tai_khoan_doi_ung || null,
+              update.so_du_sau_giao_dich ?? null,
+              update.ma_giao_dich_ngan_hang || null,
+              update.ghi_chu || null,
+              update.trang_thai || 'hoan_thanh',
               item.id,
             ]
           );
@@ -314,31 +359,35 @@ router.put('/dong-tien-moi/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
-    const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
-    const ngayHT = parseNgayHachToan(body.ngay_giao_dich);
+    const existing = await queryOne('SELECT * FROM dong_tien_moi WHERE id = ?', [id]);
+    if (!existing) return res.status(404).json({ error: 'Not found' });
+
+    const update = buildDongTienUpdate(existing, body);
+    const ngayGD = parseNgayGiaoDich(update.ngay_giao_dich);
+    const ngayHT = parseNgayHachToan(update.ngay_giao_dich);
     await query(
       `UPDATE dong_tien_moi SET ngay_giao_dich=?, ngay_hach_toan=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?, so_tien=?, doi_tuong_id=?, khach_hang_id=?, nha_cung_cap_id=?, hop_dong_id=?, hop_dong_mua_id=?, hang_muc_thu_chi_id=?, mo_ta_giao_dich=?, so_tai_khoan_doi_ung=?, ten_tai_khoan_doi_ung=?, so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=? WHERE id=?`,
       [
         ngayGD,
         ngayHT,
-        body.loai_giao_dich,
-        body.chieu_tien || null,
-        body.tai_khoan_tien_id,
-        body.tai_khoan_nhan_id || null,
-        Number(body.so_tien) || 0,
-        body.doi_tuong_id || null,
-        body.khach_hang_id || null,
-        body.nha_cung_cap_id || null,
-        body.hop_dong_id || null,
-        body.hop_dong_mua_id || null,
-        body.hang_muc_thu_chi_id || null,
-        body.mo_ta_giao_dich || null,
-        body.so_tai_khoan_doi_ung || null,
-        body.ten_tai_khoan_doi_ung || null,
-        body.so_du_sau_giao_dich ?? null,
-        body.ma_giao_dich_ngan_hang ?? null,
-        body.ghi_chu || null,
-        body.trang_thai || 'hoan_thanh',
+        update.loai_giao_dich,
+        update.chieu_tien || null,
+        update.tai_khoan_tien_id,
+        update.tai_khoan_nhan_id || null,
+        Number(update.so_tien) || 0,
+        update.doi_tuong_id || null,
+        update.khach_hang_id || null,
+        update.nha_cung_cap_id || null,
+        update.hop_dong_id || null,
+        update.hop_dong_mua_id || null,
+        update.hang_muc_thu_chi_id || null,
+        update.mo_ta_giao_dich || null,
+        update.so_tai_khoan_doi_ung || null,
+        update.ten_tai_khoan_doi_ung || null,
+        update.so_du_sau_giao_dich ?? null,
+        update.ma_giao_dich_ngan_hang ?? null,
+        update.ghi_chu || null,
+        update.trang_thai || 'hoan_thanh',
         id,
       ]
     );
