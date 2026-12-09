@@ -22,4 +22,3 @@ export function applyExistingTimeToDateOnly(rawDate, existingDateTime) {
   }
   return rawDate;
 }
-
