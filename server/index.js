@@ -28,6 +28,8 @@ import googleDriveRouter from './routes/google-drive.js';
 import cauHinhRouter from './routes/cau-hinh.js';
 import usersRouter from './routes/users.js';
 import { ensureSchema } from './utils/ensureSchema.js';
+import { requireAuth, requireAdmin } from './middleware/auth.js';
+import { getJwtSecret } from './utils/jwtSecret.js';
 
 dotenv.config();
 
@@ -37,6 +39,10 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
+
+if (isProduction) {
+  getJwtSecret();
+}
 
 app.use(cors());
 app.use(express.json());
@@ -63,7 +69,7 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.get('/api/tables', async (_req, res) => {
+app.get('/api/tables', requireAdmin, async (_req, res) => {
   try {
     const rows = await query(
       `SELECT TABLE_NAME AS table_name
@@ -80,6 +86,8 @@ app.get('/api/tables', async (_req, res) => {
 });
 
 app.use('/api/auth', authRouter);
+app.use('/api', googleDriveRouter);
+app.use('/api', requireAuth);
 app.use('/api', dashboardRouter);
 app.use('/api', khachHangRouter);
 app.use('/api', baoGiaRouter);
@@ -99,7 +107,6 @@ app.use('/api', nhaCungCapRouter);
 app.use('/api', hopDongMuaRouter);
 app.use('/api', dongTienMoiRouter);
 app.use('/api', congNoRouter);
-app.use('/api', googleDriveRouter);
 app.use('/api', cauHinhRouter);
 app.use('/api', usersRouter);
 
