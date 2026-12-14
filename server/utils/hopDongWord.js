@@ -8,9 +8,74 @@ import {
 } from './baoGiaCalc.js';
 import { loadTemplateBuffer } from './loadTemplate.js';
 import { soBangChu } from './soBangChu.js';
-import { buildHopDongChiTietTableXml, injectChiTietTable } from './hopDongTableXml.js';
+import {
+  buildHopDongChiTietTableXml,
+  buildHopDongPidiChiTietTableXml,
+  injectChiTietTable,
+} from './hopDongTableXml.js';
+
+/** Ép Times New Roman cho toàn bộ mẫu Word (document + styles). */
+function forceTimesNewRoman(zip) {
+  const tnrAttrs =
+    'w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"';
+  for (const name of ['word/document.xml', 'word/styles.xml', 'word/header1.xml', 'word/header2.xml', 'word/footer1.xml', 'word/footer2.xml']) {
+    const f = zip.file(name);
+    if (!f) continue;
+    let xml = f.asText();
+    xml = xml.replace(
+      /w:ascii="[^"]*"/g,
+      'w:ascii="Times New Roman"',
+    );
+    xml = xml.replace(
+      /w:hAnsi="[^"]*"/g,
+      'w:hAnsi="Times New Roman"',
+    );
+    xml = xml.replace(
+      /w:cs="[^"]*"/g,
+      'w:cs="Times New Roman"',
+    );
+    xml = xml.replace(
+      /w:eastAsia="[^"]*"/g,
+      'w:eastAsia="Times New Roman"',
+    );
+    // docDefaults đôi khi thiếu eastAsia — đảm bảo rFonts đủ thuộc tính khi có ascii
+    xml = xml.replace(
+      /<w:rFonts([^>]*?)\/>/g,
+      (full, attrs) => {
+        if (/w:ascii=/.test(attrs) && /w:hAnsi=/.test(attrs)) return full;
+        return `<w:rFonts ${tnrAttrs}/>`;
+      },
+    );
+    zip.file(name, xml);
+  }
+}
 
 const MAU_HOP_DONG_KEY = 'mau_hop_dong';
+const MAU_HOP_DONG_PIDI_KEY = 'mau_hop_dong_pidi';
+
+function isPidiCustomer(tenCongTy) {
+  const s = String(tenCongTy || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  return s.includes('pidi');
+}
+
+async function loadHopDongTemplateForCustomer(tenCongTy) {
+  if (isPidiCustomer(tenCongTy)) {
+    try {
+      return await loadTemplateBuffer(MAU_HOP_DONG_PIDI_KEY, {
+        fallbackFile: 'mau_hop_dong_pidi.docx',
+      });
+    } catch (err) {
+      console.warn('Mẫu PIDI chưa có, dùng mẫu mặc định:', err.message);
+    }
+  }
+  return loadTemplateBuffer(MAU_HOP_DONG_KEY, { fallbackFile: 'mau_hop_dong.docx' });
+}
 
 function fmtDate(d) {
   if (!d) return '';
@@ -56,8 +121,6 @@ function parseDateParts(d) {
 }
 
 export async function generateHopDongDocx(hopDongId) {
-  const templateBuffer = await loadTemplateBuffer(MAU_HOP_DONG_KEY, { fallbackFile: 'mau_hop_dong.docx' });
-
   const hd = await queryOne(
     `SELECT hd.*, kh.ten_cong_ty, kh.ma_so_thue, kh.dia_chi, kh.dien_thoai, kh.email,
             kh.nguoi_dai_dien, kh.chuc_vu, kh.tai_khoan_ngan_hang
@@ -68,13 +131,13 @@ export async function generateHopDongDocx(hopDongId) {
   );
   if (!hd) throw new Error(`Không tìm thấy hợp đồng id=${hopDongId}`);
 
+  const templateBuffer = await loadHopDongTemplateForCustomer(hd.ten_cong_ty);
+
   const items = await query(
     'SELECT * FROM hop_dong_chi_tiet WHERE hop_dong_id = ? ORDER BY id',
     [hopDongId],
   );
 
-  const cheDoVC = Number(hd.che_do_van_chuyen ?? 0);
-  const phiVC = Number(hd.phi_van_chuyen || 0);
   const calcItems = items.map((r) => ({
     so_luong: r.so_luong,
     gia_ban_thuc_te: Number(r.gia_hop_dong) || 0,
@@ -89,8 +152,7 @@ export async function generateHopDongDocx(hopDongId) {
   const vat8 = items
     .filter((i) => Number(i.thue_suat) === 8)
     .reduce((s, i) => s + Number(i.so_luong) * (Number(i.gia_hop_dong) || 0) * 0.08, 0);
-  const phiRieng = cheDoVC === 0 ? phiVC : 0;
-  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, phiRieng);
+  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, 0);
   const dateParts = parseDateParts(hd.ngay_hop_dong);
 
   const chiTiet = items.map((item, idx) => {
@@ -109,7 +171,18 @@ export async function generateHopDongDocx(hopDongId) {
   });
 
   const tongBangChu = soBangChu(tongThanhToan);
-  const tableXml = buildHopDongChiTietTableXml(items);
+  const tyLeTamUng = hd.ty_le_tam_ung != null ? Number(hd.ty_le_tam_ung) : 30;
+  const tyLeSafe = Number.isFinite(tyLeTamUng) ? tyLeTamUng : 30;
+  let giaTriTamUng = Number(hd.gia_tri_tam_ung) || 0;
+  if (!giaTriTamUng && tongThanhToan > 0 && tyLeSafe > 0) {
+    giaTriTamUng = Math.round((tongThanhToan * tyLeSafe) / 100);
+  }
+  const giaTriConLai = Math.max(0, tongThanhToan - giaTriTamUng);
+  const tamUngBangChu = soBangChu(giaTriTamUng);
+  const usePidi = isPidiCustomer(hd.ten_cong_ty);
+  const tableXml = usePidi
+    ? buildHopDongPidiChiTietTableXml(items)
+    : buildHopDongChiTietTableXml(items);
 
   const data = {
     // Mẫu Word Phạm Gia (UPPERCASE)
@@ -125,6 +198,10 @@ export async function generateHopDongDocx(hopDongId) {
     CHUC_VU: hd.chuc_vu || '',
     TONG_BANG_CHU: tongBangChu,
     TONG_THANH_TOAN: fmtNum(tongThanhToan),
+    GIA_TRI_TAM_UNG: fmtNum(giaTriTamUng),
+    GIA_TRI_TAM_UNG_BANG_CHU: tamUngBangChu,
+    TY_LE_TAM_UNG: String(tyLeSafe),
+    GIA_TRI_CON_LAI: fmtNum(giaTriConLai),
     // Lowercase (mẫu generic)
     so_hop_dong: hd.so_hop_dong || '',
     ngay_hop_dong: fmtDateHopDongLong(hd.ngay_hop_dong),
@@ -144,13 +221,18 @@ export async function generateHopDongDocx(hopDongId) {
     tong_truoc_vat: fmtNum(tongTruocVAT),
     vat_10: fmtNum(vat10),
     vat_8: fmtNum(vat8),
-    phi_van_chuyen: fmtNum(phiRieng),
+    phi_van_chuyen: fmtNum(0),
     tong_thanh_toan: fmtNum(tongThanhToan),
     tong_bang_chu: tongBangChu,
+    gia_tri_tam_ung: fmtNum(giaTriTamUng),
+    gia_tri_tam_ung_bang_chu: tamUngBangChu,
+    ty_le_tam_ung: String(tyLeSafe),
+    gia_tri_con_lai: fmtNum(giaTriConLai),
     chi_tiet: chiTiet,
   };
 
   const zip = new PizZip(templateBuffer);
+  if (usePidi) forceTimesNewRoman(zip);
   const docFile = zip.file('word/document.xml');
   if (!docFile) throw new Error('Mẫu Word thiếu word/document.xml');
   const patchedXml = injectChiTietTable(docFile.asText(), tableXml);
@@ -174,7 +256,13 @@ export async function generateHopDongDocx(hopDongId) {
     compression: 'DEFLATE',
   });
 
-  const safeSo = (hd.so_hop_dong || `HD${hopDongId}`).replace(/[^\w.-]+/g, '_');
+  // Giữ tiếng Việt (HĐMB...); chỉ bỏ ký tự cấm trên Windows/file system
+  const safeSo = String(hd.so_hop_dong || `HD${hopDongId}`)
+    .normalize('NFC')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '') || `HD${hopDongId}`;
   const fileName = `${safeSo}.docx`;
   return { buffer, fileName };
 }

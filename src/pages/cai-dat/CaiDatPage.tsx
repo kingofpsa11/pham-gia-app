@@ -6,16 +6,9 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
 import Modal from '../../components/ui/Modal';
 import { taiKhoanTienApi, hangMucThuChiApi, cauHinhApi, usersApi } from '../../lib/api';
+import { apiFetch } from '../../lib/apiFetch';
 import { TaiKhoanTien, HangMucThuChi, PhamViTaiKhoan, PhamViHangMuc, LoaiGiaoDich } from '../../types';
 import { Settings, Users, Shield, Key, Trash2, User, FileSpreadsheet, FileText, Upload, CheckCircle, X, HardDrive, Link2, LogOut, Wallet, ListTree, Plus, Pencil, ChevronRight } from 'lucide-react';
-
-function authHeaders(json = false): Record<string, string> {
-  const token = localStorage.getItem('token');
-  const h: Record<string, string> = {};
-  if (token) h.Authorization = `Bearer ${token}`;
-  if (json) h['Content-Type'] = 'application/json';
-  return h;
-}
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -98,9 +91,8 @@ function TemplateUploadCard({
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(`/api/cau-hinh/${configKey}/upload`, {
+      const res = await apiFetch(`/api/cau-hinh/${configKey}/upload`, {
         method: 'POST',
-        headers: authHeaders(),
         body: formData,
       });
       const data = await res.json().catch(() => ({}));
@@ -198,6 +190,8 @@ const DRIVE_ERROR_LABELS: Record<string, string> = {
   invalid_state: 'Phiên kết nối không hợp lệ hoặc đã hết hạn',
   not_configured: 'Server chưa cấu hình Google OAuth (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)',
   server_error: 'Lỗi server khi lưu token Google Drive',
+  insufficient_scope:
+    'Google chưa cấp đủ quyền Drive. Khi màn hình quyền hiện ra, hãy giữ nguyên ô xem và chỉnh sửa tất cả file trên Drive (đừng bỏ chọn).',
 };
 
 function GoogleDriveCard() {
@@ -208,15 +202,10 @@ function GoogleDriveCard() {
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
-  const authHeaders = useCallback(() => {
-    const token = localStorage.getItem('token');
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }, []);
-
   const fetchDriveStatus = useCallback(async () => {
     setLoading(true);
     try {
-      const resp = await fetch('/api/google-drive/status', { headers: authHeaders() });
+      const resp = await apiFetch('/api/google-drive/status');
       if (!resp.ok) throw new Error('Không thể kiểm tra trạng thái');
       const data = await resp.json();
       setConfigured(data.configured !== false);
@@ -227,7 +216,7 @@ function GoogleDriveCard() {
     } finally {
       setLoading(false);
     }
-  }, [authHeaders]);
+  }, []);
 
   useEffect(() => {
     fetchDriveStatus();
@@ -249,9 +238,8 @@ function GoogleDriveCard() {
     setConnecting(true);
     try {
       const appOrigin = window.location.origin;
-      const resp = await fetch(
+      const resp = await apiFetch(
         `/api/google-drive/auth-url?redirect=/cai-dat&app_origin=${encodeURIComponent(appOrigin)}`,
-        { headers: authHeaders() },
       );
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -271,9 +259,8 @@ function GoogleDriveCard() {
   async function handleDisconnect() {
     setDisconnecting(true);
     try {
-      const resp = await fetch('/api/google-drive/disconnect', {
+      const resp = await apiFetch('/api/google-drive/disconnect', {
         method: 'DELETE',
-        headers: authHeaders(),
       });
       if (!resp.ok) throw new Error('Ngắt kết nối thất bại');
       setDriveEmail(null);
@@ -294,7 +281,8 @@ function GoogleDriveCard() {
             <h2 className="text-lg font-semibold text-gray-900">Google Drive</h2>
             <p className="text-xs text-gray-500 mt-0.5">
               Kết nối để tự tạo thư mục hợp đồng theo năm và lưu file xuất ra Drive.
-              Nếu đã kết nối trước đây, hãy ngắt rồi kết nối lại một lần để cấp quyền tạo thư mục.
+              Khi Google hỏi quyền, giữ nguyên ô xem/chỉnh sửa toàn bộ file Drive.
+              Nếu đã kết nối trước đây, hãy ngắt rồi kết nối lại một lần.
             </p>
           </div>
         </div>

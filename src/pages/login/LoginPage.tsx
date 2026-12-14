@@ -2,7 +2,33 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/auth';
 import { useToastStore } from '../../store/toast';
+import { apiFetch } from '../../lib/apiFetch';
 import { Eye, EyeOff } from 'lucide-react';
+
+async function notifyGoogleDriveStatus(
+  addToast: (type: 'success' | 'error' | 'warning' | 'info', message: string) => void,
+) {
+  try {
+    const resp = await apiFetch('/api/google-drive/status');
+    if (!resp.ok) {
+      addToast('warning', 'Không kiểm tra được kết nối Google Drive');
+      return;
+    }
+    const data = await resp.json();
+    if (!data.configured) {
+      addToast('warning', 'Google Drive chưa được cấu hình trên máy chủ');
+      return;
+    }
+    if (data.connected) {
+      const account = data.google_email ? ` (${data.google_email})` : '';
+      addToast('info', `Google Drive đã kết nối${account}`);
+      return;
+    }
+    addToast('warning', 'Chưa kết nối Google Drive — vào Cài đặt để kết nối');
+  } catch {
+    addToast('warning', 'Không kiểm tra được kết nối Google Drive');
+  }
+}
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -23,6 +49,7 @@ export default function LoginPage() {
     try {
       await login(email, password);
       addToast('success', 'Đăng nhập thành công');
+      await notifyGoogleDriveStatus(addToast);
       navigate('/dashboard', { replace: true });
     } catch (err: any) {
       addToast('error', err.message || 'Đăng nhập thất bại');

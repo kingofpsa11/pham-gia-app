@@ -8,9 +8,22 @@ import {
   calcGiaTriGhiNoFromChiTiet,
   enrichPhieuChiTietRows,
   loadHopDongChiTietOrdered,
+  persistRemappedPhieuChiTiet,
 } from '../utils/phieuGiaoHangChiTiet.js';
+import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
+import { toSqlLikePattern } from '../utils/searchLike.js';
+import {
+  applyXuatKhoForPgh,
+  revertTonKhoByRef,
+  dongBoTonKhoTuPhieuGiaoHang,
+} from '../utils/tonKho.js';
 
 const router = Router();
+
+function tonKhoError(res, err, fallback) {
+  if (err?.status) return res.status(err.status).json({ error: err.message });
+  return dbErrorResponse(res, err, fallback);
+}
 
 function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
@@ -80,6 +93,16 @@ async function khachHangIdFromHopDong(hopDongId) {
   return hd?.khach_hang_id ?? null;
 }
 
+/** Đồng bộ tồn kho từ toàn bộ phiếu giao hàng (xuất theo BOM / tên SP). */
+router.post('/phieu-giao-hang/dong-bo-ton-kho', async (_req, res) => {
+  try {
+    const result = await dongBoTonKhoTuPhieuGiaoHang();
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return tonKhoError(res, err, 'Không thể đồng bộ tồn kho từ phiếu giao hàng');
+  }
+});
+
 router.get('/phieu-giao-hang/so-tiep-theo', async (req, res) => {
   try {
     const nam = parseInt(String(req.query.nam || ''), 10) || new Date().getFullYear();
@@ -108,13 +131,13 @@ router.get('/phieu-giao-hang', async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (search) {
+    const like = toSqlLikePattern(search);
+    if (like) {
       conditions.push('(pgh.so_phieu LIKE ? OR pgh.noi_dung LIKE ?)');
-      const s = `%${search}%`;
-      params.push(s, s);
+      params.push(like, like);
     }
     if (khachHangId) {
-      conditions.push('pgh.khach_hang_id = ?');
+      conditions.push('COALESCE(pgh.khach_hang_id, hd.khach_hang_id) = ?');
       params.push(khachHangId);
     }
     if (hopDongId) {
@@ -131,9 +154,14 @@ router.get('/phieu-giao-hang', async (req, res) => {
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const needsHdJoin = !!khachHangId;
 
     const countRow = await queryOne(
-      `SELECT COUNT(*) AS total FROM phieu_giao_hang pgh ${where}`,
+      needsHdJoin
+        ? `SELECT COUNT(*) AS total FROM phieu_giao_hang pgh
+           LEFT JOIN hop_dong hd ON pgh.hop_dong_id = hd.id
+           ${where}`
+        : `SELECT COUNT(*) AS total FROM phieu_giao_hang pgh ${where}`,
       params
     );
     const rows = await query(
@@ -164,6 +192,7 @@ router.get('/phieu-giao-hang/:id', async (req, res) => {
     pgh = await enrichHopDongFromChiTiet(pgh, chiTietRaw);
     const hdRows = await loadHopDongChiTietOrdered(pgh.hop_dong_id);
     const chiTiet = enrichPhieuChiTietRows(chiTietRaw, hdRows);
+    await persistRemappedPhieuChiTiet(chiTiet);
     return res.json({ data: shapePhieuGiaoHang(pgh, chiTiet) });
   } catch (err) {
     return dbErrorResponse(res, err, 'Không thể tải phiếu giao hàng');
@@ -215,10 +244,24 @@ router.post('/phieu-giao-hang', async (req, res) => {
       }
     }
 
+    const savedCt = await query(
+      `SELECT id, hop_dong_chi_tiet_id, so_luong_giao FROM phieu_giao_hang_chi_tiet
+       WHERE phieu_giao_hang_id = ?`,
+      [pghId],
+    );
+    try {
+      await applyXuatKhoForPgh(pghId, savedCt, { allowNegative: true });
+    } catch (tonErr) {
+      await query('DELETE FROM phieu_giao_hang_chi_tiet WHERE phieu_giao_hang_id = ?', [pghId]);
+      await query('DELETE FROM phieu_giao_hang WHERE id = ?', [pghId]);
+      throw tonErr;
+    }
+
+    await syncHopDongTrangThaiGiaoHang(body.hop_dong_id);
     const newRow = await queryOne('SELECT * FROM phieu_giao_hang WHERE id = ?', [pghId]);
     return res.json({ data: newRow });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể tạo phiếu giao hàng');
+    return tonKhoError(res, err, 'Không thể tạo phiếu giao hàng');
   }
 });
 
@@ -226,6 +269,7 @@ router.put('/phieu-giao-hang/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
+    const prev = await queryOne('SELECT hop_dong_id FROM phieu_giao_hang WHERE id = ?', [id]);
     if (!body.hop_dong_id) {
       return res.status(400).json({ error: 'Phiếu giao hàng phải liên kết với hợp đồng' });
     }
@@ -251,6 +295,7 @@ router.put('/phieu-giao-hang/:id', async (req, res) => {
     );
 
     if (body.chi_tiet) {
+      await revertTonKhoByRef('phieu_giao_hang', Number(id));
       await query('DELETE FROM phieu_giao_hang_chi_tiet WHERE phieu_giao_hang_id = ?', [id]);
       for (const ct of body.chi_tiet) {
         await query(
@@ -266,23 +311,36 @@ router.put('/phieu-giao-hang/:id', async (req, res) => {
           ]
         );
       }
+      const savedCt = await query(
+        `SELECT id, hop_dong_chi_tiet_id, so_luong_giao FROM phieu_giao_hang_chi_tiet
+         WHERE phieu_giao_hang_id = ?`,
+        [id],
+      );
+      await applyXuatKhoForPgh(Number(id), savedCt, { allowNegative: true });
     }
 
+    await syncHopDongTrangThaiGiaoHang(body.hop_dong_id);
+    if (prev?.hop_dong_id && Number(prev.hop_dong_id) !== Number(body.hop_dong_id)) {
+      await syncHopDongTrangThaiGiaoHang(prev.hop_dong_id);
+    }
     const updated = await queryOne('SELECT * FROM phieu_giao_hang WHERE id = ?', [id]);
     return res.json({ data: updated });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể cập nhật phiếu giao hàng');
+    return tonKhoError(res, err, 'Không thể cập nhật phiếu giao hàng');
   }
 });
 
 router.delete('/phieu-giao-hang/:id', async (req, res) => {
   try {
     const id = req.params.id;
+    const prev = await queryOne('SELECT hop_dong_id FROM phieu_giao_hang WHERE id = ?', [id]);
+    await revertTonKhoByRef('phieu_giao_hang', Number(id));
     await query('DELETE FROM phieu_giao_hang_chi_tiet WHERE phieu_giao_hang_id = ?', [id]);
     await query('DELETE FROM phieu_giao_hang WHERE id = ?', [id]);
+    await syncHopDongTrangThaiGiaoHang(prev?.hop_dong_id);
     return res.json({ success: true });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể xóa phiếu giao hàng');
+    return tonKhoError(res, err, 'Không thể xóa phiếu giao hàng');
   }
 });
 

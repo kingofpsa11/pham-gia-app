@@ -1,11 +1,27 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { phuLucHopDongApi } from '../../lib/api';
+import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
-import { formatDate, formatNumber, formatVND } from '../../lib/utils';
+import { calcGiaBanGoiY, calcLaiPhanTramTuGiaBan, formatDate, formatNumber, formatPercent, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
-import { ArrowLeft, FileText, Trash2 } from 'lucide-react';
+import NumInput from '../../components/ui/NumInput';
+import VnDateInput from '../../components/ui/VnDateInput';
+import { ArrowLeft, FileText, Pencil, Trash2, X } from 'lucide-react';
 import type { PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
+
+function roundGia1K(value: number): number {
+  return Math.round(value / 1000) * 1000;
+}
+
+function giaHopDongFromBanVaChenh(giaBan: number, chenhPct: number): number {
+  return roundGia1K(calcGiaBanGoiY(giaBan, Number(chenhPct) || 0));
+}
+
+function chenhFromGiaHd(giaHD: number, giaBan: number): number {
+  if (giaBan <= 0) return 0;
+  return Math.round(((Number(giaHD) - giaBan) / giaBan) * 100 * 100) / 100;
+}
 
 export default function PhuLucDetail() {
   const { id, plId } = useParams<{ id: string; plId: string }>();
@@ -16,6 +32,11 @@ export default function PhuLucDetail() {
   const [exporting, setExporting] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draftNgayKy, setDraftNgayKy] = useState('');
+  const [draftLyDo, setDraftLyDo] = useState('');
+  const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
 
   useEffect(() => {
     if (!plId) return;
@@ -41,23 +62,35 @@ export default function PhuLucDetail() {
     if (!pl) return;
     setExporting(true);
     try {
-      const token = localStorage.getItem('token');
-      const resp = await fetch('/api/xuat-phu-luc-word', {
+      const resp = await apiFetch('/api/xuat-phu-luc-word', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: JSON.stringify({ phu_luc_id: pl.id }),
       });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ error: 'Lỗi không xác định' }));
         throw new Error(err.message || err.error || 'Xuất Word thất bại');
       }
+      const contentType = resp.headers.get('Content-Type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await resp.json();
+        if (data.savedToDrive) {
+          addToast('success', 'Đã lưu phụ lục Word vào Drive / Đầu ra');
+          return;
+        }
+        throw new Error(data.message || data.error || 'Xuất Word thất bại');
+      }
+      const driveWarningRaw = resp.headers.get('X-Drive-Warning');
+      const driveWarning = driveWarningRaw ? decodeURIComponent(driveWarningRaw) : '';
       const blob = await resp.blob();
       const cd = resp.headers.get('Content-Disposition') || '';
-      const match = cd.match(/filename="([^"]+)"/);
-      const fileName = match?.[1] || `PLHD_${pl.so_phu_luc}.docx`;
+      const utf8Name = cd.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      let fileName = `PLHD_${pl.so_phu_luc}.docx`;
+      if (utf8Name) {
+        try { fileName = decodeURIComponent(utf8Name); } catch { /* giữ tên mặc định */ }
+      } else {
+        const match = cd.match(/filename="([^"]+)"/);
+        if (match?.[1]) fileName = match[1];
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -65,10 +98,65 @@ export default function PhuLucDetail() {
       a.click();
       URL.revokeObjectURL(url);
       addToast('success', 'Xuất phụ lục Word thành công');
+      if (driveWarning) addToast('error', driveWarning);
     } catch (err: unknown) {
       addToast('error', err instanceof Error ? err.message : 'Không thể xuất Word');
     } finally {
       setExporting(false);
+    }
+  }
+
+  function startEdit() {
+    if (!pl) return;
+    setDraftNgayKy(pl.ngay_ky ? isoToVN(String(pl.ngay_ky).slice(0, 10)) : todayVN());
+    setDraftLyDo(pl.ly_do || '');
+    setDraftLines((pl.chi_tiet || []).map((ct) => ({ ...ct })));
+    setEditing(true);
+  }
+
+  function patchLine(id: number | undefined, patch: Partial<PhuLucHopDongChiTiet>) {
+    setDraftLines((rows) => rows.map((r) => {
+      if (r.id !== id) return r;
+      const next = { ...r, ...patch };
+      const giaBan = Number(next.gia_ban_thuc_te) || 0;
+      if ('gia_hop_dong' in patch && !('chenh_lech_phan_tram' in patch) && !('gia_ban_thuc_te' in patch)) {
+        next.chenh_lech_phan_tram = chenhFromGiaHd(Number(next.gia_hop_dong) || 0, giaBan);
+      } else if ('chenh_lech_phan_tram' in patch || 'gia_ban_thuc_te' in patch) {
+        next.gia_hop_dong = giaHopDongFromBanVaChenh(giaBan, Number(next.chenh_lech_phan_tram) || 0);
+      }
+      return next;
+    }));
+  }
+
+  async function handleSaveEdit() {
+    if (!pl) return;
+    if (draftLines.some((r) => !String(r.ten_san_pham || '').trim())) {
+      addToast('warning', 'Tên sản phẩm không được để trống');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await phuLucHopDongApi.update(pl.id, {
+        ngay_ky: vnToISO(draftNgayKy),
+        ly_do: draftLyDo.trim(),
+        chi_tiet: draftLines.map((r) => ({
+          id: r.id,
+          ten_san_pham: r.ten_san_pham.trim(),
+          don_vi: r.don_vi || '',
+          don_gia_von: Number(r.don_gia_von) || 0,
+          gia_ban_thuc_te: Number(r.gia_ban_thuc_te) || 0,
+          thue_suat: Number(r.thue_suat) || 0,
+          chenh_lech_phan_tram: Number(r.chenh_lech_phan_tram) || 0,
+          gia_hop_dong: Number(r.gia_hop_dong) || 0,
+        })),
+      });
+      setPl(res.data);
+      setEditing(false);
+      addToast('success', 'Đã cập nhật nội dung phụ lục và dòng hàng trên hợp đồng');
+    } catch (err: unknown) {
+      addToast('error', err instanceof Error ? err.message : 'Không thể lưu phụ lục');
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -95,7 +183,7 @@ export default function PhuLucDetail() {
     );
   }
 
-  const chiTiet = pl.chi_tiet || [];
+  const chiTiet = editing ? draftLines : (pl.chi_tiet || []);
   const loaiLabel: Record<string, string> = { tang: 'Tăng', giam: 'Giảm', moi: 'Hàng mới' };
 
   return (
@@ -117,6 +205,22 @@ export default function PhuLucDetail() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
+          {editing ? (
+            <>
+              <button className="btn-primary flex items-center gap-2" onClick={handleSaveEdit} disabled={saving}>
+                {saving ? 'Đang lưu...' : 'Lưu chi tiết'}
+              </button>
+              <button className="btn-secondary flex items-center gap-2" onClick={() => setEditing(false)} disabled={saving}>
+                <X className="w-4 h-4" />
+                Hủy
+              </button>
+            </>
+          ) : (
+            <button className="btn-secondary flex items-center gap-2" onClick={startEdit}>
+              <Pencil className="w-4 h-4" />
+              Sửa chi tiết
+            </button>
+          )}
           <button className="btn-secondary flex items-center gap-2" onClick={handleExport} disabled={exporting}>
             <FileText className="w-4 h-4" />
             {exporting ? 'Đang xuất...' : 'Xuất Word'}
@@ -139,7 +243,11 @@ export default function PhuLucDetail() {
           </div>
           <div>
             <p className="text-xs text-gray-500">Ngày ký</p>
-            <p className="text-sm font-semibold">{formatDate(pl.ngay_ky) || '—'}</p>
+            {editing ? (
+              <VnDateInput value={draftNgayKy} onChange={setDraftNgayKy} />
+            ) : (
+              <p className="text-sm font-semibold">{formatDate(pl.ngay_ky) || '—'}</p>
+            )}
           </div>
           <div>
             <p className="text-xs text-gray-500">Giá trị PL (sau thuế)</p>
@@ -151,10 +259,14 @@ export default function PhuLucDetail() {
             <p className="text-xs text-gray-500">Giá trị HĐ sau PL</p>
             <p className="text-sm font-semibold text-primary-600">{formatVND(pl.gia_tri_hd_sau)}</p>
           </div>
-          {pl.ly_do && (
+          {(editing || pl.ly_do) && (
             <div className="sm:col-span-2 lg:col-span-4">
-              <p className="text-xs text-gray-500">Lý do</p>
-              <p className="text-sm text-gray-800">{pl.ly_do}</p>
+              <p className="text-xs text-gray-500 mb-1">Lý do</p>
+              {editing ? (
+                <input className="input-field w-full" value={draftLyDo} onChange={(e) => setDraftLyDo(e.target.value)} />
+              ) : (
+                <p className="text-sm text-gray-800">{pl.ly_do}</p>
+              )}
             </div>
           )}
         </div>
@@ -162,45 +274,135 @@ export default function PhuLucDetail() {
 
       <div className="card">
         <div className="card-header">
-          <h2 className="text-lg font-semibold">Chi tiết điều chỉnh</h2>
+          <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
         </div>
-        <div className="card-body p-0 overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr>
-                <th className="table-header">Loại</th>
-                <th className="table-header">Sản phẩm</th>
-                <th className="table-header">ĐV</th>
-                <th className="table-header text-right">SL cũ</th>
-                <th className="table-header text-right">SL +/-</th>
-                <th className="table-header text-right">SL mới</th>
-                <th className="table-header text-right">Đơn giá HĐ</th>
-                <th className="table-header text-right">Thuế</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
-              {chiTiet.map((ct) => (
-                <tr key={ct.id}>
-                  <td className="table-cell">
-                    <span className={`text-xs font-semibold ${
-                      ct.loai === 'giam' ? 'text-red-600' : ct.loai === 'moi' ? 'text-blue-700' : 'text-green-700'
-                    }`}>
-                      {loaiLabel[ct.loai] || ct.loai}
-                    </span>
-                  </td>
-                  <td className="table-cell font-medium">{ct.ten_san_pham}</td>
-                  <td className="table-cell text-gray-500">{ct.don_vi}</td>
-                  <td className="table-cell text-right">{formatNumber(ct.so_luong_cu, 2)}</td>
-                  <td className={`table-cell text-right font-semibold ${Number(ct.so_luong_thay_doi) < 0 ? 'text-red-600' : 'text-green-700'}`}>
-                    {Number(ct.so_luong_thay_doi) > 0 ? '+' : ''}{formatNumber(ct.so_luong_thay_doi, 2)}
-                  </td>
-                  <td className="table-cell text-right">{formatNumber(ct.so_luong_moi, 2)}</td>
-                  <td className="table-cell text-right">{formatVND(ct.gia_hop_dong)}</td>
-                  <td className="table-cell text-right">{ct.thue_suat}%</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="card-body p-0">
+          {chiTiet.length === 0 ? (
+            <p className="px-6 py-4 text-sm text-gray-500">Chưa có sản phẩm nào</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr>
+                    <th className="table-header">Tên sản phẩm</th>
+                    <th className="table-header">Đơn vị</th>
+                    <th className="table-header text-right">Số lượng</th>
+                    <th className="table-header text-right">Đơn giá vốn</th>
+                    <th className="table-header text-right">Giá bán thực tế</th>
+                    <th className="table-header text-right">Lãi (%)</th>
+                    <th className="table-header text-right">Thuế (%)</th>
+                    <th className="table-header text-right">Chênh lệch (%)</th>
+                    <th className="table-header text-right">Giá hợp đồng</th>
+                    <th className="table-header text-right">Thành tiền</th>
+                    <th className="table-header text-right">Lãi thực tế</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {chiTiet.map((ct) => {
+                    const sl = Number(ct.so_luong_moi || 0);
+                    const delta = Number(ct.so_luong_thay_doi || 0);
+                    const giaHD = Number(ct.gia_hop_dong || 0);
+                    const giaBan = Number(ct.gia_ban_thuc_te || 0);
+                    const giaVon = Number(ct.don_gia_von || 0);
+                    const thanhTien = sl * giaHD;
+                    const laiDonGia = giaBan - giaVon;
+                    const laiThucTe = sl * laiDonGia;
+                    const laiPct = calcLaiPhanTramTuGiaBan(giaBan, giaVon);
+                    return (
+                      <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="table-cell font-medium text-gray-900">
+                          {editing ? (
+                            <input
+                              className="input-field w-full min-w-[180px]"
+                              value={ct.ten_san_pham}
+                              onChange={(e) => patchLine(ct.id, { ten_san_pham: e.target.value })}
+                            />
+                          ) : (
+                            <div>{ct.ten_san_pham}</div>
+                          )}
+                          <div className={`text-xs font-semibold mt-0.5 ${
+                            ct.loai === 'giam' ? 'text-red-600' : ct.loai === 'moi' ? 'text-blue-700' : 'text-green-700'
+                          }`}>
+                            {loaiLabel[ct.loai] || ct.loai}
+                            {delta !== 0 ? ` ${delta > 0 ? '+' : ''}${formatNumber(delta)}` : ''}
+                          </div>
+                        </td>
+                        <td className="table-cell text-gray-500">
+                          {editing ? (
+                            <input
+                              className="input-field w-20"
+                              value={ct.don_vi || ''}
+                              onChange={(e) => patchLine(ct.id, { don_vi: e.target.value })}
+                            />
+                          ) : ct.don_vi}
+                        </td>
+                        <td className="table-cell text-right">{formatNumber(sl)}</td>
+                        <td className="table-cell text-right">
+                          {editing ? (
+                            <NumInput
+                              value={giaVon}
+                              onChange={(v) => patchLine(ct.id, { don_gia_von: v })}
+                              format="money"
+                              className="input-field w-28 text-right"
+                            />
+                          ) : formatVND(giaVon)}
+                        </td>
+                        <td className="table-cell text-right">
+                          {editing ? (
+                            <NumInput
+                              value={giaBan}
+                              onChange={(v) => patchLine(ct.id, { gia_ban_thuc_te: v })}
+                              format="money"
+                              className="input-field w-28 text-right"
+                            />
+                          ) : formatVND(giaBan)}
+                        </td>
+                        <td className={`table-cell text-right font-medium ${laiPct >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                          {laiPct}%
+                        </td>
+                        <td className="table-cell text-right">
+                          {editing ? (
+                            <select
+                              value={Number(ct.thue_suat) || 0}
+                              onChange={(e) => patchLine(ct.id, { thue_suat: Number(e.target.value) })}
+                              className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded bg-white"
+                            >
+                              <option value={0}>0%</option>
+                              <option value={8}>8%</option>
+                              <option value={10}>10%</option>
+                            </select>
+                          ) : formatPercent(ct.thue_suat)}
+                        </td>
+                        <td className="table-cell text-right">
+                          {editing ? (
+                            <NumInput
+                              value={Number(ct.chenh_lech_phan_tram) || 0}
+                              onChange={(v) => patchLine(ct.id, { chenh_lech_phan_tram: v })}
+                              className="input-field w-20 text-right"
+                            />
+                          ) : formatPercent(ct.chenh_lech_phan_tram)}
+                        </td>
+                        <td className="table-cell text-right">
+                          {editing ? (
+                            <NumInput
+                              value={giaHD}
+                              onChange={(v) => patchLine(ct.id, { gia_hop_dong: v })}
+                              format="money"
+                              className="input-field w-32 text-right"
+                            />
+                          ) : formatVND(giaHD)}
+                        </td>
+                        <td className="table-cell text-right font-semibold text-gray-900">{formatVND(thanhTien)}</td>
+                        <td className={`table-cell text-right font-semibold ${laiThucTe >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                          {formatVND(laiThucTe)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
 

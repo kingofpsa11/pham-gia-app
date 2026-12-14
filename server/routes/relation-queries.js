@@ -37,12 +37,15 @@ router.get('/dong-tien-by', async (req, res) => {
       params.push(hopDongMuaId);
     }
     if (taiKhoanId) {
-      conditions.push('tai_khoan_id = ?');
+      conditions.push('tai_khoan_tien_id = ?');
       params.push(taiKhoanId);
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = await query(`SELECT * FROM dong_tien ${where} ORDER BY id DESC`, params);
+    const rows = await query(
+      `SELECT * FROM dong_tien_moi ${where} ORDER BY id DESC`,
+      params
+    );
     return res.json({ data: rows });
   } catch (err) {
     return dbErrorResponse(res, err, 'Không thể tải dòng tiền');
@@ -57,7 +60,7 @@ router.get('/phieu-giao-hang-by', async (req, res) => {
     const params = [];
 
     if (khachHangId) {
-      conditions.push('pgh.khach_hang_id = ?');
+      conditions.push('COALESCE(pgh.khach_hang_id, hd.khach_hang_id) = ?');
       params.push(khachHangId);
     }
     if (hopDongId) {
@@ -67,7 +70,9 @@ router.get('/phieu-giao-hang-by', async (req, res) => {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = await query(
-      `SELECT pgh.* FROM phieu_giao_hang pgh ${where} ORDER BY pgh.id DESC`,
+      `SELECT pgh.* FROM phieu_giao_hang pgh
+       LEFT JOIN hop_dong hd ON pgh.hop_dong_id = hd.id
+       ${where} ORDER BY pgh.id DESC`,
       params
     );
 

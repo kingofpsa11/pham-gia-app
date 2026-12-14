@@ -1,15 +1,9 @@
+import { apiFetch } from './apiFetch';
+
 export const API_BASE = '/api';
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('token');
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options?.headers,
-    },
-  });
+  const res = await apiFetch(`${API_BASE}${path}`, options);
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(err.message || err.error || `API Error: ${res.status}`);
@@ -31,6 +25,11 @@ export const khachHangApi = {
 
   get: (id: number) =>
     request<{ data: any }>(`/khach-hang/${id}`),
+
+  checkMstTrung: (params: { ma_so_thue: string; exclude_id?: number }) =>
+    request<{ exists: boolean; data?: { id: number; ten_cong_ty: string; ma_so_thue?: string } | null }>(
+      `/khach-hang/kiem-tra-mst${buildQuery(params)}`
+    ),
 
   create: (data: any) =>
     request<{ data: any }>('/khach-hang', { method: 'POST', body: JSON.stringify(data) }),
@@ -55,8 +54,8 @@ export const baoGiaApi = {
       `/bao-gia/kiem-tra-so${buildQuery(params)}`
     ),
 
-  soTiepTheo: (nam?: number) =>
-    request<{ data: { so: string; nam: number } }>(`/bao-gia/so-tiep-theo${buildQuery({ nam })}`),
+  soTiepTheo: () =>
+    request<{ data: { stt: number; so: string } }>('/bao-gia/so-tiep-theo'),
 
   create: (data: any) =>
     request<{ data: any; drive?: any; drive_warning?: string | null }>('/bao-gia', { method: 'POST', body: JSON.stringify(data) }),
@@ -131,6 +130,9 @@ export const phuLucHopDongApi = {
   create: (hopDongId: number, data: any) =>
     request<{ data: any }>(`/hop-dong/${hopDongId}/phu-luc`, { method: 'POST', body: JSON.stringify(data) }),
 
+  update: (id: number, data: any) =>
+    request<{ data: any }>(`/phu-luc-hop-dong/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+
   delete: (id: number) =>
     request<{ success: boolean }>(`/phu-luc-hop-dong/${id}`, { method: 'DELETE' }),
 };
@@ -160,6 +162,16 @@ export const phieuGiaoHangApi = {
 
   byHopDong: (hop_dong_id: number) =>
     request<{ data: any[] }>(`/phieu-giao-hang-by${buildQuery({ hop_dong_id })}`),
+
+  /** Ghi lại xuất kho từ toàn bộ PGH (BOM hoặc khớp tên SP → VT). */
+  dongBoTonKho: () =>
+    request<{
+      success: boolean;
+      total_phieu: number;
+      processed: number;
+      movements: number;
+      skipped: number;
+    }>('/phieu-giao-hang/dong-bo-ton-kho', { method: 'POST' }),
 };
 
 // ===================== TAI KHOAN =====================
@@ -266,11 +278,40 @@ export const nhaCungCapApi = {
 
 // ===================== HOP DONG MUA =====================
 export const hopDongMuaApi = {
-  list: (params: { search?: string; nha_cung_cap_id?: string; date_from?: string; date_to?: string; page?: number; limit?: number } = {}) =>
+  list: (params: {
+    search?: string;
+    nha_cung_cap_id?: string;
+    date_from?: string;
+    date_to?: string;
+    page?: number;
+    limit?: number;
+    chua_xuat_hoa_don?: string | number | boolean;
+    exclude_hoa_don_nhap_id?: string | number;
+    /** Chỉ HĐ còn SL chưa nhập hết kho */
+    chua_nhap_het?: string | number | boolean;
+    exclude_phieu_nhap_hang_id?: string | number;
+    /** chua | mot_phan | het */
+    trang_thai_hoa_don?: string;
+  } = {}) =>
     request<{ data: any[]; total: number }>(`/hop-dong-mua${buildQuery(params)}`),
 
   get: (id: number) =>
     request<{ data: any }>(`/hop-dong-mua/${id}`),
+
+  dongChuaXuatHoaDon: (params: {
+    nha_cung_cap_id?: string | number;
+    hop_dong_mua_id?: string | number;
+    exclude_hoa_don_nhap_id?: string | number;
+  }) =>
+    request<{ data: any[] }>(`/hop-dong-mua/dong-chua-xuat-hoa-don${buildQuery(params)}`),
+
+  dongChuaNhap: (params: {
+    hop_dong_mua_id: string | number;
+    exclude_phieu_nhap_hang_id?: string | number;
+  }) =>
+    request<{ data: any[]; hop_dong_mua?: any }>(
+      `/hop-dong-mua/dong-chua-nhap${buildQuery(params)}`,
+    ),
 
   create: (data: any) =>
     request<{ data: any }>('/hop-dong-mua', { method: 'POST', body: JSON.stringify(data) }),
@@ -284,17 +325,119 @@ export const hopDongMuaApi = {
 
 // ===================== HOA DON NHAP =====================
 export const hoaDonNhapApi = {
-  list: (params: { search?: string; nha_cung_cap_id?: string; hop_dong_mua_id?: string; date_from?: string; date_to?: string; page?: number; limit?: number } = {}) =>
-    request<{ data: any[]; total: number }>(`/hoa-don-nhap${buildQuery(params)}`),
+  list: (params: {
+    search?: string;
+    nha_cung_cap_id?: string;
+    hop_dong_mua_id?: string;
+    date_from?: string;
+    date_to?: string;
+    sort_by?: string;
+    sort_dir?: 'asc' | 'desc';
+    page?: number;
+    limit?: number;
+  } = {}) =>
+    request<{ data: any[]; total: number; sort_by?: string; sort_dir?: string }>(
+      `/hoa-don-nhap${buildQuery(params)}`,
+    ),
 
   get: (id: number) =>
     request<{ data: any }>(`/hoa-don-nhap/${id}`),
 
+  checkSoTrung: (params: {
+    so_hoa_don: string;
+    nha_cung_cap_id?: string | number;
+    exclude_id?: number;
+  }) =>
+    request<{
+      exists: boolean;
+      data?: {
+        id: number;
+        so_hoa_don: string;
+        ngay_nhap?: string;
+        nha_cung_cap_id?: number;
+        ten_nha_cung_cap?: string;
+      } | null;
+    }>(`/hoa-don-nhap/kiem-tra-so${buildQuery(params)}`),
+
   create: (data: any) =>
-    request<{ data: any }>('/hoa-don-nhap', { method: 'POST', body: JSON.stringify(data) }),
+    request<{ data: any }>('/hoa-don-nhap', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  /** Tạo đồng thời HĐ mua → phiếu nhập → HĐN (tăng tồn; không gắn PNH↔HĐN). */
+  taoDongThoi: (data: any) =>
+    request<{
+      data: {
+        hop_dong_mua: any;
+        hoa_don_nhap: any;
+        phieu_nhap_hang: any;
+      };
+    }>('/hoa-don-nhap/tao-dong-thoi', { method: 'POST', body: JSON.stringify(data) }),
+
+  /** Gợi ý HĐ mua khớp dòng XML theo NCC (còn SL = đã nhập − đã xuất HĐN) */
+  goiYLienKet: (data: {
+    nha_cung_cap_id: string | number;
+    chi_tiet: Array<{ ten?: string; so_luong?: number; don_gia?: number }>;
+  }) =>
+    request<{
+      data: Array<{
+        score: number;
+        coverage: number;
+        hop_dong_mua: {
+          id: number;
+          so_hop_dong: string;
+          ngay_ky: string | null;
+          chi_tiet?: Array<{
+            id: number;
+            ma_vat_tu: string;
+            ten_vat_tu: string;
+            ten_san_pham: string;
+            ten_tren_hoa_don: string;
+            don_vi: string;
+            so_luong: number;
+            don_gia: number;
+            thue_suat: number;
+            thanh_tien: number;
+            vat_tu_id: number | null;
+            so_luong_da_nhap?: number;
+            so_luong_da_xuat_hoa_don?: number;
+            so_luong_con_lai?: number;
+          }>;
+        } | null;
+        line_matches: Array<{
+          score: number;
+          xml_idx: number;
+          xml_ten: string;
+          xml_so_luong: number;
+          xml_don_gia: number;
+          hop_dong_mua_chi_tiet_id: number | null;
+          vat_tu_id: number | null;
+          ten_theo_hop_dong: string;
+          ten_tren_hoa_don: string;
+          don_vi: string;
+          so_luong_con_lai?: number;
+          ma_vat_tu: string;
+        }>;
+      }>;
+      goi_y_tao_moi: boolean;
+      canh_bao_chua_nhap?: Array<{
+        id: number;
+        so_hop_dong: string;
+        ngay_ky: string | null;
+        coverage: number;
+        score: number;
+        tong_da_nhap: number;
+        ly_do: 'chua_phieu_nhap' | 'het_sl_xuat_hoa_don' | string;
+        message: string;
+      }>;
+    }>('/hoa-don-nhap/goi-y-lien-ket', { method: 'POST', body: JSON.stringify(data) }),
 
   update: (id: number, data: any) =>
-    request<{ success: boolean }>(`/hoa-don-nhap/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<{
+      success: boolean;
+      sync?: { synced_hdm_lines?: number };
+    }>(`/hoa-don-nhap/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
 
   delete: (id: number) =>
     request<{ success: boolean }>(`/hoa-don-nhap/${id}`, { method: 'DELETE' }),
@@ -302,8 +445,26 @@ export const hoaDonNhapApi = {
 
 // ===================== VAT TU =====================
 export const vatTuApi = {
-  list: (params: { search?: string; page?: number; limit?: number } = {}) =>
-    request<{ data: any[]; total: number }>(`/vat-tu${buildQuery(params)}`),
+  list: (
+    params: {
+      search?: string;
+      page?: number;
+      limit?: number;
+      sort_by?: string;
+      sort_dir?: 'asc' | 'desc';
+    } = {},
+  ) =>
+    request<{ data: any[]; total: number; sort_by?: string; sort_dir?: string }>(
+      `/vat-tu${buildQuery(params)}`,
+    ),
+
+  /** VT còn tồn hoặc còn SL HĐ mua chưa xuất hết HĐ — dùng chọn BOM. */
+  listChoBom: (params: { search?: string } = {}) =>
+    request<{ data: any[]; total: number }>(`/vat-tu/cho-bom${buildQuery(params)}`),
+
+  /** Mã VT tiếp theo (VT0001…). */
+  maTiepTheo: () =>
+    request<{ data: { ma_vat_tu: string } }>('/vat-tu/ma-tiep-theo'),
 
   create: (data: any) =>
     request<{ data: any }>('/vat-tu', { method: 'POST', body: JSON.stringify(data) }),
@@ -313,6 +474,96 @@ export const vatTuApi = {
 
   delete: (id: number) =>
     request<{ success: boolean }>(`/vat-tu/${id}`, { method: 'DELETE' }),
+
+  /** Gộp nhiều mã → 1 mã đích (chuyển chứng từ + cộng tồn, xóa mã nguồn). */
+  gopMa: (data: {
+    source_ids: number[];
+    keep_id: number;
+    ma_vat_tu?: string;
+    ten_vat_tu?: string;
+    ten_theo_hop_dong_mua?: string;
+    don_vi_tinh?: string;
+  }) =>
+    request<{ data: any; merged_count: number; keep_id: number }>('/vat-tu/gop-ma', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  /** Đồng bộ / tạo mã vật tư từ tên SP trên HĐ bán. */
+  dongBoTuHopDongBan: () =>
+    request<{
+      success: boolean;
+      total_products: number;
+      updated: number;
+      created: number;
+      skipped: number;
+      created_rows?: Array<{ id: number; ma_vat_tu: string; ten: string }>;
+    }>('/vat-tu/dong-bo-tu-hop-dong-ban', { method: 'POST' }),
+};
+
+// ===================== BANG CHI TIET =====================
+export const bangChiTietApi = {
+  hopDongBan: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+    request<{ data: any[]; total: number }>(`/bang-chi-tiet/hop-dong-ban${buildQuery(params)}`),
+
+  hopDongMua: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+    request<{ data: any[]; total: number }>(`/bang-chi-tiet/hop-dong-mua${buildQuery(params)}`),
+
+  hoaDonNhap: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+    request<{ data: any[]; total: number }>(`/bang-chi-tiet/hoa-don-nhap${buildQuery(params)}`),
+};
+
+// ===================== BAO CAO TON KHO =====================
+export const baoCaoTonKhoApi = {
+  list: (params: {
+    date_from?: string;
+    date_to?: string;
+    search?: string;
+    chi_con_ton?: string | number;
+  } = {}) =>
+    request<{
+      data: any[];
+      summary: any;
+      date_from: string;
+      date_to: string;
+    }>(`/bao-cao-ton-kho${buildQuery(params)}`),
+};
+
+// ===================== PHIEU NHAP HANG =====================
+export const phieuNhapHangApi = {
+  list: (params: {
+    search?: string;
+    nha_cung_cap_id?: string;
+    hop_dong_mua_id?: string;
+    date_from?: string;
+    date_to?: string;
+    page?: number;
+    limit?: number;
+    sort_by?: string;
+    sort_dir?: 'asc' | 'desc';
+  } = {}) =>
+    request<{ data: any[]; total: number; sort_by?: string; sort_dir?: string }>(
+      `/phieu-nhap-hang${buildQuery(params)}`,
+    ),
+
+  get: (id: number) => request<{ data: any }>(`/phieu-nhap-hang/${id}`),
+
+  soTiepTheo: (nam?: number) =>
+    request<{ data: { so: string; nam: number } }>(
+      `/phieu-nhap-hang/so-tiep-theo${buildQuery({ nam })}`,
+    ),
+
+  create: (data: any) =>
+    request<{ data: any }>('/phieu-nhap-hang', { method: 'POST', body: JSON.stringify(data) }),
+
+  update: (id: number, data: any) =>
+    request<{ success: boolean }>(`/phieu-nhap-hang/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  delete: (id: number) =>
+    request<{ success: boolean }>(`/phieu-nhap-hang/${id}`, { method: 'DELETE' }),
 };
 
 // ===================== TEP DINH KEM =====================
@@ -397,10 +648,14 @@ export const dongTienMoiApi = {
   list: (params: {
     date_from?: string; date_to?: string; loai_giao_dich?: string;
     tai_khoan_tien_id?: string | number; pham_vi?: string; hang_muc_thu_chi_id?: string;
-    khach_hang_id?: string; nha_cung_cap_id?: string; hop_dong_id?: string; hop_dong_mua_id?: string;
+    khach_hang_id?: string; don_vi_san_xuat?: string; nha_cung_cap_id?: string;
+    hop_dong_id?: string; hop_dong_mua_id?: string;
     search?: string; trang_thai?: string; page?: number; limit?: number; summary?: string;
   } = {}) =>
     request<{ data: any[]; total: number; tong_thu?: number; tong_chi?: number }>(`/dong-tien-moi${buildQuery(params)}`),
+
+  hangMucHayDung: () =>
+    request<{ data: { id: number; so_lan: number }[] }>('/dong-tien-moi/hang-muc-hay-dung'),
 
   create: (data: any) =>
     request<{ data: any }>('/dong-tien-moi', { method: 'POST', body: JSON.stringify(data) }),

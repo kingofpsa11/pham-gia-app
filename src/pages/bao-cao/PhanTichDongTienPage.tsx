@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import * as XLSX from 'xlsx';
 import { dongTienMoiApi, taiKhoanTienApi, hangMucThuChiApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { formatVND, formatNumber, formatDate, cn } from '../../lib/utils';
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   LineChart,
   CreditCard,
+  Download,
 } from 'lucide-react';
 import type { DongTienMoi, TaiKhoanTien, HangMucThuChi, PhamViHangMuc } from '../../types';
 
@@ -93,6 +95,24 @@ interface NamedTotal {
   count: number;
   id?: number;
   hasChildren?: boolean;
+}
+
+/** Phân loại thu công ty / cá nhân theo nhánh hạng mục (đi ngược lên gốc). */
+function resolveThuPhamVi(
+  dt: DongTienMoi,
+  byId: Map<number, HangMucThuChi>,
+): 'cong_ty' | 'ca_nhan' {
+  let cur = dt.hang_muc_thu_chi_id ? byId.get(Number(dt.hang_muc_thu_chi_id)) : undefined;
+  const seen = new Set<number>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const pv = String(cur.pham_vi || '').trim();
+    if (pv === 'ca_nhan') return 'ca_nhan';
+    if (pv === 'cong_ty') return 'cong_ty';
+    if (!cur.parent_id) break;
+    cur = byId.get(cur.parent_id);
+  }
+  return String(dt.pham_vi_hang_muc || '').trim() === 'ca_nhan' ? 'ca_nhan' : 'cong_ty';
 }
 
 function buildHangMucMaps(list: HangMucThuChi[]) {
@@ -435,9 +455,13 @@ export default function PhanTichDongTienPage() {
     let countChi = 0;
     const byMonth = new Map<string, { thu: number; chi: number }>();
     const thuByHangMuc = new Map<string, NamedTotal>();
+    const thuByHangMucCongTy = new Map<string, NamedTotal>();
+    const thuByHangMucCaNhan = new Map<string, NamedTotal>();
     const thuByKhachHang = new Map<string, NamedTotal>();
     const thuByHopDong = new Map<string, NamedTotal>();
     const chiByPhamVi = new Map<string, NamedTotal>();
+    let tongThuCongTy = 0;
+    let tongThuCaNhan = 0;
     const byTaiKhoan = new Map<string, {
       id: number;
       label: string;
@@ -486,7 +510,17 @@ export default function PhanTichDongTienPage() {
         mEntry.thu += tien;
         tkEntry.thu += tien;
         thuTxnRows.push(dt);
-        bumpNamed(thuByHangMuc, String(dt.hang_muc_thu_chi_id ?? 'none'), dt.ten_hang_muc || 'Chưa phân loại', tien);
+        const hmLabel = dt.ten_hang_muc || 'Chưa phân loại';
+        const hmKey = String(dt.hang_muc_thu_chi_id ?? 'none');
+        bumpNamed(thuByHangMuc, hmKey, hmLabel, tien);
+        const thuPv = resolveThuPhamVi(dt, hmById);
+        if (thuPv === 'ca_nhan') {
+          tongThuCaNhan += tien;
+          bumpNamed(thuByHangMucCaNhan, hmKey, hmLabel, tien);
+        } else {
+          tongThuCongTy += tien;
+          bumpNamed(thuByHangMucCongTy, hmKey, hmLabel, tien);
+        }
         if (dt.khach_hang_id) {
           bumpNamed(thuByKhachHang, String(dt.khach_hang_id), dt.ten_cong_ty || `KH #${dt.khach_hang_id}`, tien);
         }
@@ -528,9 +562,12 @@ export default function PhanTichDongTienPage() {
 
     return {
       tongThu, tongChi, tongNoiBo, countThu, countChi,
+      tongThuCongTy, tongThuCaNhan,
       net: tongThu - tongChi,
       months,
       thuTop: [...thuByHangMuc.values()].sort((a, b) => b.total - a.total),
+      thuTopCongTy: [...thuByHangMucCongTy.values()].sort((a, b) => b.total - a.total),
+      thuTopCaNhan: [...thuByHangMucCaNhan.values()].sort((a, b) => b.total - a.total),
       thuByKhachHang: [...thuByKhachHang.values()].sort((a, b) => b.total - a.total),
       thuByHopDong: [...thuByHopDong.values()].sort((a, b) => b.total - a.total),
       chiPhamViRows,
@@ -538,7 +575,7 @@ export default function PhanTichDongTienPage() {
       chiTxnRows,
       thuTxnRows,
     };
-  }, [rows, includeNoiBo, tkPhamViMap]);
+  }, [rows, includeNoiBo, tkPhamViMap, hmById]);
 
   const chiNhomRows = useMemo(
     () => buildChiNhomTotals(analysis.chiTxnRows, selectedChiNhomId, hmById, hmChildrenOf),
@@ -578,6 +615,43 @@ export default function PhanTichDongTienPage() {
       .filter((dt) => isUnderNhom(dt.hang_muc_thu_chi_id, selectedTxnNhomId, hmById))
       .sort((a, b) => (Number(b.so_tien) || 0) - (Number(a.so_tien) || 0));
   }, [analysis.chiTxnRows, selectedTxnNhomId, hmById]);
+
+  function exportChiDetailExcel() {
+    if (chiDetailTxns.length === 0) {
+      addToast('warning', 'Không có giao dịch để xuất');
+      return;
+    }
+    const headers = ['Ngày', 'Mô tả', 'Hạng mục', 'Tài khoản', 'Số tiền'];
+    const rows = chiDetailTxns.map((dt) => [
+      formatDate(dt.ngay_giao_dich),
+      dt.mo_ta_giao_dich || '',
+      dt.ten_hang_muc || '',
+      dt.ten_tai_khoan || '',
+      Number(dt.so_tien) || 0,
+    ]);
+    const tong = chiDetailTxns.reduce((s, d) => s + (Number(d.so_tien) || 0), 0);
+    rows.push(['', '', '', 'Tổng nhóm', tong]);
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = [
+      { wch: 12 },
+      { wch: 45 },
+      { wch: 28 },
+      { wch: 18 },
+      { wch: 14 },
+    ];
+    const wb = XLSX.utils.book_new();
+    const sheetName = (selectedTxnNhomLabel || 'Chi tiet').slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const safeName = (selectedTxnNhomLabel || 'chi-tiet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'chi-tiet';
+    XLSX.writeFile(wb, `chi-phi-${safeName}-${stamp}.xlsx`);
+    addToast('success', `Đã xuất ${chiDetailTxns.length} giao dịch ra Excel`);
+  }
 
   const monthCompare = useMemo(() => {
     const ms = analysis.months;
@@ -873,13 +947,22 @@ export default function PhanTichDongTienPage() {
 
                   {selectedTxnNhomId != null && (
                     <div className="card border border-gray-200">
-                      <div className="card-header">
+                      <div className="card-header flex items-center justify-between gap-3 flex-wrap">
                         <h2 className="text-base font-semibold text-gray-900">
                           Giao dịch — {selectedTxnNhomLabel}
                           <span className="ml-2 text-sm font-normal text-gray-500">
                             ({chiDetailTxns.length} giao dịch)
                           </span>
                         </h2>
+                        <button
+                          type="button"
+                          onClick={exportChiDetailExcel}
+                          disabled={chiDetailTxns.length === 0}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Xuất Excel
+                        </button>
                       </div>
                       <div className="card-body p-0 overflow-x-auto">
                         <table className="w-full">
@@ -936,17 +1019,53 @@ export default function PhanTichDongTienPage() {
               {/* ── Tab 3: Thu ── */}
               {activeTab === 'thu' && (
                 <div className="space-y-6">
-                  <div>
-                    <p className="text-sm text-gray-500">Tổng thu kỳ đã chọn</p>
-                    <p className="text-2xl font-bold text-green-600">{formatVND(analysis.tongThu)}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <p className="text-sm text-gray-500">Tổng thu kỳ đã chọn</p>
+                      <p className="text-2xl font-bold text-green-600">{formatVND(analysis.tongThu)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-500">Thu công ty</p>
+                      <p className="text-xl font-bold text-emerald-700">{formatVND(analysis.tongThuCongTy)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-500">Thu cá nhân</p>
+                      <p className="text-xl font-bold text-teal-700">{formatVND(analysis.tongThuCaNhan)}</p>
+                    </div>
                   </div>
 
-                  <div className="card border border-gray-200">
-                    <div className="card-header">
-                      <h2 className="text-lg font-semibold text-gray-900">Thu theo hạng mục</h2>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div className="card border border-gray-200">
+                      <div className="card-header">
+                        <h2 className="text-base font-semibold text-gray-900">Thu công ty theo hạng mục</h2>
+                      </div>
+                      <div className="card-body p-0">
+                        {analysis.thuTopCongTy.length === 0 ? (
+                          <p className="text-sm text-gray-500 p-4">Không có thu công ty trong kỳ</p>
+                        ) : (
+                          <NamedTotalTable
+                            rows={analysis.thuTopCongTy}
+                            total={analysis.tongThuCongTy}
+                            color="green"
+                          />
+                        )}
+                      </div>
                     </div>
-                    <div className="card-body p-0">
-                      <NamedTotalTable rows={analysis.thuTop} total={analysis.tongThu} color="green" />
+                    <div className="card border border-gray-200">
+                      <div className="card-header">
+                        <h2 className="text-base font-semibold text-gray-900">Thu cá nhân theo hạng mục</h2>
+                      </div>
+                      <div className="card-body p-0">
+                        {analysis.thuTopCaNhan.length === 0 ? (
+                          <p className="text-sm text-gray-500 p-4">Không có thu cá nhân trong kỳ</p>
+                        ) : (
+                          <NamedTotalTable
+                            rows={analysis.thuTopCaNhan}
+                            total={analysis.tongThuCaNhan}
+                            color="green"
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
 

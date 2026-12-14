@@ -12,7 +12,10 @@ import {
   Receipt,
   BookMarked,
   FileInput,
+  PackagePlus,
   Package,
+  Warehouse,
+  Table2,
   LineChart,
   Settings,
 } from 'lucide-react';
@@ -28,7 +31,10 @@ const menuItems = [
   { to: '/cong-no', label: 'Công nợ', icon: Receipt },
   { to: '/hop-dong-mua', label: 'Hợp đồng mua', icon: BookMarked },
   { to: '/hoa-don-nhap', label: 'Hóa đơn nhập', icon: FileInput },
+  { to: '/phieu-nhap-hang', label: 'Phiếu nhập hàng', icon: PackagePlus },
   { to: '/vat-tu', label: 'Vật tư', icon: Package },
+  { to: '/bao-cao-ton-kho', label: 'Báo cáo tồn kho', icon: Warehouse },
+  { to: '/bang-chi-tiet', label: 'Bảng chi tiết', icon: Table2 },
   { to: '/phan-tich-dong-tien', label: 'Phân tích dòng tiền', icon: LineChart },
   { to: '/cai-dat', label: 'Cài đặt', icon: Settings, adminOnly: true },
 ];

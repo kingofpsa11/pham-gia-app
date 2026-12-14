@@ -1,13 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { hopDongMuaApi, nhaCungCapApi, dongTienMoiApi, taiKhoanApi } from '../../lib/api';
+import { hopDongMuaApi, hoaDonNhapApi, nhaCungCapApi, dongTienMoiApi, taiKhoanApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
 import {
   formatVND,
   formatDate,
-  formatNumber,
-  formatPercent,
   getTodayInputValue,
 } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
@@ -20,15 +18,69 @@ import {
   Plus,
   Pencil,
   Trash2,
-  ChevronDown,
-  ChevronRight,
   Banknote,
-  ExternalLink,
+  Eye,
 } from 'lucide-react';
 import type { HopDongMua, NhaCungCap, TaiKhoan } from '../../types';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
+import NhaCungCapFilterField from '../../components/shared/NhaCungCapFilterField';
+import HopDongMuaViewModal from './HopDongMuaViewModal';
+import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
+import PhieuNhapHangViewModal from '../phieu-nhap-hang/PhieuNhapHangViewModal';
+
+function openEditInNewTab(id: number) {
+  window.open(`/hop-dong-mua/${id}?edit=1`, '_blank', 'noopener,noreferrer');
+}
 
 const PAGE_SIZE = 10;
+
+type TrangThaiHoaDon = 'chua' | 'mot_phan' | 'het' | '';
+
+const TRANG_THAI_HOA_DON_LABEL: Record<Exclude<TrangThaiHoaDon, ''>, string> = {
+  chua: 'Chưa xuất HĐ',
+  mot_phan: 'Xuất một phần',
+  het: 'Đã xuất hết',
+};
+
+function trangThaiHoaDonBadge(status?: string | null) {
+  if (status === 'het') return { label: TRANG_THAI_HOA_DON_LABEL.het, className: 'badge-success' };
+  if (status === 'mot_phan') return { label: TRANG_THAI_HOA_DON_LABEL.mot_phan, className: 'badge-info' };
+  return { label: TRANG_THAI_HOA_DON_LABEL.chua, className: 'badge-warning' };
+}
+
+type HoaDonNhapLink = { id: number; so_hoa_don: string };
+type PhieuNhapLink = { id: number; so_phieu: string };
+
+function parseIdLabelLinks(
+  idsRaw: string | null | undefined,
+  labelsRaw: string | null | undefined,
+  labelKey: 'so_hoa_don' | 'so_phieu',
+): Array<{ id: number } & Record<string, string>> {
+  const ids = String(idsRaw || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((id) => id > 0);
+  const labels = String(labelsRaw || '')
+    .split(', ')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!ids.length) return [];
+  return ids.map((id, i) => ({ id, [labelKey]: labels[i] || String(id) }));
+}
+
+function parseHoaDonNhapLinks(row: {
+  so_hoa_don_nhap?: string | null;
+  hoa_don_nhap_ids?: string | null;
+}): HoaDonNhapLink[] {
+  return parseIdLabelLinks(row.hoa_don_nhap_ids, row.so_hoa_don_nhap, 'so_hoa_don') as HoaDonNhapLink[];
+}
+
+function parsePhieuNhapLinks(row: {
+  so_phieu_nhap?: string | null;
+  phieu_nhap_hang_ids?: string | null;
+}): PhieuNhapLink[] {
+  return parseIdLabelLinks(row.phieu_nhap_hang_ids, row.so_phieu_nhap, 'so_phieu') as PhieuNhapLink[];
+}
 
 // ── Payment form ──────────────────────────────────────────────────────────────
 interface PaymentFormValues {
@@ -51,13 +103,6 @@ const emptyPaymentForm = (): PaymentFormValues => ({
   nha_cung_cap_id: '',
 });
 
-// ── Expanded row data ─────────────────────────────────────────────────────────
-interface ExpandedData {
-  chi_tiet: any[];
-  dong_tien: any[];
-  loading: boolean;
-}
-
 export default function HopDongMuaList() {
   const navigate = useNavigate();
   const addToast = useToastStore((s) => s.addToast);
@@ -76,18 +121,39 @@ export default function HopDongMuaList() {
   const [filterNhaCungCap, setFilterNhaCungCap] = useState('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
+  const [filterTrangThaiHoaDon, setFilterTrangThaiHoaDon] = useState<TrangThaiHoaDon>('');
 
   // ── Delete confirm ──────────────────────────────────────────────────────────
   const [deleteTarget, setDeleteTarget] = useState<HopDongMua | null>(null);
+  const [deleteHdnTarget, setDeleteHdnTarget] = useState<{ id: number; so_hoa_don: string } | null>(null);
+
+  // ── View modal ──────────────────────────────────────────────────────────────
+  const [viewId, setViewId] = useState<number | null>(null);
+  const [viewOpen, setViewOpen] = useState(false);
+  const [viewHdnId, setViewHdnId] = useState<number | null>(null);
+  const [viewHdnOpen, setViewHdnOpen] = useState(false);
+  const [viewPnhId, setViewPnhId] = useState<number | null>(null);
+  const [viewPnhOpen, setViewPnhOpen] = useState(false);
+
+  function openViewModal(hdm: { id: number }) {
+    setViewId(hdm.id);
+    setViewOpen(true);
+  }
+
+  function openHdnViewModal(id: number) {
+    setViewHdnId(id);
+    setViewHdnOpen(true);
+  }
+
+  function openPnhViewModal(id: number) {
+    setViewPnhId(id);
+    setViewPnhOpen(true);
+  }
 
   // ── Payment modal ───────────────────────────────────────────────────────────
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [paymentForm, setPaymentForm] = useState<PaymentFormValues>(emptyPaymentForm());
   const [paymentSaving, setPaymentSaving] = useState(false);
-
-  // ── Expanded rows ───────────────────────────────────────────────────────────
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [expandedData, setExpandedData] = useState<ExpandedData>({ chi_tiet: [], dong_tien: [], loading: false });
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
 
@@ -104,6 +170,7 @@ export default function HopDongMuaList() {
         nha_cung_cap_id: filterNhaCungCap || undefined,
         date_from: filterDateFrom || undefined,
         date_to: filterDateTo || undefined,
+        trang_thai_hoa_don: filterTrangThaiHoaDon || undefined,
         page: currentPage,
         limit: PAGE_SIZE,
       });
@@ -114,10 +181,20 @@ export default function HopDongMuaList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, search, filterNhaCungCap, filterDateFrom, filterDateTo, addToast]);
+  }, [
+    currentPage,
+    search,
+    filterNhaCungCap,
+    filterDateFrom,
+    filterDateTo,
+    filterTrangThaiHoaDon,
+    addToast,
+  ]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
-  useEffect(() => { setCurrentPage(1); }, [search, filterNhaCungCap, filterDateFrom, filterDateTo]);
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, filterNhaCungCap, filterDateFrom, filterDateTo, filterTrangThaiHoaDon]);
 
   // ── Delete ───────────────────────────────────────────────────────────────────
   async function handleDelete() {
@@ -126,26 +203,38 @@ export default function HopDongMuaList() {
       await hopDongMuaApi.delete(deleteTarget.id);
       addToast('success', 'Xóa hợp đồng mua thành công');
       fetchData();
-      if (expandedId === deleteTarget.id) {
-        setExpandedId(null);
-        setExpandedData({ chi_tiet: [], dong_tien: [], loading: false });
-      }
-    } catch {
-      addToast('error', 'Không thể xóa hợp đồng mua');
+    } catch (err) {
+      addToast('error', err instanceof Error ? err.message : 'Không thể xóa hợp đồng mua');
     } finally {
       setDeleteTarget(null);
     }
   }
 
+  async function handleDeleteHdn() {
+    if (!deleteHdnTarget) return;
+    try {
+      await hoaDonNhapApi.delete(deleteHdnTarget.id);
+      addToast('success', 'Xóa hóa đơn nhập thành công');
+      fetchData();
+    } catch {
+      addToast('error', 'Không thể xóa hóa đơn nhập');
+    } finally {
+      setDeleteHdnTarget(null);
+    }
+  }
+
   // ── Payment ──────────────────────────────────────────────────────────────────
   function openPaymentModal(hdm: HopDongMua) {
-    const ncc = hdm.nha_cung_cap as NhaCungCap | undefined;
+    const tenNcc =
+      (hdm as { ten_nha_cung_cap?: string }).ten_nha_cung_cap ||
+      (hdm.nha_cung_cap as NhaCungCap | undefined)?.ten_nha_cung_cap ||
+      '';
     setPaymentForm({
       ...emptyPaymentForm(),
       nha_cung_cap_id: String(hdm.nha_cung_cap_id),
       hop_dong_mua_id: String(hdm.id),
-      mo_ta_giao_dich: ncc
-        ? `Thanh toán HĐM ${hdm.so_hop_dong} - NCC: ${ncc.ten_nha_cung_cap}`
+      mo_ta_giao_dich: tenNcc
+        ? `Thanh toán HĐM ${hdm.so_hop_dong} - ${tenNcc}`
         : `Thanh toán HĐM ${hdm.so_hop_dong}`,
     });
     setPaymentModalOpen(true);
@@ -158,12 +247,19 @@ export default function HopDongMuaList() {
 
     setPaymentSaving(true);
     try {
+      const hdmPay = data.find((h) => h.id === Number(paymentForm.hop_dong_mua_id));
+      const tenNcc =
+        (hdmPay as { ten_nha_cung_cap?: string } | undefined)?.ten_nha_cung_cap ||
+        hdmPay?.nha_cung_cap?.ten_nha_cung_cap ||
+        nhaCungCapList.find((n) => n.id === Number(paymentForm.nha_cung_cap_id))?.ten_nha_cung_cap ||
+        '';
       await dongTienMoiApi.create({
         loai_giao_dich: 'chi',
         ngay_giao_dich: paymentForm.ngay_giao_dich,
         tai_khoan_tien_id: Number(paymentForm.tai_khoan_tien_id),
         so_tien: paymentForm.so_tien,
         mo_ta_giao_dich: paymentForm.mo_ta_giao_dich.trim(),
+        don_vi_san_xuat: tenNcc.trim() || null,
         nha_cung_cap_id: Number(paymentForm.nha_cung_cap_id) || null,
         hop_dong_mua_id: Number(paymentForm.hop_dong_mua_id) || null,
         ghi_chu: paymentForm.ghi_chu.trim() || null,
@@ -173,9 +269,6 @@ export default function HopDongMuaList() {
       addToast('success', 'Tạo dòng tiền thanh toán thành công');
       setPaymentModalOpen(false);
       fetchData();
-      if (expandedId === Number(paymentForm.hop_dong_mua_id)) {
-        fetchExpandedData(Number(paymentForm.hop_dong_mua_id));
-      }
     } catch {
       addToast('error', 'Không thể tạo dòng tiền thanh toán');
     } finally {
@@ -183,36 +276,8 @@ export default function HopDongMuaList() {
     }
   }
 
-  // ── Expand ───────────────────────────────────────────────────────────────────
-  async function fetchExpandedData(hdmId: number) {
-    setExpandedData((prev) => ({ ...prev, loading: true }));
-    try {
-      const [ctRes, dtRes] = await Promise.all([
-        hopDongMuaApi.get(hdmId),
-        dongTienMoiApi.list({ hop_dong_mua_id: String(hdmId), limit: 9999 }),
-      ]);
-      setExpandedData({
-        chi_tiet: (ctRes.data as any).chi_tiet || [],
-        dong_tien: dtRes.data || [],
-        loading: false,
-      });
-    } catch {
-      addToast('error', 'Không thể tải dữ liệu chi tiết');
-      setExpandedData({ chi_tiet: [], dong_tien: [], loading: false });
-    }
-  }
-
-  function toggleExpand(hdmId: number) {
-    if (expandedId === hdmId) {
-      setExpandedId(null);
-      setExpandedData({ chi_tiet: [], dong_tien: [], loading: false });
-    } else {
-      setExpandedId(hdmId);
-      fetchExpandedData(hdmId);
-    }
-  }
-
-  const hasFilters = filterNhaCungCap || filterDateFrom || filterDateTo;
+  const hasFilters =
+    filterNhaCungCap || filterDateFrom || filterDateTo || filterTrangThaiHoaDon;
 
   return (
     <div className="space-y-6">
@@ -230,7 +295,7 @@ export default function HopDongMuaList() {
 
       {/* Filters */}
       <div className="space-y-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số hợp đồng..." />
+        <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số HĐ hoặc tên dự án..." />
         <div className="flex items-end gap-3 flex-wrap">
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
@@ -242,15 +307,37 @@ export default function HopDongMuaList() {
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">Nhà cung cấp</label>
-            <select value={filterNhaCungCap} onChange={(e) => setFilterNhaCungCap(e.target.value)} className="select-field">
+            <NhaCungCapFilterField
+              value={filterNhaCungCap}
+              onChange={setFilterNhaCungCap}
+              options={nhaCungCapList}
+              placeholder="Gõ để tìm nhà cung cấp..."
+              className="w-56"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Xuất hóa đơn</label>
+            <select
+              value={filterTrangThaiHoaDon}
+              onChange={(e) => setFilterTrangThaiHoaDon(e.target.value as TrangThaiHoaDon)}
+              className="input-field"
+            >
               <option value="">Tất cả</option>
-              {nhaCungCapList.map((ncc) => (
-                <option key={ncc.id} value={ncc.id}>{ncc.ten_nha_cung_cap}</option>
-              ))}
+              <option value="chua">{TRANG_THAI_HOA_DON_LABEL.chua}</option>
+              <option value="mot_phan">{TRANG_THAI_HOA_DON_LABEL.mot_phan}</option>
+              <option value="het">{TRANG_THAI_HOA_DON_LABEL.het}</option>
             </select>
           </div>
           {hasFilters && (
-            <button onClick={() => { setFilterNhaCungCap(''); setFilterDateFrom(''); setFilterDateTo(''); }} className="btn-secondary text-sm">
+            <button
+              onClick={() => {
+                setFilterNhaCungCap('');
+                setFilterDateFrom('');
+                setFilterDateTo('');
+                setFilterTrangThaiHoaDon('');
+              }}
+              className="btn-secondary text-sm"
+            >
               Xóa bộ lọc
             </button>
           )}
@@ -264,10 +351,13 @@ export default function HopDongMuaList() {
             <table className="w-full">
               <thead>
                 <tr>
-                  <th className="table-header w-10"></th>
                   <th className="table-header">Số HĐ</th>
+                  <th className="table-header">Tên dự án</th>
                   <th className="table-header">Ngày ký</th>
                   <th className="table-header">Nhà cung cấp</th>
+                  <th className="table-header">Trạng thái HĐN</th>
+                  <th className="table-header">Hóa đơn mua</th>
+                  <th className="table-header">Phiếu nhập hàng</th>
                   <th className="table-header text-right">Tổng giá trị</th>
                   <th className="table-header">Ghi chú</th>
                   <th className="table-header w-32"></th>
@@ -276,7 +366,7 @@ export default function HopDongMuaList() {
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan={7} className="py-12 text-center">
+                    <td colSpan={10} className="py-12 text-center">
                       <div className="flex flex-col items-center gap-3">
                         <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                         <p className="text-sm text-gray-500">Đang tải...</p>
@@ -285,29 +375,82 @@ export default function HopDongMuaList() {
                   </tr>
                 ) : (
                   data.map((hdm) => {
-                    const ncc = hdm.nha_cung_cap as NhaCungCap | undefined;
-                    const isExpanded = expandedId === hdm.id;
+                    const tenNcc =
+                      (hdm as { ten_nha_cung_cap?: string }).ten_nha_cung_cap ||
+                      (hdm.nha_cung_cap as NhaCungCap | undefined)?.ten_nha_cung_cap ||
+                      '';
                     return (
-                      <>
                         <tr key={hdm.id} className="hover:bg-gray-50 transition-colors">
                           <td className="table-cell">
                             <button
-                              onClick={() => toggleExpand(hdm.id)}
-                              className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
-                            >
-                              {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                            </button>
-                          </td>
-                          <td className="table-cell">
-                            <button
-                              onClick={() => navigate(`/hop-dong-mua/${hdm.id}`)}
+                              type="button"
+                              onClick={() => openViewModal(hdm)}
                               className="font-medium text-blue-600 hover:text-blue-800 hover:underline transition-colors"
                             >
                               {hdm.so_hop_dong}
                             </button>
                           </td>
+                          <td className="table-cell text-gray-700 max-w-[220px] truncate" title={hdm.ten_du_an || undefined}>
+                            {hdm.ten_du_an || '—'}
+                          </td>
                           <td className="table-cell text-gray-500">{formatDate(hdm.ngay_ky)}</td>
-                          <td className="table-cell text-gray-700">{ncc?.ten_nha_cung_cap || '--'}</td>
+                          <td className="table-cell text-gray-700">{tenNcc || '—'}</td>
+                          <td className="table-cell">
+                            {(() => {
+                              const badge = trangThaiHoaDonBadge(hdm.trang_thai_hoa_don);
+                              return <span className={badge.className}>{badge.label}</span>;
+                            })()}
+                          </td>
+                          <td className="table-cell text-gray-700 max-w-[180px]">
+                            {(() => {
+                              const links = parseHoaDonNhapLinks(hdm);
+                              if (!links.length) return <span>—</span>;
+                              return (
+                                <div className="flex flex-wrap gap-x-1 gap-y-0.5">
+                                  {links.map((link, idx) => (
+                                    <span key={link.id} className="inline-flex items-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => openHdnViewModal(link.id)}
+                                        className="font-medium text-blue-600 hover:text-blue-800 hover:underline transition-colors"
+                                        title={link.so_hoa_don}
+                                      >
+                                        {link.so_hoa_don}
+                                      </button>
+                                      {idx < links.length - 1 ? (
+                                        <span className="text-gray-400 ml-1">,</span>
+                                      ) : null}
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                          </td>
+                          <td className="table-cell text-gray-700 max-w-[180px]">
+                            {(() => {
+                              const links = parsePhieuNhapLinks(hdm);
+                              if (!links.length) return <span>—</span>;
+                              return (
+                                <div className="flex flex-wrap gap-x-1 gap-y-0.5">
+                                  {links.map((link, idx) => (
+                                    <span key={link.id} className="inline-flex items-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => openPnhViewModal(link.id)}
+                                        className="font-medium text-blue-600 hover:text-blue-800 hover:underline transition-colors"
+                                        title={link.so_phieu}
+                                      >
+                                        {link.so_phieu}
+                                      </button>
+                                      {idx < links.length - 1 ? (
+                                        <span className="text-gray-400 ml-1">,</span>
+                                      ) : null}
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+                          </td>
                           <td className="table-cell text-right whitespace-nowrap font-semibold text-gray-900">
                             {formatVND(hdm.tong_gia_tri)}
                           </td>
@@ -315,13 +458,15 @@ export default function HopDongMuaList() {
                           <td className="table-cell">
                             <div className="flex items-center justify-end gap-1">
                               <button
-                                onClick={() => navigate(`/hop-dong-mua/${hdm.id}`)}
+                                type="button"
+                                onClick={() => openViewModal(hdm)}
                                 className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
                                 title="Xem chi tiết"
                               >
-                                <ExternalLink className="w-4 h-4" />
+                                <Eye className="w-4 h-4" />
                               </button>
                               <button
+                                type="button"
                                 onClick={() => openPaymentModal(hdm)}
                                 className="p-1.5 rounded-lg text-gray-400 hover:text-green-600 hover:bg-green-50 transition-colors"
                                 title="Thanh toán"
@@ -329,14 +474,16 @@ export default function HopDongMuaList() {
                                 <Banknote className="w-4 h-4" />
                               </button>
                               <button
-                                onClick={() => navigate(`/hop-dong-mua/${hdm.id}`)}
+                                type="button"
+                                onClick={() => openEditInNewTab(hdm.id)}
                                 className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
-                                title="Sửa"
+                                title="Chỉnh sửa (tab mới)"
                               >
                                 <Pencil className="w-4 h-4" />
                               </button>
                               {isAdmin() && (
                                 <button
+                                  type="button"
                                   onClick={() => setDeleteTarget(hdm)}
                                   className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                                   title="Xóa"
@@ -347,102 +494,6 @@ export default function HopDongMuaList() {
                             </div>
                           </td>
                         </tr>
-
-                        {isExpanded && (
-                          <tr key={`${hdm.id}-exp`}>
-                            <td colSpan={7} className="p-0">
-                              <div className="bg-gray-50 px-6 py-4 border-t border-gray-100">
-                                {expandedData.loading ? (
-                                  <div className="flex items-center justify-center py-8">
-                                    <div className="w-6 h-6 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                                    <span className="ml-2 text-sm text-gray-500">Đang tải...</span>
-                                  </div>
-                                ) : (
-                                  <div className="space-y-5">
-                                    {/* Chi tiet */}
-                                    <div>
-                                      <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
-                                        <BookMarked className="w-4 h-4 text-gray-500" />
-                                        Chi tiết hợp đồng
-                                      </h4>
-                                      {expandedData.chi_tiet.length > 0 ? (
-                                        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                          <table className="w-full">
-                                            <thead>
-                                              <tr>
-                                                <th className="table-header text-xs">Tên sản phẩm</th>
-                                                <th className="table-header text-xs">Đơn vị</th>
-                                                <th className="table-header text-xs text-right">Số lượng</th>
-                                                <th className="table-header text-xs text-right">Đơn giá</th>
-                                                <th className="table-header text-xs text-right">Thuế (%)</th>
-                                                <th className="table-header text-xs text-right">Thành tiền</th>
-                                              </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-gray-200">
-                                              {expandedData.chi_tiet.map((ct: any) => (
-                                                <tr key={ct.id}>
-                                                  <td className="table-cell text-xs font-medium text-gray-900">{ct.ten_san_pham}</td>
-                                                  <td className="table-cell text-xs text-gray-500">{ct.don_vi}</td>
-                                                  <td className="table-cell text-xs text-right">{formatNumber(ct.so_luong)}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap">{formatVND(ct.don_gia)}</td>
-                                                  <td className="table-cell text-xs text-right">{formatPercent(ct.thue_suat)}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap font-semibold">{formatVND(ct.thanh_tien)}</td>
-                                                </tr>
-                                              ))}
-                                            </tbody>
-                                          </table>
-                                        </div>
-                                      ) : (
-                                        <p className="text-sm text-gray-400 italic">Chưa có chi tiết</p>
-                                      )}
-                                    </div>
-
-                                    {/* Dong tien */}
-                                    <div>
-                                      <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
-                                        <Banknote className="w-4 h-4 text-gray-500" />
-                                        Dòng tiền thanh toán
-                                      </h4>
-                                      {expandedData.dong_tien.length > 0 ? (
-                                        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                          <table className="w-full">
-                                            <thead>
-                                              <tr>
-                                                <th className="table-header text-xs">Ngày</th>
-                                                <th className="table-header text-xs">Mô tả</th>
-                                                <th className="table-header text-xs">Tài khoản</th>
-                                                <th className="table-header text-xs text-right">Số tiền</th>
-                                              </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-gray-200">
-                                              {expandedData.dong_tien.map((dt: any) => (
-                                                <tr key={dt.id}>
-                                                  <td className="table-cell text-xs text-gray-500 whitespace-nowrap">
-                                                    {dt.ngay_giao_dich
-                                                      ? dt.ngay_giao_dich.slice(0, 10).split('-').reverse().join('/')
-                                                      : '--'}
-                                                  </td>
-                                                  <td className="table-cell text-xs text-gray-700">{dt.mo_ta_giao_dich || '--'}</td>
-                                                  <td className="table-cell text-xs text-gray-700">{dt.ten_tai_khoan || '--'}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap font-semibold text-red-600">
-                                                    {formatVND(dt.so_tien)}
-                                                  </td>
-                                                </tr>
-                                              ))}
-                                            </tbody>
-                                          </table>
-                                        </div>
-                                      ) : (
-                                        <p className="text-sm text-gray-400 italic">Chưa có dòng tiền</p>
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </>
                     );
                   })
                 )}
@@ -558,6 +609,40 @@ export default function HopDongMuaList() {
         </div>
       </Modal>
 
+      <HopDongMuaViewModal
+        open={viewOpen}
+        hopDongMuaId={viewId}
+        onOpenChange={(open) => {
+          setViewOpen(open);
+          if (!open) setViewId(null);
+        }}
+        canDelete={isAdmin()}
+        onEdit={(id) => openEditInNewTab(id)}
+        onDelete={(hdm) => setDeleteTarget(hdm as HopDongMua)}
+      />
+
+      <HoaDonNhapViewModal
+        open={viewHdnOpen}
+        hoaDonNhapId={viewHdnId}
+        onOpenChange={(open) => {
+          setViewHdnOpen(open);
+          if (!open) setViewHdnId(null);
+        }}
+        canDelete={isAdmin()}
+        onEdit={(id) => navigate(`/hoa-don-nhap?sua=${id}`)}
+        onDelete={(hdn) => setDeleteHdnTarget(hdn)}
+      />
+
+      <PhieuNhapHangViewModal
+        open={viewPnhOpen}
+        phieuNhapHangId={viewPnhId}
+        onOpenChange={(open) => {
+          setViewPnhOpen(open);
+          if (!open) setViewPnhId(null);
+        }}
+        onEdit={(id) => navigate(`/phieu-nhap-hang?sua=${id}`)}
+      />
+
       {/* Delete Confirm */}
       <ConfirmDialog
         open={!!deleteTarget}
@@ -565,6 +650,17 @@ export default function HopDongMuaList() {
         title="Xóa hợp đồng mua"
         description={`Bạn có chắc muốn xóa hợp đồng mua "${deleteTarget?.so_hop_dong}"? Hành động này không thể hoàn tác.`}
         onConfirm={handleDelete}
+        confirmText="Xóa"
+        cancelText="Hủy"
+        variant="danger"
+      />
+
+      <ConfirmDialog
+        open={!!deleteHdnTarget}
+        onOpenChange={(open) => { if (!open) setDeleteHdnTarget(null); }}
+        title="Xóa hóa đơn nhập"
+        description={`Xóa hóa đơn «${deleteHdnTarget?.so_hoa_don}»? (Không ảnh hưởng tồn kho — tồn do phiếu nhập.)`}
+        onConfirm={handleDeleteHdn}
         confirmText="Xóa"
         cancelText="Hủy"
         variant="danger"

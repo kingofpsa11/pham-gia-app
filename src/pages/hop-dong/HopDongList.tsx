@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { hopDongApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
@@ -6,7 +6,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   formatVND,
   formatDate,
-  sortTheoNgayMoiNhat,
   trangThaiHopDongLabel,
   trangThaiHopDongColor,
 } from '../../lib/utils';
@@ -19,10 +18,41 @@ import { Plus, Trash2, FileText } from 'lucide-react';
 import type { HopDong, KhachHang } from '../../types';
 
 const PAGE_SIZE = 10;
+const LIST_STATE_KEY = 'hop-dong-list-state';
 
 interface HopDongRow extends HopDong {
   khach_hang?: KhachHang;
   tong_gia_tri?: number;
+}
+
+interface HopDongListState {
+  search: string;
+  currentPage: number;
+  filterKhachHang: string;
+  filterTrangThai: string;
+  filterDateFrom: string;
+  filterDateTo: string;
+  scrollY: number;
+}
+
+function readListState(): Partial<HopDongListState> {
+  try {
+    const raw = sessionStorage.getItem(LIST_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as Partial<HopDongListState>;
+  } catch {
+    return {};
+  }
+}
+
+function writeListState(state: HopDongListState) {
+  try {
+    sessionStorage.setItem(LIST_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore quota / private mode
+  }
 }
 
 export default function HopDongList() {
@@ -30,20 +60,49 @@ export default function HopDongList() {
   const addToast = useToastStore((s) => s.addToast);
   const isAdmin = useAuthStore((s) => s.isAdmin);
 
+  const saved = useRef(readListState()).current;
+  const skipPageReset = useRef(true);
+  const pendingScrollY = useRef(Number(saved.scrollY) > 0 ? Number(saved.scrollY) : 0);
+
   const [data, setData] = useState<HopDongRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
+  const [search, setSearch] = useState(String(saved.search ?? ''));
+  const [currentPage, setCurrentPage] = useState(
+    Number(saved.currentPage) > 0 ? Number(saved.currentPage) : 1,
+  );
   const [totalCount, setTotalCount] = useState(0);
 
-  const [filterKhachHang, setFilterKhachHang] = useState('');
-  const [filterTrangThai, setFilterTrangThai] = useState('');
-  const [filterDateFrom, setFilterDateFrom] = useState('');
-  const [filterDateTo, setFilterDateTo] = useState('');
+  const [filterKhachHang, setFilterKhachHang] = useState(String(saved.filterKhachHang ?? ''));
+  const [filterTrangThai, setFilterTrangThai] = useState(String(saved.filterTrangThai ?? ''));
+  const [filterDateFrom, setFilterDateFrom] = useState(String(saved.filterDateFrom ?? ''));
+  const [filterDateTo, setFilterDateTo] = useState(String(saved.filterDateTo ?? ''));
 
   const [deleteTarget, setDeleteTarget] = useState<HopDongRow | null>(null);
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+
+  const persist = useCallback(
+    (scrollY?: number) => {
+      writeListState({
+        search,
+        currentPage,
+        filterKhachHang,
+        filterTrangThai,
+        filterDateFrom,
+        filterDateTo,
+        scrollY: typeof scrollY === 'number' ? scrollY : window.scrollY || 0,
+      });
+    },
+    [search, currentPage, filterKhachHang, filterTrangThai, filterDateFrom, filterDateTo],
+  );
+
+  const openDetail = useCallback(
+    (id: number | string) => {
+      persist(window.scrollY || 0);
+      navigate(`/hop-dong/${id}`);
+    },
+    [navigate, persist],
+  );
 
   const fetchHopDong = useCallback(async () => {
     setLoading(true);
@@ -64,7 +123,7 @@ export default function HopDongList() {
         tong_gia_tri: r.tong_gia_tri,
       }));
 
-      setData(sortTheoNgayMoiNhat(hopDongRows, (r) => r.ngay_hop_dong));
+      setData(hopDongRows);
       setTotalCount(res.total || 0);
     } catch (err) {
       console.error('Loi tai danh sach hop dong:', err);
@@ -79,8 +138,26 @@ export default function HopDongList() {
   }, [fetchHopDong]);
 
   useEffect(() => {
+    persist();
+  }, [persist]);
+
+  useEffect(() => {
+    if (skipPageReset.current) {
+      skipPageReset.current = false;
+      return;
+    }
     setCurrentPage(1);
   }, [search, filterKhachHang, filterTrangThai, filterDateFrom, filterDateTo]);
+
+  useEffect(() => {
+    if (loading) return;
+    const y = pendingScrollY.current;
+    if (!(y > 0)) return;
+    pendingScrollY.current = 0;
+    requestAnimationFrame(() => {
+      window.scrollTo(0, y);
+    });
+  }, [loading, data]);
 
   async function handleDelete() {
     if (!deleteTarget) return;
@@ -108,28 +185,31 @@ export default function HopDongList() {
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Hợp đồng bán</h1>
+      <div className="page-header">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Hợp đồng bán</h1>
           <p className="mt-1 text-sm text-gray-500">Quản lý danh sách hợp đồng bán</p>
         </div>
-        <button className="btn-primary flex items-center gap-2" onClick={() => navigate('/hop-dong/tao-moi')}>
-          <Plus className="w-4 h-4" />
-          Thêm hợp đồng
-        </button>
+        <div className="page-actions">
+          <button
+            className="btn-primary flex items-center justify-center gap-2 w-full sm:w-auto"
+            onClick={() => navigate('/hop-dong/tao-moi')}
+          >
+            <Plus className="w-4 h-4" />
+            Thêm hợp đồng
+          </button>
+        </div>
       </div>
 
       {/* Search & Filters */}
       <div className="space-y-4">
-        <div className="flex items-center gap-4 flex-wrap">
-          <SearchInput
-            value={search}
-            onChange={setSearch}
-            placeholder="Tìm theo số hợp đồng, dự án..."
-          />
-        </div>
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Tìm theo số hợp đồng, dự án..."
+        />
 
-        <div className="flex items-end gap-4 flex-wrap">
+        <div className="filter-grid">
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
             <input
@@ -164,6 +244,7 @@ export default function HopDongList() {
             >
               <option value="">Tất cả</option>
               <option value="Hieu luc">Hiệu lực</option>
+              <option value="Hoan thanh">Hoàn thành</option>
               <option value="Thanh ly">Thanh lý</option>
               <option value="Huy">Hủy</option>
             </select>
@@ -171,7 +252,7 @@ export default function HopDongList() {
           {hasFilters && (
             <button
               onClick={clearFilters}
-              className="btn-secondary text-sm"
+              className="btn-secondary text-sm w-full sm:w-auto"
             >
               Xóa bộ lọc
             </button>
@@ -182,71 +263,114 @@ export default function HopDongList() {
       {/* Data Table or Empty State */}
       {loading || data.length > 0 ? (
         <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full">
-              <thead>
-                <tr>
-                  <th className="table-header">Số HĐ</th>
-                  <th className="table-header">Ngày</th>
-                  <th className="table-header">Khách hàng</th>
-                  <th className="table-header">Dự án</th>
-                  <th className="table-header">Trạng thái</th>
-                  <th className="table-header text-right">Phí vận chuyển</th>
-                  <th className="table-header text-right">Tổng giá trị</th>
-                  <th className="table-header w-20"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200">
-                {loading ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center">
-                      <div className="flex flex-col items-center gap-3">
-                        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                        <p className="text-sm text-gray-500">Đang tải...</p>
+          {loading ? (
+            <div className="py-12 flex flex-col items-center gap-3">
+              <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+              <p className="text-sm text-gray-500">Đang tải...</p>
+            </div>
+          ) : (
+            <>
+              <div className="mobile-list">
+                {data.map((hd) => (
+                  <div
+                    key={hd.id}
+                    className="mobile-list-card"
+                    onClick={() => openDetail(hd.id)}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-gray-900 truncate">{hd.so_hop_dong}</p>
+                        <p className="text-sm text-gray-600 truncate mt-0.5">
+                          {hd.khach_hang?.ten_cong_ty || '--'}
+                        </p>
+                        {hd.ten_du_an && (
+                          <p className="text-xs text-gray-500 truncate mt-0.5">{hd.ten_du_an}</p>
+                        )}
                       </div>
-                    </td>
-                  </tr>
-                ) : (
-                  data.map((hd) => (
-                    <tr
-                      key={hd.id}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
-                      onClick={() => navigate(`/hop-dong/${hd.id}`)}
-                    >
-                      <td className="table-cell">
-                        <span className="font-medium text-gray-900">{hd.so_hop_dong}</span>
-                      </td>
-                      <td className="table-cell text-gray-500">{formatDate(hd.ngay_hop_dong)}</td>
-                      <td className="table-cell text-gray-700">{hd.khach_hang?.ten_cong_ty || '--'}</td>
-                      <td className="table-cell text-gray-700">{hd.ten_du_an || '--'}</td>
-                      <td className="table-cell">
+                      <div className="flex items-center gap-2 shrink-0">
                         <span className={trangThaiHopDongColor(hd.trang_thai)}>
                           {trangThaiHopDongLabel(hd.trang_thai)}
                         </span>
-                      </td>
-                      <td className="table-cell text-right">{formatVND(hd.phi_van_chuyen)}</td>
-                      <td className="table-cell text-right font-semibold text-gray-900">
-                        {formatVND(hd.tong_gia_tri)}
-                      </td>
-                      <td className="table-cell">
-                        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                          {isAdmin() && (
-                            <button
-                              onClick={() => setDeleteTarget(hd)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                              title="Xóa"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                        {isAdmin() && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteTarget(hd);
+                            }}
+                            className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                            title="Xóa"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-3 flex items-center justify-between gap-2 text-sm">
+                      <span className="text-gray-500">{formatDate(hd.ngay_hop_dong)}</span>
+                      <span className="font-semibold text-gray-900">{formatVND(hd.tong_gia_tri)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="desktop-only-table">
+                <div className="table-scroll">
+                  <table className="w-full">
+                    <thead>
+                      <tr>
+                        <th className="table-header">Số HĐ</th>
+                        <th className="table-header">Ngày</th>
+                        <th className="table-header">Khách hàng</th>
+                        <th className="table-header">Dự án</th>
+                        <th className="table-header">Trạng thái</th>
+                        <th className="table-header text-right">Phí vận chuyển</th>
+                        <th className="table-header text-right">Tổng giá trị</th>
+                        <th className="table-header w-20"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {data.map((hd) => (
+                        <tr
+                          key={hd.id}
+                          className="hover:bg-gray-50 transition-colors cursor-pointer"
+                          onClick={() => openDetail(hd.id)}
+                        >
+                          <td className="table-cell">
+                            <span className="font-medium text-gray-900">{hd.so_hop_dong}</span>
+                          </td>
+                          <td className="table-cell text-gray-500">{formatDate(hd.ngay_hop_dong)}</td>
+                          <td className="table-cell text-gray-700">{hd.khach_hang?.ten_cong_ty || '--'}</td>
+                          <td className="table-cell text-gray-700">{hd.ten_du_an || '--'}</td>
+                          <td className="table-cell">
+                            <span className={trangThaiHopDongColor(hd.trang_thai)}>
+                              {trangThaiHopDongLabel(hd.trang_thai)}
+                            </span>
+                          </td>
+                          <td className="table-cell text-right">{formatVND(hd.phi_van_chuyen)}</td>
+                          <td className="table-cell text-right font-semibold text-gray-900">
+                            {formatVND(hd.tong_gia_tri)}
+                          </td>
+                          <td className="table-cell">
+                            <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                              {isAdmin() && (
+                                <button
+                                  onClick={() => setDeleteTarget(hd)}
+                                  className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  title="Xóa"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
 
           {totalPages > 1 && (
             <Pagination

@@ -86,7 +86,24 @@ export default function HopDongFilterField({
     if (!value) {
       setHdSearch('');
       selectedLabelRef.current = '';
+      return;
     }
+    if (selectedLabelRef.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await hopDongApi.get(Number(value));
+        const hd = res.data;
+        if (cancelled || !hd || selectedLabelRef.current) return;
+        const label = hopDongLabel(hd);
+        if (!label) return;
+        selectedLabelRef.current = label;
+        setHdSearch(label);
+      } catch {
+        /* ID đã chọn vẫn giữ; ô chỉ thiếu tên hiển thị */
+      }
+    })();
+    return () => { cancelled = true; };
   }, [value]);
 
   useEffect(() => {

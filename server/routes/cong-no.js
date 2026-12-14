@@ -25,16 +25,24 @@ router.get('/cong-no', async (_req, res) => {
          GROUP BY COALESCE(pgh.khach_hang_id, hd.khach_hang_id), kh.ten_cong_ty`
       ),
       query(
-        `SELECT khach_hang_id, SUM(COALESCE(ghi_no, 0)) AS tong_da_thanh_toan
-         FROM dong_tien
+        `SELECT khach_hang_id, SUM(COALESCE(so_tien, 0)) AS tong_da_thanh_toan
+         FROM dong_tien_moi
          WHERE khach_hang_id IS NOT NULL
+           AND (
+             loai_giao_dich = 'thu'
+             OR (loai_giao_dich = 'chuyen_khoan_noi_bo' AND chieu_tien = 'thu')
+           )
          GROUP BY khach_hang_id`
       ),
       queryOne(
-        `SELECT COALESCE(SUM(ghi_no), 0) AS tong
-         FROM dong_tien
+        `SELECT COALESCE(SUM(so_tien), 0) AS tong
+         FROM dong_tien_moi
          WHERE khach_hang_id IS NOT NULL
-           AND DATE(ngay_gio_giao_dich) >= ?`,
+           AND (
+             loai_giao_dich = 'thu'
+             OR (loai_giao_dich = 'chuyen_khoan_noi_bo' AND chieu_tien = 'thu')
+           )
+           AND DATE(ngay_giao_dich) >= ?`,
         [startOfMonth]
       ),
     ]);
@@ -56,9 +64,21 @@ router.get('/cong-no', async (_req, res) => {
       };
     });
 
+    // Include customers who paid but have no PGH yet (edge case)
+    for (const [khId, daThanhToan] of paidMap.entries()) {
+      if (customers.some((c) => c.khach_hang_id === khId)) continue;
+      customers.push({
+        khach_hang_id: khId,
+        ten_cong_ty: '',
+        tong_gia_tri_ghi_no: 0,
+        tong_da_thanh_toan: daThanhToan,
+        con_phai_thu: -daThanhToan,
+      });
+    }
+
     customers.sort((a, b) => b.con_phai_thu - a.con_phai_thu);
 
-    const tongCongNoPhaiThu = customers.reduce((s, c) => s + c.con_phai_thu, 0);
+    const tongCongNoPhaiThu = customers.reduce((s, c) => s + Math.max(0, c.con_phai_thu), 0);
     const soKhachHangDangNo = customers.filter((c) => c.con_phai_thu > 0).length;
 
     return res.json({

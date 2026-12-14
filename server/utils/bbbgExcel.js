@@ -200,6 +200,7 @@ function shiftMerges(xml, afterRow, delta) {
 
 const FIELD_ALIASES = {
   stt: ['{{stt}}', '{{STT}}'],
+  ma_vat_tu: ['{{ma_vat_tu}}', '{{MA_VAT_TU}}', '{{MA_VT}}'],
   ten_san_pham: ['{{ten_san_pham}}', '{{TEN_SAN_PHAM}}'],
   don_vi: ['{{don_vi}}', '{{DVT}}'],
   so_luong: ['{{so_luong}}', '{{SL}}'],
@@ -285,8 +286,10 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
   const soBbbg = opts.so_bbbg || buildSoBbbg(pgh.so_phieu, pgh.ngay_giao);
   const nguoiGiao = opts.nguoi_giao || 'Phạm Mạnh Hà';
   const chucVuGiao = opts.chuc_vu_giao || '';
-  const nguoiNhan = opts.nguoi_nhan || pgh.nguoi_dai_dien || '';
-  const chucVuNhan = opts.chuc_vu_nhan || pgh.chuc_vu || '';
+  // Để trống cho khách tự điền — không lấy sẵn từ khách hàng
+  const nguoiNhan = opts.nguoi_nhan != null ? String(opts.nguoi_nhan).trim() : '';
+  const chucVuNhan = opts.chuc_vu_nhan != null ? String(opts.chuc_vu_nhan).trim() : '';
+  const blankLine = '.................................................';
 
   const zip = await JSZip.loadAsync(templateBuffer);
   const sheetKeys = Object.keys(zip.files).filter((k) => /xl\/worksheets\/sheet\d+\.xml$/.test(k));
@@ -314,9 +317,9 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
     '{{nam}}': dateParts.nam,
     '{{ten_cong_ty}}': pgh.ten_cong_ty || '',
     '{{nguoi_giao}}': nguoiGiao,
-    '{{nguoi_nhan}}': nguoiNhan || '.................................................',
+    '{{nguoi_nhan}}': nguoiNhan || blankLine,
     '{{chuc_vu_giao}}': chucVuGiao,
-    '{{chuc_vu_nhan}}': chucVuNhan,
+    '{{chuc_vu_nhan}}': chucVuNhan || blankLine,
   };
 
   // Also replace composite shared strings
@@ -349,13 +352,16 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
     }
   }
 
+  // Cột cố định: A=STT, B=Mã VT, C→E=Tên SP (merge), F=ĐVT, G=SL, H=Ghi chú
+  // (mẫu cũ để {{ten_san_pham}} ở B — tách B=mã, C=tên)
   const COL_STT = resolveCol(phToCol, FIELD_ALIASES.stt, 'A');
-  const COL_TEN = resolveCol(phToCol, FIELD_ALIASES.ten_san_pham, 'B');
+  const COL_MA = 'B';
+  const COL_TEN = 'C';
   const COL_DVT = resolveCol(phToCol, FIELD_ALIASES.don_vi, 'F');
   const COL_SL = resolveCol(phToCol, FIELD_ALIASES.so_luong, 'G');
   const COL_GC = resolveCol(phToCol, FIELD_ALIASES.ghi_chu, 'H');
 
-  // Style border từ dòng mẫu; fallback theo mẫu BBBG gốc (A/F/G/H=3, B=12, C/D=10, E=11)
+  // Style border từ dòng mẫu; fallback theo mẫu BBBG gốc
   const templateCells = parseCells(templateRow.xml);
   const styleOf = (col, fallback) => {
     const found = templateCells.find((c) => c.col === col)?.styleIdx;
@@ -363,14 +369,54 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
   };
   const styleOverride = {
     A: styleOf('A', '3'),
-    B: styleOf('B', '12'),
-    C: styleOf('C', '10'),
+    B: styleOf('B', '3'),
+    C: styleOf('C', '12') || styleOf('B', '12'),
     D: styleOf('D', '10'),
     E: styleOf('E', '11'),
     F: styleOf('F', '3'),
     G: styleOf('G', '3'),
     H: styleOf('H', '3'),
   };
+
+  // Header dòng trên template: B = Mã VT, C = Tên sản phẩm
+  const headerRowNum = templateRow.rowNum - 1;
+  const headerRow = allRows.find((r) => r.rowNum === headerRowNum);
+  let sheetWorking = sheetXmlOrig;
+  if (headerRow) {
+    const maHeaderIdx = addSs('MÃ VT');
+    const tenHeaderIdx = addSs('TÊN SẢN PHẨM THEO HĐ');
+    let hdrXml = headerRow.xml;
+    const setHdrCell = (col, ssIdx, styleFallback) => {
+      const cellRe = new RegExp(`<c r="${col}${headerRowNum}"([^>]*)(?:/>|>([\\s\\S]*?)</c>)`);
+      const m = hdrXml.match(cellRe);
+      const style = (m?.[1].match(/s="(\d+)"/) || [])[1] || styleFallback;
+      const sAttr = style ? ` s="${style}"` : '';
+      const cell = `<c r="${col}${headerRowNum}"${sAttr} t="s"><v>${ssIdx}</v></c>`;
+      if (!m) {
+        hdrXml = hdrXml.replace('</row>', `${cell}</row>`);
+      } else {
+        hdrXml = hdrXml.replace(cellRe, cell);
+      }
+    };
+    setHdrCell('B', maHeaderIdx, '16');
+    setHdrCell('C', tenHeaderIdx, '17');
+    sheetWorking = sheetWorking.slice(0, headerRow.start) + hdrXml + sheetWorking.slice(headerRow.end);
+    // refresh templateRow offsets after header rewrite
+    const deltaHdr = hdrXml.length - headerRow.xml.length;
+    if (deltaHdr !== 0 && templateRow.start > headerRow.start) {
+      templateRow = {
+        ...templateRow,
+        start: templateRow.start + deltaHdr,
+        end: templateRow.end + deltaHdr,
+      };
+    }
+  }
+
+  // Đổi merge tên SP từ B:E → C:E trên dòng template (chừa cột B cho mã)
+  sheetWorking = sheetWorking.replace(
+    new RegExp(`<mergeCell ref="B${templateRow.rowNum}:E${templateRow.rowNum}"/>`, 'g'),
+    `<mergeCell ref="C${templateRow.rowNum}:E${templateRow.rowNum}"/>`,
+  );
 
   const tmplRowNum = templateRow.rowNum;
   const numItems = items.length;
@@ -381,10 +427,13 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
     const item = items[i];
     const rowNum = tmplRowNum + i;
     const soLuong = Number(item.so_luong_giao) || 0;
-    const tenText = item.ten_san_pham || '';
+    // BBBG chỉ hiện tên sản phẩm theo hợp đồng (không dùng tên CSDL)
+    const tenText = String(item.ten_san_pham || '').trim();
+    const maText = item.ma_vat_tu || '';
     const rowHeight = Math.min(90, Math.max(18, Math.ceil(tenText.length / 40) * 15));
     itemRowXmls.push(buildItemRow(templateRow.xml, rowNum, {
       [COL_STT]: addSs(String(i + 1)),
+      [COL_MA]: addSs(maText),
       [COL_TEN]: addSs(tenText),
       [COL_DVT]: addSs(item.don_vi || ''),
       [COL_GC]: addSs(item.ghi_chu || ''),
@@ -393,8 +442,12 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
     }, rowHeight, styleOverride));
   }
 
-  const before = sheetXmlOrig.slice(0, templateRow.start);
-  const after = sheetXmlOrig.slice(templateRow.end);
+  // Re-find template row in sheetWorking after header/merge patches
+  const workingRows = parseRows(sheetWorking);
+  const workingTmpl =
+    workingRows.find((r) => r.rowNum === tmplRowNum) || templateRow;
+  const before = sheetWorking.slice(0, workingTmpl.start);
+  const after = sheetWorking.slice(workingTmpl.end);
   const shiftedAfter = shiftAllRowNums(after, numExtra);
   let combined = before + itemRowXmls.join('') + shiftedAfter;
   combined = shiftMerges(combined, tmplRowNum, numExtra);
@@ -403,13 +456,19 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
     const origMergeRe = /<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g;
     const newMerges = [];
     let mm;
-    while ((mm = origMergeRe.exec(sheetXmlOrig)) !== null) {
+    while ((mm = origMergeRe.exec(sheetWorking)) !== null) {
+      let c1 = mm[1];
+      let c2 = mm[3];
       const r1 = parseInt(mm[2], 10);
       const r2 = parseInt(mm[4], 10);
+      // Merge tên SP: C:E (không còn B:E)
+      if (c1 === 'B' && c2 === 'E' && r1 === tmplRowNum) {
+        c1 = 'C';
+      }
       if (r1 <= tmplRowNum && r2 >= tmplRowNum) {
         for (let i = 1; i < numItems; i++) {
           newMerges.push(
-            `<mergeCell ref="${mm[1]}${r1 === tmplRowNum ? tmplRowNum + i : r1 + i}:${mm[3]}${r2 === tmplRowNum ? tmplRowNum + i : r2 + i}"/>`,
+            `<mergeCell ref="${c1}${r1 === tmplRowNum ? tmplRowNum + i : r1 + i}:${c2}${r2 === tmplRowNum ? tmplRowNum + i : r2 + i}"/>`,
           );
         }
       }
@@ -422,6 +481,12 @@ export async function generateBbbgExcel(phieuGiaoHangId, opts = {}) {
       );
     }
   }
+
+  // Header merge B:E → giữ B riêng, merge C:E
+  combined = combined.replace(
+    new RegExp(`<mergeCell ref="B${headerRowNum}:E${headerRowNum}"/>`, 'g'),
+    `<mergeCell ref="C${headerRowNum}:E${headerRowNum}"/>`,
+  );
 
   zip.file('xl/sharedStrings.xml', rebuildSharedStrings(ssXmlOrig, newSsTexts));
   zip.file(sheetKeys[0], combined);

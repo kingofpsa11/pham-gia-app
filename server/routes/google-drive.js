@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { requireAuth } from '../middleware/auth.js';
+import { getJwtSecret } from '../utils/jwtSecret.js';
 import {
   isGoogleDriveConfigured,
   buildGoogleAuthUrl,
@@ -9,22 +10,22 @@ import {
   saveDriveTokens,
   getDriveTokenRow,
   deleteDriveTokens,
+  inspectAccessToken,
 } from '../utils/googleDrive.js';
 
 const router = Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'phamgia_jwt_secret_change_this_2026';
 
 function buildState(userId, redirect, appOrigin) {
   return jwt.sign(
     { userId, redirect: redirect || '/cai-dat', origin: appOrigin || '' },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: '15m' },
   );
 }
 
 function parseState(state) {
   try {
-    return jwt.verify(state, JWT_SECRET);
+    return jwt.verify(state, getJwtSecret());
   } catch {
     return null;
   }
@@ -100,6 +101,10 @@ async function handleGoogleCallback(req, res, callbackPath) {
     }
 
     const { tokenData, googleEmail } = await completeOAuth(String(code), oauthRedirectUri);
+    const tokenInfo = await inspectAccessToken(tokenData.access_token);
+    if (tokenInfo && !tokenInfo.error && !tokenInfo.hasFullDrive) {
+      return redirectToApp(res, appOrigin, redirectPath, 'drive_error=insufficient_scope');
+    }
     await saveDriveTokens(parsed.userId, tokenData, googleEmail);
 
     return redirectToApp(res, appOrigin, redirectPath, 'drive_connected=1');

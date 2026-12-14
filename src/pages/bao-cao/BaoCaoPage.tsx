@@ -737,6 +737,7 @@ export default function BaoCaoPage() {
             >
               <option value="">Tất cả</option>
               <option value="Hieu luc">Hiệu lực</option>
+              <option value="Hoan thanh">Hoàn thành</option>
               <option value="Thanh ly">Thanh lý</option>
               <option value="Huy">Hủy</option>
             </select>

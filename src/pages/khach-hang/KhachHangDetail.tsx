@@ -200,9 +200,27 @@ export default function KhachHangDetail() {
 
     setSaving(true);
     try {
+      const maSoThue = form.ma_so_thue.trim();
+      if (maSoThue) {
+        const dup = await khachHangApi.checkMstTrung({
+          ma_so_thue: maSoThue,
+          exclude_id: khachHang!.id,
+        });
+        if (dup.exists) {
+          const ten = dup.data?.ten_cong_ty || '';
+          addToast(
+            'error',
+            ten
+              ? `Mã số thuế "${maSoThue}" đã tồn tại (khách hàng: ${ten}).`
+              : `Mã số thuế "${maSoThue}" đã tồn tại.`,
+          );
+          return;
+        }
+      }
+
       const payload = {
         ten_cong_ty: form.ten_cong_ty.trim(),
-        ma_so_thue: form.ma_so_thue.trim() || null,
+        ma_so_thue: maSoThue || null,
         dia_chi: form.dia_chi.trim() || null,
         dien_thoai: form.dien_thoai.trim() || null,
         email: form.email.trim() || null,
@@ -217,7 +235,7 @@ export default function KhachHangDetail() {
       fetchAll();
     } catch (err) {
       console.error('Lỗi cập nhật khách hàng:', err);
-      addToast('error', 'Không thể cập nhật khách hàng');
+      addToast('error', err instanceof Error ? err.message : 'Không thể cập nhật khách hàng');
     } finally {
       setSaving(false);
     }

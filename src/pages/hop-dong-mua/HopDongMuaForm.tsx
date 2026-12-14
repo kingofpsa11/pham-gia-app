@@ -1,46 +1,31 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { hopDongMuaApi, nhaCungCapApi } from '../../lib/api';
+import { hopDongMuaApi, nhaCungCapApi, vatTuApi, phieuNhapHangApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import {
   formatVND,
   generateSoHopDongMua,
+  todayVN,
+  isoToVN,
+  vnToISO,
+  isValidVNDate,
+  namTuNgay,
 } from '../../lib/utils';
-import { Save, Plus, Trash2, Search, X } from 'lucide-react';
+import { Save, Plus, Trash2, Search, X, PackagePlus } from 'lucide-react';
 import NumInput from '../../components/ui/NumInput';
-import type { NhaCungCap } from '../../types';
-
-// ── Date helpers (dd/mm/yyyy) ────────────────────────────────────────────────
-function todayVN(): string {
-  const d = new Date();
-  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-}
-
-function isoToVN(iso: string | null | undefined): string {
-  if (!iso) return todayVN();
-  const s = iso.includes('T') ? iso.split('T')[0] : iso;
-  const [y, m, dd] = s.split('-');
-  if (!y || !m || !dd) return todayVN();
-  return `${dd}/${m}/${y}`;
-}
-
-function vnToISO(vn: string): string {
-  const parts = vn.split('/');
-  if (parts.length === 3) {
-    const [dd, mm, yyyy] = parts;
-    if (dd && mm && yyyy && yyyy.length === 4) return `${yyyy}-${mm}-${dd}`;
-  }
-  return vn;
-}
-
-function isValidVNDate(s: string): boolean {
-  return /^\d{2}\/\d{2}\/\d{4}$/.test(s);
-}
+import VnDateInput from '../../components/ui/VnDateInput';
+import VatTuFilterField from '../../components/shared/VatTuFilterField';
+import type { NhaCungCap, VatTu } from '../../types';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface ChiTietRow {
   tempId: string;
   id?: number;
+  /** Tên ghi trên hợp đồng mua */
   ten_san_pham: string;
+  /** Tên trên CSDL (danh mục vật tư) — dùng để tìm/chọn VT */
+  ten_theo_vat_tu: string;
+  ma_vat_tu: string | null;
+  vat_tu_id: number | null;
   don_vi: string;
   so_luong: number;
   don_gia: number;
@@ -48,14 +33,22 @@ interface ChiTietRow {
   thanh_tien: number;
 }
 
-function calcThanhTien(soLuong: number, donGia: number, thueSuat: number): number {
-  return soLuong * donGia * (1 + thueSuat / 100);
+/** Thành tiền dòng = trước thuế (SL × đơn giá). Thuế gom ở phần tổng. */
+function calcThanhTien(soLuong: number, donGia: number): number {
+  return soLuong * donGia;
+}
+
+function vatTuPickText(vt: VatTu): string {
+  return vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || '';
 }
 
 function emptyRow(): ChiTietRow {
   return {
     tempId: crypto.randomUUID(),
     ten_san_pham: '',
+    ten_theo_vat_tu: '',
+    ma_vat_tu: null,
+    vat_tu_id: null,
     don_vi: '',
     so_luong: 1,
     don_gia: 0,
@@ -72,16 +65,20 @@ interface HopDongMuaFormProps {
   onCancel: () => void;
 }
 
-const inputCls = 'w-full px-2 py-1 text-sm border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
+const inputCls = 'w-full px-1 py-0.5 text-[13px] border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
 
 export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSaved, onCancel }: HopDongMuaFormProps) {
   const addToast = useToastStore((s) => s.addToast);
 
   const [soHopDong, setSoHopDong] = useState('');
+  const [tenDuAn, setTenDuAn] = useState('');
   const [ngayKy, setNgayKy] = useState(todayVN());
   const [ghiChu, setGhiChu] = useState('');
   const [chiTiet, setChiTiet] = useState<ChiTietRow[]>([emptyRow()]);
   const [saving, setSaving] = useState(false);
+  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+  /** Chỉ dùng khi tạo mới: lưu HĐ mua xong lập luôn phiếu nhập (tăng tồn). */
+  const [taoPhieuNhap, setTaoPhieuNhap] = useState(false);
 
   // NCC search
   const [nccId, setNccId] = useState('');
@@ -91,6 +88,14 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   const [nccDropOpen, setNccDropOpen] = useState(false);
   const [nccSearching, setNccSearching] = useState(false);
   const nccDropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Toàn bộ danh mục VT — không lọc tồn kho / không bắt buộc có trên HĐ bán
+    vatTuApi
+      .list({ limit: 5000 })
+      .then((r) => setVatTuList((r.data as VatTu[]) || []))
+      .catch(() => setVatTuList([]));
+  }, []);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -127,35 +132,76 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
 
   function populate(data: any) {
     setSoHopDong(data.so_hop_dong || '');
+    setTenDuAn(data.ten_du_an || '');
     setNgayKy(isoToVN(data.ngay_ky));
     setGhiChu(data.ghi_chu || '');
     setNccId(String(data.nha_cung_cap_id || ''));
     const name = data.ten_nha_cung_cap || data.nha_cung_cap?.ten_nha_cung_cap || '';
     setNccName(name);
     setNccSearch(name);
-    const rows: ChiTietRow[] = (data.chi_tiet || []).map((ct: any) => ({
-      tempId: crypto.randomUUID(),
-      id: ct.id,
-      ten_san_pham: ct.ten_san_pham || '',
-      don_vi: ct.don_vi || '',
-      so_luong: ct.so_luong || 1,
-      don_gia: ct.don_gia || 0,
-      thue_suat: ct.thue_suat ?? 10,
-      thanh_tien: ct.thanh_tien || 0,
-    }));
+    const rows: ChiTietRow[] = (data.chi_tiet || []).map((ct: any) => {
+      const tenHd = ct.ten_san_pham || '';
+      const tenCsdl =
+        ct.vat_tu_ten ||
+        ct.ten_vat_tu ||
+        ct.ten_theo_vat_tu ||
+        (ct.vat_tu_id
+          ? vatTuList.find((v) => Number(v.id) === Number(ct.vat_tu_id))?.ten_vat_tu
+          : '') ||
+        '';
+      return {
+        tempId: crypto.randomUUID(),
+        id: ct.id,
+        ten_san_pham: tenHd,
+        ten_theo_vat_tu: tenCsdl || tenHd,
+        ma_vat_tu: ct.ma_vat_tu || null,
+        vat_tu_id: ct.vat_tu_id ? Number(ct.vat_tu_id) : null,
+        don_vi: ct.don_vi || '',
+        so_luong: ct.so_luong || 1,
+        don_gia: ct.don_gia || 0,
+        thue_suat: ct.thue_suat ?? 10,
+        thanh_tien: calcThanhTien(ct.so_luong || 1, ct.don_gia || 0),
+      };
+    });
     setChiTiet(rows.length > 0 ? rows : [emptyRow()]);
   }
 
-  function updateRow(tempId: string, field: keyof ChiTietRow, value: string | number) {
+  function applyVatTuPick(tempId: string, vatTuId: string, picked?: VatTu | null) {
     setChiTiet((prev) =>
       prev.map((row) => {
         if (row.tempId !== tempId) return row;
-        const updated = { ...row, [field]: value };
-        updated.thanh_tien = calcThanhTien(
-          Number(updated.so_luong),
-          Number(updated.don_gia),
-          Number(updated.thue_suat)
-        );
+        if (!vatTuId || !picked) {
+          return { ...row, vat_tu_id: null, ma_vat_tu: null, ten_theo_vat_tu: '' };
+        }
+        const tenCsdl = vatTuPickText(picked);
+        // Mặc định tên trên HĐ = tên CSDL khi trống hoặc vẫn đang khớp tên CSDL cũ
+        const syncTenHd =
+          !(row.ten_san_pham || '').trim() ||
+          row.ten_san_pham.trim() === (row.ten_theo_vat_tu || '').trim();
+        return {
+          ...row,
+          vat_tu_id: Number(vatTuId),
+          ma_vat_tu: picked.ma_vat_tu || null,
+          ten_theo_vat_tu: tenCsdl,
+          ten_san_pham: syncTenHd ? tenCsdl : row.ten_san_pham,
+          don_vi: row.don_vi.trim() ? row.don_vi : picked.don_vi_tinh || '',
+        };
+      }),
+    );
+  }
+
+  function maVatTuOfRow(row: ChiTietRow): string {
+    if (row.ma_vat_tu) return row.ma_vat_tu;
+    if (!row.vat_tu_id) return '';
+    return vatTuList.find((v) => Number(v.id) === Number(row.vat_tu_id))?.ma_vat_tu || '';
+  }
+
+  function updateRow(tempId: string, field: keyof ChiTietRow, value: string | number | boolean) {
+    setChiTiet((prev) =>
+      prev.map((row) => {
+        if (row.tempId !== tempId) return row;
+        const updated = { ...row, [field]: value } as ChiTietRow;
+        updated.thanh_tien = calcThanhTien(Number(updated.so_luong), Number(updated.don_gia));
         return updated;
       })
     );
@@ -191,36 +237,146 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
     .filter((r) => r.thue_suat === 10)
     .reduce((s, r) => s + r.so_luong * r.don_gia * 0.1, 0);
 
+  function isBlankChiTietRow(r: ChiTietRow): boolean {
+    return (
+      !(r.ten_san_pham || '').trim() &&
+      !(r.ten_theo_vat_tu || '').trim() &&
+      !(r.vat_tu_id && r.vat_tu_id > 0) &&
+      !(r.don_vi || '').trim() &&
+      !(Number(r.don_gia) > 0)
+    );
+  }
+
   // ── Save ─────────────────────────────────────────────────────────────────
   async function handleSave() {
     if (!nccId) { addToast('warning', 'Vui lòng chọn nhà cung cấp'); return; }
     if (!soHopDong.trim()) { addToast('warning', 'Vui lòng nhập số hợp đồng'); return; }
     if (!isValidVNDate(ngayKy)) { addToast('warning', 'Ngày ký không hợp lệ (dd/mm/yyyy)'); return; }
-    const validRows = chiTiet.filter((r) => r.ten_san_pham.trim() && r.so_luong > 0 && r.don_gia > 0);
-    if (validRows.length === 0) { addToast('warning', 'Vui lòng thêm ít nhất một sản phẩm'); return; }
+
+    // Tên theo HĐ trống → mặc định = tên CSDL; cập nhật form để người dùng thấy
+    const normalized = chiTiet.map((r) => {
+      const tenCsdl = (r.ten_theo_vat_tu || '').trim();
+      const tenHd = (r.ten_san_pham || '').trim() || tenCsdl;
+      return {
+        ...r,
+        ten_theo_vat_tu: tenCsdl || r.ten_theo_vat_tu,
+        ten_san_pham: tenHd,
+        thanh_tien: calcThanhTien(Number(r.so_luong), Number(r.don_gia)),
+      };
+    });
+    setChiTiet(normalized);
+
+    const errors: string[] = [];
+    normalized.forEach((r, i) => {
+      if (isBlankChiTietRow(r)) return;
+      const stt = i + 1;
+      if (!(r.ten_san_pham || '').trim()) {
+        errors.push(`Dòng ${stt}: thiếu tên theo HĐ (và chưa có tên CSDL để điền)`);
+      }
+      if (!(Number(r.so_luong) > 0)) {
+        errors.push(`Dòng ${stt}: số lượng phải lớn hơn 0`);
+      }
+      if (!(Number(r.don_gia) > 0)) {
+        errors.push(`Dòng ${stt}: đơn giá phải lớn hơn 0`);
+      }
+    });
+    if (errors.length) {
+      const shown = errors.slice(0, 4).join('. ');
+      addToast(
+        'warning',
+        errors.length > 4
+          ? `${shown}. … (+${errors.length - 4} lỗi). Không lưu hợp đồng.`
+          : `${shown}. Không lưu hợp đồng.`,
+      );
+      return;
+    }
+
+    const validRows = normalized.filter((r) => !isBlankChiTietRow(r));
+    if (validRows.length === 0) {
+      addToast('warning', 'Vui lòng thêm ít nhất một sản phẩm');
+      return;
+    }
+
+    const tongLuu =
+      validRows.reduce((s, r) => s + r.so_luong * r.don_gia, 0) +
+      validRows.reduce((s, r) => s + r.so_luong * r.don_gia * (r.thue_suat / 100), 0);
 
     setSaving(true);
     try {
       const payload = {
         so_hop_dong: soHopDong.trim(),
+        ten_du_an: tenDuAn.trim() || null,
         ngay_ky: vnToISO(ngayKy),
         nha_cung_cap_id: Number(nccId),
-        tong_gia_tri: tongThanhToan,
+        tong_gia_tri: tongLuu,
         ghi_chu: ghiChu.trim() || null,
-        chi_tiet: validRows.map((r) => ({
-          ten_san_pham: r.ten_san_pham.trim(),
-          don_vi: r.don_vi.trim(),
-          so_luong: r.so_luong,
-          don_gia: r.don_gia,
-          thue_suat: r.thue_suat,
-          thanh_tien: r.thanh_tien,
-        })),
+        chi_tiet: validRows.map((r) => {
+          const tenHd = r.ten_san_pham.trim();
+          return {
+            // Giữ id dòng cũ để HĐN/PNH không mất liên kết khi sửa HĐ
+            id: r.id || undefined,
+            ten_san_pham: tenHd,
+            // HĐN vẫn dùng cột này — mặc định giống tên theo HĐ
+            ten_tren_hoa_don: tenHd || null,
+            ten_vat_tu: r.ten_theo_vat_tu.trim() || tenHd || null,
+            vat_tu_id: r.vat_tu_id && r.vat_tu_id > 0 ? r.vat_tu_id : null,
+            don_vi: r.don_vi.trim(),
+            so_luong: r.so_luong,
+            don_gia: r.don_gia,
+            thue_suat: r.thue_suat,
+            thanh_tien: calcThanhTien(r.so_luong, r.don_gia),
+          };
+        }),
       };
 
       if (mode === 'create') {
         const result = await hopDongMuaApi.create(payload);
-        addToast('success', 'Tạo hợp đồng mua thành công');
-        onSaved(result.data.id);
+        const hdmId = Number(result.data?.id);
+        if (!hdmId) throw new Error('Thiếu id hợp đồng mua');
+
+        if (taoPhieuNhap) {
+          try {
+            const detailRes = await hopDongMuaApi.get(hdmId);
+            const lines = ((detailRes.data?.chi_tiet || []) as any[]).filter(
+              (ct) => Number(ct.vat_tu_id) > 0 && Number(ct.so_luong) > 0,
+            );
+            if (!lines.length) {
+              addToast(
+                'warning',
+                'Đã tạo HĐ mua nhưng không có vật tư để lập phiếu nhập',
+              );
+            } else {
+              const nam = namTuNgay(ngayKy, vnToISO(ngayKy));
+              const soRes = await phieuNhapHangApi.soTiepTheo(nam);
+              await phieuNhapHangApi.create({
+                so_phieu: soRes.data?.so,
+                ngay_nhap: vnToISO(ngayKy),
+                nha_cung_cap_id: Number(nccId),
+                hop_dong_mua_id: hdmId,
+                hoa_don_nhap_id: null,
+                ghi_chu: `Nhập theo HĐ ${soHopDong.trim()}`,
+                chi_tiet: lines.map((ct) => ({
+                  vat_tu_id: Number(ct.vat_tu_id),
+                  hop_dong_mua_chi_tiet_id: ct.id || null,
+                  so_luong: Number(ct.so_luong),
+                  don_gia: ct.don_gia != null ? Number(ct.don_gia) : null,
+                  ghi_chu: '',
+                })),
+              });
+              addToast('success', 'Đã tạo hợp đồng mua và phiếu nhập hàng');
+            }
+          } catch (err) {
+            addToast(
+              'warning',
+              err instanceof Error
+                ? `Đã tạo HĐ mua nhưng lỗi phiếu nhập: ${err.message}`
+                : 'Đã tạo HĐ mua nhưng không tạo được phiếu nhập',
+            );
+          }
+        } else {
+          addToast('success', 'Tạo hợp đồng mua thành công');
+        }
+        onSaved(hdmId);
       } else {
         await hopDongMuaApi.update(hopDongMuaId!, payload);
         addToast('success', 'Cập nhật hợp đồng mua thành công');
@@ -236,8 +392,27 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
       {/* Header info */}
-      <div className="p-4 border-b border-gray-100">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
+      <div className="p-4 border-b border-gray-100 space-y-3">
+        {mode === 'create' && (
+          <label className="flex items-start gap-3 p-3 rounded-lg border border-blue-200 bg-blue-50 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              className="mt-1 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              checked={taoPhieuNhap}
+              onChange={(e) => setTaoPhieuNhap(e.target.checked)}
+            />
+            <span className="min-w-0">
+              <span className="font-semibold text-sm text-blue-900 inline-flex items-center gap-1.5">
+                <PackagePlus className="w-4 h-4 shrink-0" />
+                Đồng thời tạo phiếu nhập hàng
+              </span>
+              <span className="block text-xs text-blue-800/80 mt-0.5">
+                Sau khi lưu HĐ sẽ lập phiếu nhập theo đúng SL dòng hàng và tăng tồn kho.
+              </span>
+            </span>
+          </label>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1">Số Hợp đồng <span className="text-red-500">*</span></label>
             <input
@@ -250,15 +425,19 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-600 mb-1">Ngày ký</label>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Tên dự án</label>
             <input
               type="text"
-              value={ngayKy}
-              onChange={(e) => setNgayKy(e.target.value)}
+              value={tenDuAn}
+              onChange={(e) => setTenDuAn(e.target.value)}
               className="input-field text-sm"
-              placeholder="dd/mm/yyyy"
-              maxLength={10}
+              placeholder="Tên dự án..."
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Ngày ký</label>
+            <VnDateInput value={ngayKy} onChange={setNgayKy} />
           </div>
 
           <div className="lg:col-span-2 relative" ref={nccDropRef}>
@@ -339,26 +518,40 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           <span className="text-xs font-bold text-gray-600 uppercase tracking-widest">Chi tiết sản phẩm hợp đồng</span>
         </div>
 
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full text-sm">
+        <div className="rounded-lg border border-gray-200 overflow-hidden">
+          <table className="chi-tiet-compact">
+            <colgroup>
+              <col className="w-[2.75rem]" />
+              <col className="w-[5%]" />
+              <col />
+              <col />
+              <col className="w-[4%]" />
+              <col className="w-[5%]" />
+              <col className="w-[9%]" />
+              <col className="w-[9%]" />
+              <col className="w-[4%]" />
+              <col className="w-[2.75rem]" />
+            </colgroup>
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-10">STT</th>
-                <th className="px-2 py-2.5 text-left text-xs font-bold text-gray-600">TÊN SẢN PHẨM</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-16">ĐV</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-16">SL</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-32">ĐƠN GIÁ</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-32">THÀNH TIỀN</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-20">VAT</th>
-                <th className="w-16"></th>
+                <th className="text-center text-gray-600">STT</th>
+                <th className="text-left text-gray-600">Mã</th>
+                <th className="text-left text-gray-600">Tên trên CSDL</th>
+                <th className="text-left text-gray-600">Tên theo HĐ</th>
+                <th className="text-center text-gray-600">ĐV</th>
+                <th className="text-right text-gray-600">SL</th>
+                <th className="text-right text-gray-600">Đơn giá</th>
+                <th className="text-right text-gray-600">Thành tiền</th>
+                <th className="text-center text-gray-600">VAT</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
               {chiTiet.map((row, idx) => (
                 <tr key={row.tempId} className="group border-b border-gray-100 hover:bg-blue-50/30 transition-colors">
-                  <td className="px-2 py-1 text-center">
-                    <div className="flex flex-col items-center gap-0.5">
-                      <span className="text-xs text-gray-500 font-medium">{idx + 1}</span>
+                  <td className="text-center align-middle">
+                    <div className="flex flex-col items-center gap-px">
+                      <span className="text-[13px] text-gray-500 font-bold tabular-nums">{idx + 1}</span>
                       <button
                         onClick={() => insertRowAfter(row.tempId)}
                         title="Thêm dòng bên dưới"
@@ -368,16 +561,47 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       </button>
                     </div>
                   </td>
-                  <td className="px-2 py-1">
-                    <input
-                      type="text"
-                      value={row.ten_san_pham}
-                      onChange={(e) => updateRow(row.tempId, 'ten_san_pham', e.target.value)}
-                      className={inputCls}
-                      placeholder="Tên sản phẩm..."
+                  <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px]">
+                    {maVatTuOfRow(row) || '—'}
+                  </td>
+                  <td className="chi-tiet-name">
+                    <VatTuFilterField
+                      value={row.vat_tu_id ? String(row.vat_tu_id) : ''}
+                      onChange={(id, picked) => applyVatTuPick(row.tempId, id, picked)}
+                      options={vatTuList}
+                      allowFreeText
+                      textValue={row.ten_theo_vat_tu}
+                      onTextChange={(text) =>
+                        setChiTiet((prev) =>
+                          prev.map((r) => {
+                            if (r.tempId !== row.tempId) return r;
+                            const syncTenHd =
+                              !(r.ten_san_pham || '').trim() ||
+                              r.ten_san_pham.trim() === (r.ten_theo_vat_tu || '').trim();
+                            return {
+                              ...r,
+                              ten_theo_vat_tu: text,
+                              ...(syncTenHd ? { ten_san_pham: text } : {}),
+                            };
+                          }),
+                        )
+                      }
+                      getPickText={vatTuPickText}
+                      placeholder="Tìm tên/mã VT..."
+                      hideTonKho
+                      className="w-full"
                     />
                   </td>
-                  <td className="px-1 py-1">
+                  <td className="chi-tiet-name">
+                    <textarea
+                      value={row.ten_san_pham}
+                      rows={Math.min(4, Math.max(1, Math.ceil((row.ten_san_pham || '').length / 28)))}
+                      onChange={(e) => updateRow(row.tempId, 'ten_san_pham', e.target.value)}
+                      className={`${inputCls} resize-none whitespace-pre-wrap break-words leading-snug`}
+                      placeholder="Tên trên HĐ..."
+                    />
+                  </td>
+                  <td>
                     <input
                       type="text"
                       value={row.don_vi}
@@ -386,48 +610,48 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       placeholder="ĐV"
                     />
                   </td>
-                  <td className="px-1 py-1">
+                  <td className="num-col">
                     <NumInput
                       value={row.so_luong}
                       onChange={(v) => updateRow(row.tempId, 'so_luong', v)}
-                      className={`${inputCls} text-center`}
+                      className={`${inputCls} text-right tabular-nums`}
                       min={1}
                       isInteger
                       format="number"
                     />
                   </td>
-                  <td className="px-1 py-1">
+                  <td className="num-col">
                     <NumInput
                       value={row.don_gia}
                       onChange={(v) => updateRow(row.tempId, 'don_gia', v)}
-                      className={`${inputCls} text-right text-blue-700`}
+                      className={`${inputCls} text-right tabular-nums text-blue-700`}
                       min={0}
                       isInteger
                       format="money"
                     />
                   </td>
-                  <td className="px-2 py-1 text-right text-sm font-semibold text-gray-800 whitespace-nowrap">
+                  <td className="num-col font-semibold text-gray-800">
                     {row.thanh_tien > 0 ? formatVND(row.thanh_tien) : <span className="text-gray-400">0</span>}
                   </td>
-                  <td className="px-1 py-1">
+                  <td className="num-col">
                     <select
                       value={row.thue_suat}
                       onChange={(e) => updateRow(row.tempId, 'thue_suat', Number(e.target.value))}
-                      className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white"
+                      className="w-full px-0.5 py-0.5 text-[13px] text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white"
                     >
                       <option value={0}>0%</option>
                       <option value={8}>8%</option>
                       <option value={10}>10%</option>
                     </select>
                   </td>
-                  <td className="px-1 py-1 text-center">
+                  <td className="text-center align-middle">
                     <button
                       onClick={() => removeRow(row.tempId)}
                       disabled={chiTiet.length <= 1}
-                      className="p-1 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
+                      className="p-0.5 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
                       title="Xóa dòng"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3 h-3" />
                     </button>
                   </td>
                 </tr>
@@ -449,18 +673,16 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         <div className="rounded-xl p-4 bg-white border border-gray-200 max-w-sm ml-auto">
           <div className="space-y-1.5 text-sm">
             <div className="flex justify-between">
-              <span className="text-gray-600">Tiền hàng (Chưa VAT):</span>
+              <span className="text-gray-600">Tiền hàng (chưa VAT):</span>
               <span className="font-medium text-gray-900">{tongTruocVAT > 0 ? formatVND(tongTruocVAT) : '0'}</span>
             </div>
-            {vat8 > 0 && (
-              <div className="flex justify-between">
-                <span className="text-red-500">Thuế VAT 8%:</span>
-                <span className="text-red-500">{formatVND(vat8)}</span>
-              </div>
-            )}
+            <div className="flex justify-between">
+              <span className="text-red-500">Thuế VAT 8%:</span>
+              <span className="text-red-500">{formatVND(vat8)}</span>
+            </div>
             <div className="flex justify-between">
               <span className="text-red-500">Thuế VAT 10%:</span>
-              <span className="text-red-500">{vat10 > 0 ? formatVND(vat10) : '0'}</span>
+              <span className="text-red-500">{formatVND(vat10)}</span>
             </div>
             <div className="border-t border-gray-200 pt-2 mt-2 flex justify-between items-center">
               <span className="font-bold text-gray-800 uppercase text-xs tracking-wide">Tổng thanh toán:</span>
@@ -473,7 +695,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
       </div>
 
       {/* Footer */}
-      <div className="px-4 py-3 border-t border-gray-100 bg-gray-50 rounded-b-xl flex items-center justify-between">
+      <div className="px-4 py-3 border-t border-gray-100 bg-gray-50 rounded-b-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <button
           onClick={onCancel}
           className="px-5 py-2 text-sm font-semibold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
@@ -481,12 +703,16 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           {mode === 'create' ? 'QUAY LẠI' : 'HỦY'}
         </button>
         <button
-          className="flex items-center gap-2 px-5 py-2 bg-blue-600 text-white text-sm font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-sm disabled:opacity-50"
+          className="flex items-center justify-center gap-2 px-5 py-2 bg-blue-600 text-white text-sm font-bold rounded-lg hover:bg-blue-700 transition-colors shadow-sm disabled:opacity-50 sm:ml-auto"
           onClick={handleSave}
           disabled={saving}
         >
           <Save className="w-4 h-4" />
-          {saving ? 'Đang lưu...' : 'LƯU HỢP ĐỒNG'}
+          {saving
+            ? 'Đang lưu...'
+            : mode === 'create' && taoPhieuNhap
+              ? 'LƯU HĐ + PHIẾU NHẬP'
+              : 'LƯU HỢP ĐỒNG'}
         </button>
       </div>
     </div>

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-
 import { useAuthStore } from './store/auth';
 import AppLayout from './components/layout/AppLayout';
 import ProtectedRoute from './components/shared/ProtectedRoute';
+import DocumentTitle from './components/shared/DocumentTitle';
 import LoginPage from './pages/login/LoginPage';
 
 import DashboardPage from './pages/dashboard/DashboardPage';
@@ -26,8 +27,11 @@ import HopDongMuaList from './pages/hop-dong-mua/HopDongMuaList';
 import HopDongMuaCreate from './pages/hop-dong-mua/HopDongMuaCreate';
 import HopDongMuaDetail from './pages/hop-dong-mua/HopDongMuaDetail';
 import HoaDonNhapList from './pages/hoa-don-nhap/HoaDonNhapList';
+import PhieuNhapHangList from './pages/phieu-nhap-hang/PhieuNhapHangList';
 import VatTuList from './pages/vat-tu/VatTuList';
 import BaoCaoPage from './pages/bao-cao/BaoCaoPage';
+import BaoCaoTonKhoPage from './pages/bao-cao/BaoCaoTonKhoPage';
+import BangChiTietPage from './pages/bao-cao/BangChiTietPage';
 import PhanTichDongTienPage from './pages/bao-cao/PhanTichDongTienPage';
 import TaiKhoanList from './pages/tai-khoan/TaiKhoanList';
 import CaiDatPage from './pages/cai-dat/CaiDatPage';
@@ -52,6 +56,7 @@ function App() {
         v7_relativeSplatPath: true,
       }}
     >
+      <DocumentTitle />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<ProtectedRoute />}>
@@ -85,8 +90,12 @@ function App() {
             <Route path="/hop-dong-mua/tao-moi" element={<HopDongMuaCreate />} />
             <Route path="/hop-dong-mua/:id" element={<HopDongMuaDetail />} />
             <Route path="/hoa-don-nhap" element={<HoaDonNhapList />} />
+            <Route path="/hoa-don-nhap/:id" element={<Navigate to="/hoa-don-nhap" replace />} />
+            <Route path="/phieu-nhap-hang" element={<PhieuNhapHangList />} />
             <Route path="/vat-tu" element={<VatTuList />} />
             <Route path="/bao-cao" element={<BaoCaoPage />} />
+            <Route path="/bao-cao-ton-kho" element={<BaoCaoTonKhoPage />} />
+            <Route path="/bang-chi-tiet" element={<BangChiTietPage />} />
             <Route path="/phan-tich-dong-tien" element={<PhanTichDongTienPage />} />
             <Route path="/tai-khoan" element={<Navigate to="/danh-muc/tai-khoan" replace />} />
             <Route path="/cai-dat" element={<CaiDatPage />} />

@@ -1,4 +1,4 @@
-import { Router } from 'express';
+﻿import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
@@ -11,6 +11,9 @@ import { calcTongThanhToanHopDong } from '../utils/baoGiaCalc.js';
 import { nextSoHopDongBan } from '../utils/soChungTu.js';
 import { optionalAuth } from '../middleware/auth.js';
 import { ensureHopDongDriveFolders } from '../utils/hopDongDrive.js';
+import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
+import { copyDriveFolderContents, getValidAccessToken } from '../utils/googleDrive.js';
+import { toSqlLikePattern } from '../utils/searchLike.js';
 
 const router = Router();
 router.use(optionalAuth);
@@ -20,9 +23,10 @@ function insertId(result) {
 }
 
 const HD_JOIN_SELECT = `
-  SELECT hd.*, kh.ten_cong_ty
+  SELECT hd.*, kh.ten_cong_ty, bg.so_bao_gia AS bao_gia_so_bao_gia
   FROM hop_dong hd
   LEFT JOIN khach_hang kh ON hd.khach_hang_id = kh.id
+  LEFT JOIN bao_gia bg ON bg.id = hd.bao_gia_id
 `;
 
 function shapeHopDong(row, chiTiet) {
@@ -31,7 +35,14 @@ function shapeHopDong(row, chiTiet) {
     khach_hang: row.ten_cong_ty
       ? { id: row.khach_hang_id, ten_cong_ty: row.ten_cong_ty }
       : undefined,
+    bao_gia: row.bao_gia_id
+      ? {
+          id: Number(row.bao_gia_id),
+          so_bao_gia: row.bao_gia_so_bao_gia || '',
+        }
+      : undefined,
   };
+  delete shaped.bao_gia_so_bao_gia;
   if (chiTiet !== undefined) shaped.chi_tiet = chiTiet;
   return shaped;
 }
@@ -56,8 +67,19 @@ async function attachDriveFolders(req, hopDongId, { forceNew = false } = {}) {
         'UPDATE hop_dong SET ten_folder_du_an = ?, id_folder_du_an = ? WHERE id = ?',
         [drive.ten_folder || '', drive.id_folder, hopDongId],
       );
-      row.ten_folder_du_an = drive.ten_folder || '';
-      row.id_folder_du_an = drive.id_folder;
+      const saved = await loadHopDongJoined(hopDongId);
+      if (saved) {
+        row.ten_folder_du_an = saved.ten_folder_du_an;
+        row.id_folder_du_an = saved.id_folder_du_an;
+      } else {
+        row.ten_folder_du_an = drive.ten_folder || '';
+        row.id_folder_du_an = drive.id_folder;
+      }
+      console.log('Saved hop_dong Drive folder', {
+        hopDongId,
+        id_folder_du_an: row.id_folder_du_an,
+        ten_folder_du_an: row.ten_folder_du_an,
+      });
     }
     return { data: shapeHopDong(row), drive, warning: drive?.warning || null };
   } catch (err) {
@@ -65,9 +87,76 @@ async function attachDriveFolders(req, hopDongId, { forceNew = false } = {}) {
     const row = await loadHopDongJoined(hopDongId);
     return {
       data: row ? shapeHopDong(row) : null,
-      warning: err.message || 'Không tạo được thư mục Google Drive',
+      warning: err.message || 'KhÃ´ng táº¡o Ä‘Æ°á»£c thÆ° má»¥c Google Drive',
     };
   }
+}
+
+const CHI_TIET_SELECT = `
+  SELECT hdct.*, ncc.ten_nha_cung_cap, vt.ma_vat_tu
+  FROM hop_dong_chi_tiet hdct
+  LEFT JOIN nha_cung_cap ncc ON ncc.id = hdct.nha_cung_cap_id
+  LEFT JOIN vat_tu vt ON vt.id = hdct.vat_tu_id
+`;
+
+function nhaCungCapId(ct) {
+  const n = Number(ct?.nha_cung_cap_id);
+  return n > 0 ? n : null;
+}
+
+async function replaceThanhPhan(hdctId, items) {
+  await query('DELETE FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?', [hdctId]);
+  for (const tp of items || []) {
+    const vatTuId = Number(tp.vat_tu_id);
+    const dinhMuc = Number(tp.so_luong_dinh_muc);
+    if (!vatTuId || !(dinhMuc > 0)) continue;
+    await query(
+      `INSERT INTO hop_dong_chi_tiet_thanh_phan
+        (hop_dong_chi_tiet_id, vat_tu_id, so_luong_dinh_muc, ghi_chu)
+       VALUES (?, ?, ?, ?)`,
+      [hdctId, vatTuId, dinhMuc, tp.ghi_chu || ''],
+    );
+  }
+}
+
+async function loadThanhPhanForChiTiet(chiTietRows) {
+  if (!chiTietRows?.length) return chiTietRows || [];
+  const ids = chiTietRows.map((r) => Number(r.id)).filter(Boolean);
+  if (!ids.length) return chiTietRows.map((ct) => ({ ...ct, thanh_phan: [] }));
+  const ph = ids.map(() => '?').join(',');
+  const tps = await query(
+    `SELECT tp.*, vt.ma_vat_tu, vt.ten_vat_tu, vt.don_vi_tinh, vt.ton_kho
+     FROM hop_dong_chi_tiet_thanh_phan tp
+     LEFT JOIN vat_tu vt ON vt.id = tp.vat_tu_id
+     WHERE tp.hop_dong_chi_tiet_id IN (${ph})
+     ORDER BY tp.id`,
+    ids,
+  );
+  const byHdct = new Map();
+  for (const tp of tps) {
+    const key = Number(tp.hop_dong_chi_tiet_id);
+    if (!byHdct.has(key)) byHdct.set(key, []);
+    byHdct.get(key).push({
+      id: tp.id,
+      hop_dong_chi_tiet_id: tp.hop_dong_chi_tiet_id,
+      vat_tu_id: tp.vat_tu_id,
+      so_luong_dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
+      ghi_chu: tp.ghi_chu || '',
+      vat_tu: tp.vat_tu_id
+        ? {
+            id: tp.vat_tu_id,
+            ma_vat_tu: tp.ma_vat_tu,
+            ten_vat_tu: tp.ten_vat_tu,
+            don_vi_tinh: tp.don_vi_tinh,
+            ton_kho: tp.ton_kho,
+          }
+        : undefined,
+    });
+  }
+  return chiTietRows.map((ct) => ({
+    ...ct,
+    thanh_phan: byHdct.get(Number(ct.id)) || [],
+  }));
 }
 
 function mergeHopDongUpdate(existing, body) {
@@ -78,6 +167,7 @@ function mergeHopDongUpdate(existing, body) {
     ngay_hop_dong: body.ngay_hop_dong ?? existing.ngay_hop_dong,
     file_hop_dong_id: body.file_hop_dong_id !== undefined ? (body.file_hop_dong_id || '') : (existing.file_hop_dong_id || ''),
     ten_folder_du_an: body.ten_folder_du_an !== undefined ? (body.ten_folder_du_an || '') : (existing.ten_folder_du_an || ''),
+    id_folder_du_an: body.id_folder_du_an !== undefined ? (body.id_folder_du_an || '') : (existing.id_folder_du_an || ''),
     mo_ta_noi_dung: body.mo_ta_noi_dung !== undefined ? (body.mo_ta_noi_dung || '') : (existing.mo_ta_noi_dung || ''),
     trang_thai: body.trang_thai ?? existing.trang_thai ?? 'Hieu luc',
     phi_van_chuyen: body.phi_van_chuyen ?? existing.phi_van_chuyen ?? 0,
@@ -99,10 +189,10 @@ router.get('/hop-dong', async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (search) {
+    const like = toSqlLikePattern(search);
+    if (like) {
       conditions.push('(hd.so_hop_dong LIKE ? OR hd.ten_du_an LIKE ? OR kh.ten_cong_ty LIKE ?)');
-      const s = `%${search}%`;
-      params.push(s, s, s);
+      params.push(like, like, like);
     }
     if (khachHangId) {
       conditions.push('hd.khach_hang_id = ?');
@@ -130,7 +220,13 @@ router.get('/hop-dong', async (req, res) => {
     );
     const rows = await query(
       `${HD_JOIN_SELECT}
-       ${where} ORDER BY UNIX_TIMESTAMP(hd.ngay_hop_dong) DESC, hd.id DESC ${sqlLimitOffset(limit, offset)}`,
+       ${where} ORDER BY CASE hd.trang_thai
+         WHEN 'Hieu luc' THEN 0
+         WHEN 'Hoan thanh' THEN 1
+         WHEN 'Thanh ly' THEN 2
+         WHEN 'Huy' THEN 3
+         ELSE 4
+       END ASC, UNIX_TIMESTAMP(hd.ngay_hop_dong) DESC, hd.id DESC ${sqlLimitOffset(limit, offset)}`,
       params
     );
 
@@ -138,7 +234,7 @@ router.get('/hop-dong', async (req, res) => {
       const ids = rows.map((r) => r.id);
       const placeholders = ids.map(() => '?').join(',');
       const allChiTiet = await query(
-        `SELECT * FROM hop_dong_chi_tiet WHERE hop_dong_id IN (${placeholders})`,
+        `${CHI_TIET_SELECT} WHERE hdct.hop_dong_id IN (${placeholders})`,
         ids
       );
       const chiTietByHd = new Map();
@@ -163,7 +259,7 @@ router.get('/hop-dong', async (req, res) => {
       limit,
     });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể tải hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº£i há»£p Ä‘á»“ng');
   }
 });
 
@@ -173,7 +269,7 @@ router.get('/hop-dong/so-tiep-theo', async (req, res) => {
     const so = await nextSoHopDongBan(query, nam);
     return res.json({ data: { so, nam } });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể lấy số hợp đồng tiếp theo');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ láº¥y sá»‘ há»£p Ä‘á»“ng tiáº¿p theo');
   }
 });
 
@@ -186,7 +282,7 @@ router.get('/hop-dong/kiem-tra-so', async (req, res) => {
     const row = await findHopDongTrungSo(queryOne, so, nam, excludeId);
     return res.json({ exists: !!row, data: row || null });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể kiểm tra số hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ kiá»ƒm tra sá»‘ há»£p Ä‘á»“ng');
   }
 });
 
@@ -195,16 +291,17 @@ router.patch('/hop-dong/:id/trang-thai', async (req, res) => {
     const id = req.params.id;
     const trangThai = req.body?.trang_thai;
     if (!trangThai) {
-      return res.status(400).json({ error: 'Thiếu trạng thái hợp đồng' });
+      return res.status(400).json({ error: 'Thiáº¿u tráº¡ng thÃ¡i há»£p Ä‘á»“ng' });
     }
     const existing = await queryOne('SELECT id FROM hop_dong WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ error: 'Not found' });
-    await query('UPDATE hop_dong SET trang_thai = ? WHERE id = ?', [trangThai, id]);
+    await query('UPDATE hop_dong SET trang_thai = ?, giu_trang_thai = 1 WHERE id = ?', [trangThai, id]);
     const updated = await loadHopDongJoined(id);
-    const chiTiet = await query('SELECT * FROM hop_dong_chi_tiet WHERE hop_dong_id = ?', [id]);
+    const chiTietRaw = await query(`${CHI_TIET_SELECT} WHERE hdct.hop_dong_id = ? ORDER BY hdct.id ASC`, [id]);
+    const chiTiet = await loadThanhPhanForChiTiet(chiTietRaw);
     return res.json({ data: shapeHopDong(updated, chiTiet) });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể cập nhật trạng thái hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ cáº­p nháº­t tráº¡ng thÃ¡i há»£p Ä‘á»“ng');
   }
 });
 
@@ -213,10 +310,11 @@ router.get('/hop-dong/:id', async (req, res) => {
     const id = req.params.id;
     const hd = await loadHopDongJoined(id);
     if (!hd) return res.status(404).json({ error: 'Not found' });
-    const chiTiet = await query('SELECT * FROM hop_dong_chi_tiet WHERE hop_dong_id = ?', [id]);
+    const chiTietRaw = await query(`${CHI_TIET_SELECT} WHERE hdct.hop_dong_id = ? ORDER BY hdct.id ASC`, [id]);
+    const chiTiet = await loadThanhPhanForChiTiet(chiTietRaw);
     return res.json({ data: shapeHopDong(hd, chiTiet) });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể tải hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº£i há»£p Ä‘á»“ng');
   }
 });
 
@@ -229,11 +327,13 @@ router.post('/hop-dong', async (req, res) => {
     if (dup) {
       return res.status(409).json({ error: messageHopDongTrung(soHopDong, nam) });
     }
+    const baoGiaId = Number(body.bao_gia_id) > 0 ? Number(body.bao_gia_id) : null;
     const result = await query(
-      `INSERT INTO hop_dong (khach_hang_id, ten_du_an, so_hop_dong, ngay_hop_dong, file_hop_dong_id, ten_folder_du_an, mo_ta_noi_dung, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO hop_dong (khach_hang_id, bao_gia_id, ten_du_an, so_hop_dong, ngay_hop_dong, file_hop_dong_id, ten_folder_du_an, mo_ta_noi_dung, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         body.khach_hang_id,
+        baoGiaId,
         body.ten_du_an || '',
         soHopDong,
         body.ngay_hop_dong,
@@ -251,12 +351,16 @@ router.post('/hop-dong', async (req, res) => {
 
     if (body.chi_tiet?.length) {
       for (const ct of body.chi_tiet) {
-        await query(
-          `INSERT INTO hop_dong_chi_tiet (hop_dong_id, ten_san_pham, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        const ctResult = await query(
+          `INSERT INTO hop_dong_chi_tiet
+            (hop_dong_id, ten_san_pham, vat_tu_id, ten_theo_vat_tu, nha_cung_cap_id, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             hopDongId,
             ct.ten_san_pham,
+            Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
+            String(ct.ten_theo_vat_tu || '').trim() || null,
+            nhaCungCapId(ct),
             ct.don_vi || '',
             ct.so_luong || 0,
             ct.don_gia_von || 0,
@@ -266,15 +370,46 @@ router.post('/hop-dong', async (req, res) => {
             ct.gia_hop_dong || 0,
           ]
         );
+        await replaceThanhPhan(insertId(ctResult), ct.thanh_phan);
       }
     }
 
+    await syncHopDongTrangThaiGiaoHang(hopDongId);
     const newRow = await queryOne('SELECT * FROM hop_dong WHERE id = ?', [hopDongId]);
     const attached = await attachDriveFolders(req, hopDongId);
+
+    let driveCopy = null;
+    if (baoGiaId) {
+      await query('UPDATE bao_gia SET hop_dong_id = ? WHERE id = ?', [hopDongId, baoGiaId]);
+      try {
+        const bg = await queryOne('SELECT id_folder_du_an FROM bao_gia WHERE id = ?', [baoGiaId]);
+        const srcId = String(bg?.id_folder_du_an || '').trim();
+        const destId = String(
+          attached?.data?.id_folder_du_an || attached?.drive?.id_folder || '',
+        ).trim();
+        if (srcId && destId && req.user?.id) {
+          const token = await getValidAccessToken(req.user.id);
+          if (token) {
+            driveCopy = await copyDriveFolderContents(token, srcId, destId);
+            console.log('Copied bao gia Drive → hop dong', {
+              baoGiaId,
+              hopDongId,
+              srcId,
+              destId,
+              ...driveCopy,
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('copy bao gia Drive folder:', err.message || err);
+      }
+    }
+
     return res.json({
       data: attached.data || newRow,
       drive: attached.drive || null,
       drive_warning: attached.warning || null,
+      drive_copy: driveCopy,
     });
   } catch (err) {
     if (err?.code === 'ER_DUP_ENTRY' && String(err.message).includes('so_hop_dong')) {
@@ -283,7 +418,7 @@ router.post('/hop-dong', async (req, res) => {
         error: messageHopDongTrung(String(req.body?.so_hop_dong || '').trim(), nam),
       });
     }
-    return dbErrorResponse(res, err, 'Không thể tạo hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº¡o há»£p Ä‘á»“ng');
   }
 });
 
@@ -301,7 +436,7 @@ router.put('/hop-dong/:id', async (req, res) => {
       return res.status(409).json({ error: messageHopDongTrung(String(merged.so_hop_dong).trim(), nam) });
     }
     await query(
-      `UPDATE hop_dong SET khach_hang_id=?, ten_du_an=?, so_hop_dong=?, ngay_hop_dong=?, file_hop_dong_id=?, ten_folder_du_an=?, mo_ta_noi_dung=?, trang_thai=?, phi_van_chuyen=?, che_do_van_chuyen=?, ty_le_tam_ung=?, gia_tri_tam_ung=? WHERE id=?`,
+      `UPDATE hop_dong SET khach_hang_id=?, ten_du_an=?, so_hop_dong=?, ngay_hop_dong=?, file_hop_dong_id=?, ten_folder_du_an=?, id_folder_du_an=?, mo_ta_noi_dung=?, trang_thai=?, phi_van_chuyen=?, che_do_van_chuyen=?, ty_le_tam_ung=?, gia_tri_tam_ung=? WHERE id=?`,
       [
         merged.khach_hang_id,
         merged.ten_du_an,
@@ -309,6 +444,7 @@ router.put('/hop-dong/:id', async (req, res) => {
         merged.ngay_hop_dong,
         merged.file_hop_dong_id,
         merged.ten_folder_du_an,
+        merged.id_folder_du_an,
         merged.mo_ta_noi_dung,
         merged.trang_thai,
         merged.phi_van_chuyen,
@@ -318,30 +454,84 @@ router.put('/hop-dong/:id', async (req, res) => {
         id,
       ]
     );
+    if (body.trang_thai != null && String(body.trang_thai) !== String(existing.trang_thai || '')) {
+      await query('UPDATE hop_dong SET giu_trang_thai = 1 WHERE id = ?', [id]);
+    }
 
     if (body.chi_tiet !== undefined) {
-      await query('DELETE FROM hop_dong_chi_tiet WHERE hop_dong_id = ?', [id]);
+      const existingRows = await query(
+        'SELECT id FROM hop_dong_chi_tiet WHERE hop_dong_id = ?',
+        [id],
+      );
+      const existingIds = new Set(existingRows.map((r) => Number(r.id)));
+      const keepIds = new Set();
+
       for (const ct of body.chi_tiet) {
+        const ctId = ct.id != null ? Number(ct.id) : null;
+        const vals = [
+          ct.ten_san_pham,
+          Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
+          String(ct.ten_theo_vat_tu || '').trim() || null,
+          nhaCungCapId(ct),
+          ct.don_vi || '',
+          ct.so_luong || 0,
+          ct.don_gia_von || 0,
+          ct.gia_ban_thuc_te || 0,
+          ct.thue_suat || 10,
+          ct.chenh_lech_phan_tram || 0,
+          ct.gia_hop_dong || 0,
+        ];
+        if (ctId && existingIds.has(ctId)) {
+          await query(
+            `UPDATE hop_dong_chi_tiet
+             SET ten_san_pham=?, vat_tu_id=?, ten_theo_vat_tu=?, nha_cung_cap_id=?, don_vi=?, so_luong=?, don_gia_von=?, gia_ban_thuc_te=?,
+                 thue_suat=?, chenh_lech_phan_tram=?, gia_hop_dong=?
+             WHERE id=? AND hop_dong_id=?`,
+            [...vals, ctId, id],
+          );
+          keepIds.add(ctId);
+          if (ct.thanh_phan !== undefined) {
+            await replaceThanhPhan(ctId, ct.thanh_phan);
+          }
+        } else {
+          const ins = await query(
+            `INSERT INTO hop_dong_chi_tiet
+             (hop_dong_id, ten_san_pham, vat_tu_id, ten_theo_vat_tu, nha_cung_cap_id, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [id, ...vals],
+          );
+          const newCtId = insertId(ins);
+          keepIds.add(newCtId);
+          if (ct.thanh_phan !== undefined) {
+            await replaceThanhPhan(newCtId, ct.thanh_phan);
+          }
+        }
+      }
+
+      const toDelete = [...existingIds].filter((eid) => !keepIds.has(eid));
+      if (toDelete.length) {
+        const ph = toDelete.map(() => '?').join(',');
+        // Clear PGH refs that pointed at deleted lines (avoid silent index rematch)
         await query(
-          `INSERT INTO hop_dong_chi_tiet (hop_dong_id, ten_san_pham, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            id,
-            ct.ten_san_pham,
-            ct.don_vi || '',
-            ct.so_luong || 0,
-            ct.don_gia_von || 0,
-            ct.gia_ban_thuc_te || 0,
-            ct.thue_suat || 10,
-            ct.chenh_lech_phan_tram || 0,
-            ct.gia_hop_dong || 0,
-          ]
+          `UPDATE phieu_giao_hang_chi_tiet SET hop_dong_chi_tiet_id = NULL
+           WHERE hop_dong_chi_tiet_id IN (${ph})`,
+          toDelete,
         );
+        await query(
+          `DELETE FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id IN (${ph})`,
+          toDelete,
+        );
+        await query(`DELETE FROM hop_dong_chi_tiet WHERE id IN (${ph}) AND hop_dong_id = ?`, [
+          ...toDelete,
+          id,
+        ]);
       }
     }
 
+    await syncHopDongTrangThaiGiaoHang(id);
     const attached = await attachDriveFolders(req, id);
-    const chiTiet = await query('SELECT * FROM hop_dong_chi_tiet WHERE hop_dong_id = ?', [id]);
+    const chiTietRaw = await query(`${CHI_TIET_SELECT} WHERE hdct.hop_dong_id = ? ORDER BY hdct.id ASC`, [id]);
+    const chiTiet = await loadThanhPhanForChiTiet(chiTietRaw);
     const data = attached.data
       ? { ...attached.data, chi_tiet: chiTiet }
       : shapeHopDong(await loadHopDongJoined(id), chiTiet);
@@ -357,7 +547,7 @@ router.put('/hop-dong/:id', async (req, res) => {
         error: messageHopDongTrung(String(req.body?.so_hop_dong || '').trim(), nam),
       });
     }
-    return dbErrorResponse(res, err, 'Không thể cập nhật hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ cáº­p nháº­t há»£p Ä‘á»“ng');
   }
 });
 
@@ -381,18 +571,26 @@ router.post('/hop-dong/:id/tao-folder', async (req, res) => {
       drive_warning: attached.warning || null,
     });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể tạo thư mục Google Drive');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº¡o thÆ° má»¥c Google Drive');
   }
 });
 
 router.delete('/hop-dong/:id', async (req, res) => {
   try {
     const id = req.params.id;
+    // Gỡ liên kết báo giá → trạng thái về "Chưa chuyển"
+    await query('UPDATE bao_gia SET hop_dong_id = NULL WHERE hop_dong_id = ?', [id]);
+    await query(
+      `DELETE tp FROM hop_dong_chi_tiet_thanh_phan tp
+       INNER JOIN hop_dong_chi_tiet hdct ON hdct.id = tp.hop_dong_chi_tiet_id
+       WHERE hdct.hop_dong_id = ?`,
+      [id],
+    );
     await query('DELETE FROM hop_dong_chi_tiet WHERE hop_dong_id = ?', [id]);
     await query('DELETE FROM hop_dong WHERE id = ?', [id]);
     return res.json({ success: true });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể xóa hợp đồng');
+    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ xÃ³a há»£p Ä‘á»“ng');
   }
 });
 

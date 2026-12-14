@@ -12,6 +12,7 @@ export interface KhachHang {
 
 export interface BaoGia {
   id: number;
+  stt?: number;
   so_bao_gia: string;
   ngay_bao_gia: string;
   khach_hang_id: number;
@@ -31,6 +32,8 @@ export interface BaoGiaChiTiet {
   id?: number;
   bao_gia_id?: number;
   ten_san_pham: string;
+  vat_tu_id?: number | null;
+  ma_vat_tu?: string | null;
   don_vi: string;
   so_luong: number;
   don_gia_von: number;
@@ -44,6 +47,8 @@ export interface BaoGiaChiTiet {
 export interface HopDong {
   id: number;
   khach_hang_id: number;
+  /** Báo giá nguồn khi HĐ được chuyển từ báo giá */
+  bao_gia_id?: number | null;
   ten_du_an?: string;
   so_hop_dong: string;
   ngay_hop_dong: string;
@@ -59,13 +64,30 @@ export interface HopDong {
   ten_folder_du_an?: string;
   id_folder_du_an?: string;
   khach_hang?: KhachHang;
+  bao_gia?: { id: number; so_bao_gia: string };
   chi_tiet?: HopDongChiTiet[];
+}
+
+export interface HopDongChiTietThanhPhan {
+  id?: number;
+  hop_dong_chi_tiet_id?: number;
+  vat_tu_id: number;
+  so_luong_dinh_muc: number;
+  ghi_chu?: string;
+  vat_tu?: VatTu;
 }
 
 export interface HopDongChiTiet {
   id?: number;
   hop_dong_id?: number;
+  /** Tên ghi trên hợp đồng */
   ten_san_pham: string;
+  /** Liên kết vật tư CSDL (tùy chọn) */
+  vat_tu_id?: number | null;
+  /** Mã vật tư (join từ danh mục) */
+  ma_vat_tu?: string | null;
+  /** Tên vật tư theo danh mục */
+  ten_theo_vat_tu?: string | null;
   don_vi: string;
   so_luong: number;
   don_gia_von: number;
@@ -74,6 +96,9 @@ export interface HopDongChiTiet {
   thue_suat: number;
   chenh_lech_phan_tram: number;
   gia_hop_dong: number;
+  nha_cung_cap_id?: number | null;
+  ten_nha_cung_cap?: string | null;
+  thanh_phan?: HopDongChiTietThanhPhan[];
 }
 
 export interface PhuLucHopDong {
@@ -131,7 +156,12 @@ export interface PhieuGiaoHangChiTiet {
   id?: number;
   phieu_giao_hang_id?: number;
   hop_dong_chi_tiet_id?: number;
+  vat_tu_id?: number | null;
+  ma_vat_tu?: string | null;
+  /** Tên sản phẩm theo hợp đồng */
   ten_san_pham?: string;
+  /** Tên sản phẩm lưu trong CSDL / danh mục VT */
+  ten_theo_vat_tu?: string | null;
   don_vi: string;
   so_luong_giao: number;
   gia_hop_dong?: number;
@@ -201,6 +231,7 @@ export interface NhaCungCap {
 export interface HopDongMua {
   id: number;
   so_hop_dong: string;
+  ten_du_an?: string | null;
   ngay_ky: string;
   nha_cung_cap_id: number;
   tong_gia_tri: number;
@@ -208,17 +239,31 @@ export interface HopDongMua {
   tao_luc?: string;
   nha_cung_cap?: NhaCungCap;
   chi_tiet?: HopDongMuaChiTiet[];
+  /** chua | mot_phan | het — trạng thái xuất hóa đơn nhập */
+  trang_thai_hoa_don?: 'chua' | 'mot_phan' | 'het' | string;
+  so_hoa_don_nhap?: string | null;
+  hoa_don_nhap_ids?: string | null;
+  so_phieu_nhap?: string | null;
+  phieu_nhap_hang_ids?: string | null;
 }
 
 export interface HopDongMuaChiTiet {
   id?: number;
   hop_dong_mua_id?: number;
+  /** Tên theo hợp đồng mua */
   ten_san_pham: string;
+  /** Tên trên hóa đơn nhập (có thể khác tên HĐ) */
+  ten_tren_hoa_don?: string | null;
+  vat_tu_id?: number | null;
   don_vi: string;
   so_luong: number;
   don_gia: number;
   thue_suat: number;
   thanh_tien: number;
+  so_luong_da_nhap?: number;
+  so_luong_con_lai?: number;
+  ma_vat_tu?: string;
+  vat_tu_ten?: string;
 }
 
 export interface HoaDonNhap {
@@ -231,14 +276,29 @@ export interface HoaDonNhap {
   ghi_chu?: string;
   nha_cung_cap?: NhaCungCap;
   chi_tiet?: HoaDonNhapChiTiet[];
+  /** Phiếu nhập cùng HĐM (không còn liên kết 1-1 qua hoa_don_nhap_id) */
+  phieu_nhap_hang_list?: Array<{
+    id: number;
+    so_phieu: string;
+    ngay_nhap?: string;
+    hop_dong_mua_id?: number | null;
+    ghi_chu?: string;
+  }>;
 }
 
 export interface HoaDonNhapChiTiet {
   id?: number;
   hoa_don_nhap_id?: number;
   vat_tu_id: number;
+  hop_dong_mua_chi_tiet_id?: number | null;
+  ten_tren_hoa_don?: string | null;
+  ten_theo_hop_dong?: string | null;
+  so_hop_dong?: string | null;
+  don_vi?: string | null;
+  don_vi_hien_thi?: string | null;
   so_luong: number;
   don_gia: number;
+  thue_suat?: number;
   thanh_tien: number;
   vat_tu?: VatTu;
 }
@@ -246,9 +306,37 @@ export interface HoaDonNhapChiTiet {
 export interface VatTu {
   id: number;
   ma_vat_tu: string;
+  /** Tên vật tư */
   ten_vat_tu: string;
+  /** Alias tương thích (đồng bộ với ten_vat_tu) */
+  ten_theo_hop_dong_mua?: string | null;
   don_vi_tinh: string;
   ton_kho: number;
+}
+
+export interface PhieuNhapHang {
+  id: number;
+  so_phieu: string;
+  ngay_nhap: string;
+  nha_cung_cap_id: number;
+  hop_dong_mua_id?: number | null;
+  hoa_don_nhap_id?: number | null;
+  ghi_chu?: string;
+  ten_nha_cung_cap?: string;
+  so_hop_dong_mua?: string;
+  so_hoa_don?: string;
+  chi_tiet?: PhieuNhapHangChiTiet[];
+}
+
+export interface PhieuNhapHangChiTiet {
+  id?: number;
+  phieu_nhap_hang_id?: number;
+  vat_tu_id: number;
+  hop_dong_mua_chi_tiet_id?: number | null;
+  so_luong: number;
+  don_gia?: number | null;
+  ghi_chu?: string;
+  vat_tu?: VatTu;
 }
 
 export interface TepDinhKem {
@@ -291,7 +379,7 @@ export interface DashboardStats {
 }
 
 export type CheDoVanChuyen = 0 | 1 | 2;
-export type TrangThaiHopDong = 'Hieu luc' | 'Thanh ly' | 'Huy';
+export type TrangThaiHopDong = 'Hieu luc' | 'Hoan thanh' | 'Thanh ly' | 'Huy';
 
 // ─── New cashflow system ──────────────────────────────────────────────────────
 
@@ -360,7 +448,10 @@ export interface DongTienMoi {
   so_tien: number;
   doi_tuong_id?: number | null;
   khach_hang_id?: number | null;
+  /** @deprecated Dòng tiền dùng don_vi_san_xuat (text), không còn liên kết NCC */
   nha_cung_cap_id?: number | null;
+  /** Đơn vị sản xuất — text tự do, không FK */
+  don_vi_san_xuat?: string | null;
   hop_dong_id?: number | null;
   hop_dong_mua_id?: number | null;
   hang_muc_thu_chi_id?: number | null;

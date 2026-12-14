@@ -2,6 +2,11 @@ import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
+import {
+  findKhachHangTrungMst,
+  messageKhachHangTrungMst,
+} from '../utils/khachHangMst.js';
+import { toSqlLikePattern } from '../utils/searchLike.js';
 
 const router = Router();
 
@@ -12,10 +17,10 @@ router.get('/khach-hang', async (req, res) => {
 
     let where = '';
     const params = [];
-    if (search) {
+    const like = toSqlLikePattern(search);
+    if (like) {
       where = 'WHERE ten_cong_ty LIKE ? OR ma_so_thue LIKE ? OR dien_thoai LIKE ?';
-      const s = `%${search}%`;
-      params.push(s, s, s);
+      params.push(like, like, like);
     }
 
     const countRow = await queryOne(
@@ -33,6 +38,18 @@ router.get('/khach-hang', async (req, res) => {
   }
 });
 
+router.get('/khach-hang/kiem-tra-mst', async (req, res) => {
+  try {
+    const maSoThue = String(req.query.ma_so_thue || req.query.mst || '').trim();
+    const excludeId = req.query.exclude_id ? Number(req.query.exclude_id) : null;
+    if (!maSoThue) return res.json({ exists: false });
+    const row = await findKhachHangTrungMst(queryOne, maSoThue, excludeId);
+    return res.json({ exists: !!row, data: row || null });
+  } catch (err) {
+    return dbErrorResponse(res, err, 'Không thể kiểm tra mã số thuế');
+  }
+});
+
 router.get('/khach-hang/:id', async (req, res) => {
   try {
     const row = await queryOne('SELECT * FROM khach_hang WHERE id = ?', [req.params.id]);
@@ -46,6 +63,13 @@ router.get('/khach-hang/:id', async (req, res) => {
 router.post('/khach-hang', async (req, res) => {
   try {
     const body = req.body;
+    const maSoThue = String(body.ma_so_thue || '').trim();
+    if (maSoThue) {
+      const dup = await findKhachHangTrungMst(queryOne, maSoThue, null);
+      if (dup) {
+        return res.status(409).json({ error: messageKhachHangTrungMst(maSoThue, dup.ten_cong_ty) });
+      }
+    }
     const result = await query(
       `INSERT INTO khach_hang (ten_cong_ty, ma_so_thue, dia_chi, dien_thoai, email, tai_khoan_ngan_hang, nguoi_dai_dien, chuc_vu)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -73,6 +97,13 @@ router.put('/khach-hang/:id', async (req, res) => {
   try {
     const body = req.body;
     const id = req.params.id;
+    const maSoThue = String(body.ma_so_thue || '').trim();
+    if (maSoThue) {
+      const dup = await findKhachHangTrungMst(queryOne, maSoThue, Number(id));
+      if (dup) {
+        return res.status(409).json({ error: messageKhachHangTrungMst(maSoThue, dup.ten_cong_ty) });
+      }
+    }
     await query(
       `UPDATE khach_hang SET ten_cong_ty=?, ma_so_thue=?, dia_chi=?, dien_thoai=?, email=?, tai_khoan_ngan_hang=?, nguoi_dai_dien=?, chuc_vu=? WHERE id=?`,
       [

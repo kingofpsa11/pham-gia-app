@@ -15,6 +15,7 @@ const upload = multer({
     const key = req.params.key || '';
     const wordKeys = new Set([
       'mau_hop_dong',
+      'mau_hop_dong_pidi',
       'mau_de_nghi_tam_ung',
       'mau_de_nghi_thanh_toan',
       'mau_phu_luc_hop_dong',

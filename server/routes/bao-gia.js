@@ -8,9 +8,17 @@ import {
   findBaoGiaTrungSo,
   messageBaoGiaTrung,
 } from '../utils/soTrungNam.js';
-import { nextSoChungTu, nextSoHopDongBan } from '../utils/soChungTu.js';
+import { nextSoHopDongBan } from '../utils/soChungTu.js';
 import { optionalAuth } from '../middleware/auth.js';
 import { ensureBaoGiaDriveFolders } from '../utils/baoGiaDrive.js';
+import { ensureHopDongDriveFolders } from '../utils/hopDongDrive.js';
+import { copyDriveFolderContents, getValidAccessToken } from '../utils/googleDrive.js';
+import { toSqlLikePattern } from '../utils/searchLike.js';
+import {
+  isMauPhamGia,
+  formatSoBaoGiaPhamGia,
+  nextBaoGiaStt,
+} from '../utils/baoGiaStt.js';
 
 const router = Router();
 router.use(optionalAuth);
@@ -53,6 +61,11 @@ async function attachDriveFolders(req, baoGiaId, { forceNew = false } = {}) {
         row.ten_folder_du_an = drive.ten_folder || '';
         row.id_folder_du_an = drive.id_folder;
       }
+      console.log('Saved bao_gia Drive folder', {
+        baoGiaId,
+        id_folder_du_an: row.id_folder_du_an,
+        ten_folder_du_an: row.ten_folder_du_an,
+      });
     }
     return { data: row, drive, warning: drive?.warning || null };
   } catch (err) {
@@ -77,10 +90,10 @@ router.get('/bao-gia', async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (search) {
-      conditions.push('(bg.so_bao_gia LIKE ? OR bg.ten_du_an LIKE ? OR kh.ten_cong_ty LIKE ?)');
-      const s = `%${search}%`;
-      params.push(s, s, s);
+    const like = toSqlLikePattern(search);
+    if (like) {
+      conditions.push('(bg.so_bao_gia LIKE ? OR bg.ten_du_an LIKE ? OR kh.ten_cong_ty LIKE ? OR CAST(bg.stt AS CHAR) LIKE ?)');
+      params.push(like, like, like, like);
     }
     if (khachHangId) {
       conditions.push('bg.khach_hang_id = ?');
@@ -141,19 +154,12 @@ router.get('/bao-gia', async (req, res) => {
   }
 });
 
-router.get('/bao-gia/so-tiep-theo', async (req, res) => {
+router.get('/bao-gia/so-tiep-theo', async (_req, res) => {
   try {
-    const nam = parseInt(String(req.query.nam || ''), 10) || new Date().getFullYear();
-    const so = await nextSoChungTu(query, {
-      table: 'bao_gia',
-      column: 'so_bao_gia',
-      dateColumn: 'ngay_bao_gia',
-      kyHieu: 'BG',
-      nam,
-    });
-    return res.json({ data: { so, nam } });
+    const stt = await nextBaoGiaStt();
+    return res.json({ data: { stt, so: formatSoBaoGiaPhamGia(stt) } });
   } catch (err) {
-    return dbErrorResponse(res, err, 'Không thể lấy số báo giá tiếp theo');
+    return dbErrorResponse(res, err, 'Không thể lấy số thứ tự báo giá tiếp theo');
   }
 });
 
@@ -179,7 +185,14 @@ router.get('/bao-gia/:id', async (req, res) => {
       [id]
     );
     if (!bg) return res.status(404).json({ error: 'Not found' });
-    const chiTiet = await query('SELECT * FROM bao_gia_chi_tiet WHERE bao_gia_id = ?', [id]);
+    const chiTiet = await query(
+      `SELECT bgct.*, vt.ma_vat_tu
+       FROM bao_gia_chi_tiet bgct
+       LEFT JOIN vat_tu vt ON vt.id = bgct.vat_tu_id
+       WHERE bgct.bao_gia_id = ?
+       ORDER BY bgct.id ASC`,
+      [id],
+    );
     return res.json({ data: { ...bg, chi_tiet: chiTiet } });
   } catch (err) {
     console.error('GET /api/bao-gia/:id error:', err.message);
@@ -191,20 +204,31 @@ router.post('/bao-gia', async (req, res) => {
   try {
     const body = req.body;
     const nam = parseNamFromDate(body.ngay_bao_gia);
-    const dup = await findBaoGiaTrungSo(queryOne, body.so_bao_gia, nam, null);
-    if (dup) {
-      return res.status(409).json({ error: messageBaoGiaTrung(String(body.so_bao_gia).trim(), nam) });
+    const mau = body.mau_bao_gia || 'Hapulico';
+    const stt = await nextBaoGiaStt();
+    const soBaoGia = isMauPhamGia(mau)
+      ? formatSoBaoGiaPhamGia(stt)
+      : String(body.so_bao_gia || '').trim();
+    if (!soBaoGia) {
+      return res.status(400).json({ error: 'Vui lòng nhập số báo giá' });
+    }
+    if (!isMauPhamGia(mau)) {
+      const dup = await findBaoGiaTrungSo(queryOne, soBaoGia, nam, null);
+      if (dup) {
+        return res.status(409).json({ error: messageBaoGiaTrung(soBaoGia, nam) });
+      }
     }
     const result = await query(
-      `INSERT INTO bao_gia (so_bao_gia, ngay_bao_gia, khach_hang_id, ten_du_an, phien_ban, mau_bao_gia, che_do_van_chuyen, phi_van_chuyen, ten_folder_du_an, id_folder_du_an, hop_dong_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO bao_gia (stt, so_bao_gia, ngay_bao_gia, khach_hang_id, ten_du_an, phien_ban, mau_bao_gia, che_do_van_chuyen, phi_van_chuyen, ten_folder_du_an, id_folder_du_an, hop_dong_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        body.so_bao_gia,
+        stt,
+        soBaoGia,
         body.ngay_bao_gia,
         body.khach_hang_id,
         body.ten_du_an || '',
         body.phien_ban || 1,
-        body.mau_bao_gia || 'Hapulico',
+        mau,
         body.che_do_van_chuyen || 0,
         body.phi_van_chuyen || 0,
         body.ten_folder_du_an || '',
@@ -220,11 +244,12 @@ router.post('/bao-gia', async (req, res) => {
           ct.gia_ban_chua_van_chuyen ?? ct.gia_ban_co_ban ?? ct.gia_ban_thuc_te ?? 0;
         const chiPhiVC = ct.chi_phi_van_chuyen_phan_bo ?? 0;
         await query(
-          `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, vat_tu_id, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             baoGiaId,
             ct.ten_san_pham,
+            Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
             ct.don_vi || '',
             ct.so_luong || 0,
             ct.don_gia_von || 0,
@@ -257,9 +282,19 @@ router.put('/bao-gia/:id', async (req, res) => {
     const existing = await queryOne('SELECT * FROM bao_gia WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ error: 'Not found' });
     const nam = parseNamFromDate(body.ngay_bao_gia);
-    const dup = await findBaoGiaTrungSo(queryOne, body.so_bao_gia, nam, Number(id));
-    if (dup) {
-      return res.status(409).json({ error: messageBaoGiaTrung(String(body.so_bao_gia).trim(), nam) });
+    const mau = body.mau_bao_gia || existing.mau_bao_gia || 'Hapulico';
+    const stt = Number(existing.stt) > 0 ? Number(existing.stt) : await nextBaoGiaStt();
+    const soBaoGia = isMauPhamGia(mau)
+      ? formatSoBaoGiaPhamGia(stt)
+      : String(body.so_bao_gia || '').trim();
+    if (!soBaoGia) {
+      return res.status(400).json({ error: 'Vui lòng nhập số báo giá' });
+    }
+    if (!isMauPhamGia(mau)) {
+      const dup = await findBaoGiaTrungSo(queryOne, soBaoGia, nam, Number(id));
+      if (dup) {
+        return res.status(409).json({ error: messageBaoGiaTrung(soBaoGia, nam) });
+      }
     }
     const tenFolder = body.ten_folder_du_an !== undefined
       ? (body.ten_folder_du_an || '')
@@ -268,14 +303,15 @@ router.put('/bao-gia/:id', async (req, res) => {
       ? (body.id_folder_du_an || '')
       : (existing.id_folder_du_an || '');
     await query(
-      `UPDATE bao_gia SET so_bao_gia=?, ngay_bao_gia=?, khach_hang_id=?, ten_du_an=?, phien_ban=?, mau_bao_gia=?, che_do_van_chuyen=?, phi_van_chuyen=?, ten_folder_du_an=?, id_folder_du_an=?, hop_dong_id=? WHERE id=?`,
+      `UPDATE bao_gia SET stt=?, so_bao_gia=?, ngay_bao_gia=?, khach_hang_id=?, ten_du_an=?, phien_ban=?, mau_bao_gia=?, che_do_van_chuyen=?, phi_van_chuyen=?, ten_folder_du_an=?, id_folder_du_an=?, hop_dong_id=? WHERE id=?`,
       [
-        body.so_bao_gia,
+        stt,
+        soBaoGia,
         body.ngay_bao_gia,
         body.khach_hang_id,
         body.ten_du_an || '',
         body.phien_ban || 1,
-        body.mau_bao_gia || 'Hapulico',
+        mau,
         body.che_do_van_chuyen || 0,
         body.phi_van_chuyen || 0,
         tenFolder,
@@ -292,11 +328,12 @@ router.put('/bao-gia/:id', async (req, res) => {
           ct.gia_ban_chua_van_chuyen ?? ct.gia_ban_co_ban ?? ct.gia_ban_thuc_te ?? 0;
         const chiPhiVC = ct.chi_phi_van_chuyen_phan_bo ?? 0;
         await query(
-          `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, vat_tu_id, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             id,
             ct.ten_san_pham,
+            Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
             ct.don_vi || '',
             ct.so_luong || 0,
             ct.don_gia_von || 0,
@@ -331,7 +368,7 @@ router.post('/bao-gia/:id/tao-folder', async (req, res) => {
     if (tenFolder) {
       await query('UPDATE bao_gia SET ten_folder_du_an = ? WHERE id = ?', [tenFolder, id]);
     }
-    const attached = await attachDriveFolders(req, id, { forceNew: false });
+    const attached = await attachDriveFolders(req, id, { forceNew: true });
     if (!attached.data) return res.status(404).json({ error: 'Not found' });
     if (attached.warning && !attached.drive?.id_folder) {
       return res.status(400).json({ error: attached.warning, drive_warning: attached.warning });
@@ -354,9 +391,10 @@ router.post('/clone-bao-gia', async (req, res) => {
 
     const newPhienBan = (bg.phien_ban || 1) + 1;
     const result = await query(
-      `INSERT INTO bao_gia (so_bao_gia, ngay_bao_gia, khach_hang_id, ten_du_an, phien_ban, mau_bao_gia, che_do_van_chuyen, phi_van_chuyen, ten_folder_du_an, id_folder_du_an)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO bao_gia (stt, so_bao_gia, ngay_bao_gia, khach_hang_id, ten_du_an, phien_ban, mau_bao_gia, che_do_van_chuyen, phi_van_chuyen, ten_folder_du_an, id_folder_du_an)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        bg.stt || 0,
         bg.so_bao_gia,
         new Date().toISOString().split('T')[0],
         bg.khach_hang_id,
@@ -366,7 +404,7 @@ router.post('/clone-bao-gia', async (req, res) => {
         bg.che_do_van_chuyen,
         bg.phi_van_chuyen,
         bg.ten_folder_du_an,
-        '',
+        bg.id_folder_du_an,
       ]
     );
     const newBaoGiaId = insertId(result);
@@ -374,11 +412,12 @@ router.post('/clone-bao-gia', async (req, res) => {
     const chiTiet = await query('SELECT * FROM bao_gia_chi_tiet WHERE bao_gia_id = ?', [baoGiaId]);
     for (const ct of chiTiet) {
       await query(
-        `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO bao_gia_chi_tiet (bao_gia_id, ten_san_pham, vat_tu_id, don_vi, so_luong, don_gia_von, lai_suat_phan_tram, gia_ban_chua_van_chuyen, chi_phi_van_chuyen_phan_bo, gia_ban_thuc_te, thue_suat)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           newBaoGiaId,
           ct.ten_san_pham,
+          Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
           ct.don_vi,
           ct.so_luong,
           ct.don_gia_von,
@@ -409,10 +448,11 @@ router.post('/convert-bao-gia', async (req, res) => {
       (await nextSoHopDongBan(query, new Date().getFullYear()));
 
     const result = await query(
-      `INSERT INTO hop_dong (khach_hang_id, ten_du_an, so_hop_dong, ngay_hop_dong, mo_ta_noi_dung, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO hop_dong (khach_hang_id, bao_gia_id, ten_du_an, so_hop_dong, ngay_hop_dong, mo_ta_noi_dung, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         bg.khach_hang_id,
+        baoGiaId,
         bg.ten_du_an,
         soHopDong,
         new Date().toISOString().split('T')[0],
@@ -433,11 +473,13 @@ router.post('/convert-bao-gia', async (req, res) => {
       const chenhLech =
         giaChuaVC > 0 ? Math.round(((giaHD - giaChuaVC) / giaChuaVC) * 100 * 100) / 100 : 0;
       await query(
-        `INSERT INTO hop_dong_chi_tiet (hop_dong_id, ten_san_pham, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO hop_dong_chi_tiet (hop_dong_id, ten_san_pham, vat_tu_id, ten_theo_vat_tu, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           hopDongId,
           ct.ten_san_pham,
+          Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
+          Number(ct.vat_tu_id) > 0 ? String(ct.ten_san_pham || '').trim() || null : null,
           ct.don_vi,
           ct.so_luong,
           ct.don_gia_von,
@@ -451,7 +493,45 @@ router.post('/convert-bao-gia', async (req, res) => {
 
     await query('UPDATE bao_gia SET hop_dong_id = ? WHERE id = ?', [hopDongId, baoGiaId]);
 
-    return res.json({ data: { hop_dong_id: hopDongId, so_hop_dong: soHopDong } });
+    let drive = null;
+    let driveCopy = null;
+    try {
+      const hd = await queryOne(
+        `SELECT hd.*, kh.ten_cong_ty FROM hop_dong hd
+         LEFT JOIN khach_hang kh ON kh.id = hd.khach_hang_id WHERE hd.id = ?`,
+        [hopDongId],
+      );
+      if (hd && req.user?.id) {
+        drive = await ensureHopDongDriveFolders({
+          userId: req.user.id,
+          hopDong: hd,
+          tenKhachHang: hd.ten_cong_ty || '',
+          shareWithEmail: req.user.email || '',
+        });
+        if (drive?.id_folder) {
+          await query(
+            'UPDATE hop_dong SET ten_folder_du_an = ?, id_folder_du_an = ? WHERE id = ?',
+            [drive.ten_folder || '', drive.id_folder, hopDongId],
+          );
+          const srcId = String(bg.id_folder_du_an || '').trim();
+          if (srcId) {
+            const token = await getValidAccessToken(req.user.id);
+            if (token) {
+              driveCopy = await copyDriveFolderContents(token, srcId, drive.id_folder);
+              console.log('convert-bao-gia Drive copy', { baoGiaId, hopDongId, ...driveCopy });
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('convert-bao-gia Drive:', err.message || err);
+    }
+
+    return res.json({
+      data: { hop_dong_id: hopDongId, so_hop_dong: soHopDong },
+      drive,
+      drive_copy: driveCopy,
+    });
   } catch (err) {
     console.error('POST /api/convert-bao-gia error:', err.message);
     return res.status(500).json({ error: 'Không thể chuyển báo giá sang hợp đồng', message: err.message });

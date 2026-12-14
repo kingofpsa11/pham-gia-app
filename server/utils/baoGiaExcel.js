@@ -3,6 +3,7 @@ import path from 'path';
 import JSZip from 'jszip';
 import { query, queryOne } from '../db.js';
 import { TEMPLATES_UPLOAD_DIR } from './uploadPaths.js';
+import { applyVanChuyenToChiTiet } from './baoGiaCalc.js';
 
 function fmtDate(d) {
   if (!d) return '';
@@ -12,7 +13,9 @@ function fmtDate(d) {
 }
 
 function escXml(s) {
-  return String(s)
+  // Bỏ control chars (trừ tab/LF/CR) — tránh Excel "Removed Records: Cell information"
+  const cleaned = String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  return cleaned
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -81,12 +84,31 @@ function parseRows(xml) {
   while (true) {
     const s = xml.indexOf('<row ', pos);
     if (s === -1) break;
-    const e = xml.indexOf('</row>', s);
-    if (e === -1) break;
-    const fullEnd = e + 6;
-    const rowXml = xml.slice(s, fullEnd);
+    const openEnd = xml.indexOf('>', s);
+    if (openEnd === -1) break;
+    // Mẫu Hapulico có nhiều <row .../> trống — phải shift cả các hàng này
+    const selfClosing = xml[openEnd - 1] === '/';
+    let fullEnd;
+    let rowXml;
+    if (selfClosing) {
+      fullEnd = openEnd + 1;
+      rowXml = xml.slice(s, fullEnd);
+    } else {
+      const e = xml.indexOf('</row>', openEnd);
+      if (e === -1) break;
+      fullEnd = e + 6;
+      rowXml = xml.slice(s, fullEnd);
+    }
     const m = rowXml.match(/\br="(\d+)"/);
-    if (m) rows.push({ rowNum: parseInt(m[1], 10), start: s, end: fullEnd, xml: rowXml });
+    if (m) {
+      rows.push({
+        rowNum: parseInt(m[1], 10),
+        start: s,
+        end: fullEnd,
+        xml: rowXml,
+        selfClosing,
+      });
+    }
     pos = fullEnd;
   }
   return rows;
@@ -127,22 +149,34 @@ function parseCells(rowXml) {
   return cells;
 }
 
+/** Chỉ lấy <xf> trong <cellXfs> — index này mới khớp thuộc tính s="..." trên ô. */
+function parseCellXfs(stylesXml) {
+  const block = stylesXml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/);
+  if (!block) return [];
+  return [...block[1].matchAll(/<xf\b([^>]*?)(?:\/>|>([\s\S]*?)<\/xf>)/g)].map((m) => ({
+    attrs: m[1].trim(),
+    body: m[2] || '',
+    full: m[0],
+  }));
+}
+
 function parseStylesLookup(stylesXml) {
   const customFmts = new Map();
   for (const m of stylesXml.matchAll(/<numFmt numFmtId="(\d+)" formatCode="([^"]+)"/g)) {
-    customFmts.set(parseInt(m[1], 10), m[2]);
+    customFmts.set(parseInt(m[1], 10), decodeXml(m[2]));
   }
-  const xfs = [...stylesXml.matchAll(/<xf ([^/>]+)\/?>/g)].map((m) => m[1]);
-  return { customFmts, xfs };
+  return { customFmts, xfs: parseCellXfs(stylesXml) };
 }
 
-function getNumFmtId(xfAttrs, xfs) {
-  let numFmtId = parseInt((xfAttrs.match(/numFmtId="(\d+)"/) || [])[1] || '0', 10);
-  if (!xfAttrs.includes('applyNumberFormat="1"')) {
-    const xfId = parseInt((xfAttrs.match(/xfId="(\d+)"/) || [])[1] || '0', 10);
+function getNumFmtId(xf, xfs) {
+  const attrs = typeof xf === 'string' ? xf : xf?.attrs || '';
+  let numFmtId = parseInt((attrs.match(/numFmtId="(\d+)"/) || [])[1] || '0', 10);
+  if (!attrs.includes('applyNumberFormat="1"')) {
+    const xfId = parseInt((attrs.match(/xfId="(\d+)"/) || [])[1] || '0', 10);
     const parent = xfs[xfId];
-    if (parent) {
-      numFmtId = parseInt((parent.match(/numFmtId="(\d+)"/) || [])[1] || String(numFmtId), 10);
+    const parentAttrs = typeof parent === 'string' ? parent : parent?.attrs || '';
+    if (parentAttrs) {
+      numFmtId = parseInt((parentAttrs.match(/numFmtId="(\d+)"/) || [])[1] || String(numFmtId), 10);
     }
   }
   return numFmtId;
@@ -159,6 +193,37 @@ function findPercentStyleIdx(stylesLookup) {
     if (isPercentNumFmt(getNumFmtId(xfs[i], xfs), customFmts)) return String(i);
   }
   return '';
+}
+
+/** Clone style ô thuế → format % (0%) để hiện 10%, 8%. */
+function ensurePercentStyleIdx(stylesXml, baseStyleIdx, stylesLookup) {
+  const existing = findPercentStyleIdx(stylesLookup);
+  // Ưu tiên tạo style mới từ border/font ô thuế, gắn numFmt % chuẩn
+  const xfs = parseCellXfs(stylesXml);
+  const base = xfs[parseInt(baseStyleIdx, 10)] || xfs[0];
+  if (!base) return { stylesXml, styleIdx: existing || baseStyleIdx || '' };
+
+  let attrs = base.attrs
+    .replace(/numFmtId="\d+"/, 'numFmtId="9"')
+    .replace(/applyNumberFormat="0"/, 'applyNumberFormat="1"');
+  if (!/numFmtId=/.test(attrs)) attrs += ' numFmtId="9"';
+  if (!/applyNumberFormat=/.test(attrs)) attrs += ' applyNumberFormat="1"';
+  else if (!attrs.includes('applyNumberFormat="1"')) attrs += ' applyNumberFormat="1"';
+
+  // Giữ alignment cũ nếu có; không thì căn giữa
+  const alignXml = /<alignment\b/.test(base.body)
+    ? base.body.match(/<alignment\b[^>]*\/>|<alignment\b[^>]*>[\s\S]*?<\/alignment>/)?.[0] ||
+      '<alignment horizontal="center" vertical="center"/>'
+    : '<alignment horizontal="center" vertical="center"/>';
+  if (!attrs.includes('applyAlignment')) attrs += ' applyAlignment="1"';
+  else attrs = attrs.replace('applyAlignment="0"', 'applyAlignment="1"');
+
+  const newXf = `<xf ${attrs}>${alignXml}</xf>`;
+  const count = parseInt((stylesXml.match(/<cellXfs count="(\d+)"/) || [])[1], 10) || xfs.length;
+  const updated = stylesXml
+    .replace('</cellXfs>', `${newXf}</cellXfs>`)
+    .replace(/<cellXfs count="\d+"/, `<cellXfs count="${count + 1}"`);
+  return { stylesXml: updated, styleIdx: String(count) };
 }
 
 function resolveThueStyleIdx(templateCells, colThue, stylesLookup) {
@@ -207,19 +272,16 @@ function getMergedColWidth(sheetXml, colStart, colEnd) {
 }
 
 function ensureWrapTextStyleIdx(stylesXml, baseStyleIdx) {
-  const xfsBlock = stylesXml.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/);
-  if (!xfsBlock) return { stylesXml, styleIdx: baseStyleIdx };
-
-  const xfs = [...xfsBlock[1].matchAll(/<xf ([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g)];
+  const xfs = parseCellXfs(stylesXml);
   const baseEntry = xfs[parseInt(baseStyleIdx, 10)];
   if (!baseEntry) return { stylesXml, styleIdx: baseStyleIdx };
 
-  let attrs = baseEntry[1].trim();
+  let attrs = baseEntry.attrs;
   if (!attrs.includes('applyAlignment')) attrs += ' applyAlignment="1"';
   else attrs = attrs.replace('applyAlignment="0"', 'applyAlignment="1"');
 
   const newXf = `<xf ${attrs}><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`;
-  const count = parseInt((stylesXml.match(/<cellXfs count="(\d+)"/) || [])[1], 10);
+  const count = parseInt((stylesXml.match(/<cellXfs count="(\d+)"/) || [])[1], 10) || xfs.length;
   const updated = stylesXml
     .replace('</cellXfs>', `${newXf}</cellXfs>`)
     .replace(/<cellXfs count="\d+"/, `<cellXfs count="${count + 1}"`);
@@ -236,6 +298,10 @@ function estimateRowHeight(textLen, totalColWidth) {
 function applyRowHeight(openTag, height) {
   if (!height || height <= 15) return openTag;
   let tag = openTag.replace(/\sht="[^"]*"/, '').replace(/\scustomHeight="[^"]*"/, '');
+  // Giữ r= đứng trước (Excel ổn định hơn)
+  if (/\br="\d+"/.test(tag)) {
+    return tag.replace(/\br="(\d+)"/, `r="$1" ht="${height}" customHeight="1"`);
+  }
   return tag.replace('<row ', `<row ht="${height}" customHeight="1" `);
 }
 
@@ -283,6 +349,10 @@ function shiftAllRowNums(xml, delta) {
     out.push(xml.slice(pos, row.start));
     pos = row.end;
     const newRowNum = row.rowNum + delta;
+    if (row.selfClosing) {
+      out.push(row.xml.replace(/\br="(\d+)"/, `r="${newRowNum}"`));
+      continue;
+    }
     const cells = parseCells(row.xml);
     const openTagEnd = row.xml.indexOf('>') + 1;
     const newOpenTag = row.xml.slice(0, openTagEnd).replace(/\br="(\d+)"/, `r="${newRowNum}"`);
@@ -333,8 +403,17 @@ function upsertFormulaCellInRow(sheetXml, rowNum, col, formula, styleIdx) {
   if (existing) {
     newRowXml = row.xml.slice(0, existing.start) + newCell + row.xml.slice(existing.end);
   } else {
-    const closeTag = row.xml.lastIndexOf('</row>');
-    newRowXml = row.xml.slice(0, closeTag) + newCell + row.xml.slice(closeTag);
+    // Excel yêu cầu ô theo thứ tự cột — chèn đúng vị trí, không append cuối hàng
+    const colN = colToNum(col);
+    const before = [...cells].reverse().find((c) => colToNum(c.col) < colN);
+    if (before) {
+      newRowXml = row.xml.slice(0, before.end) + newCell + row.xml.slice(before.end);
+    } else if (cells[0]) {
+      newRowXml = row.xml.slice(0, cells[0].start) + newCell + row.xml.slice(cells[0].start);
+    } else {
+      const closeTag = row.xml.lastIndexOf('</row>');
+      newRowXml = row.xml.slice(0, closeTag) + newCell + row.xml.slice(closeTag);
+    }
   }
   return sheetXml.slice(0, row.start) + newRowXml + sheetXml.slice(row.end);
 }
@@ -434,22 +513,11 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
   const cheDoVC = Number(bgData.che_do_van_chuyen ?? 1);
   const phiVC = Number(bgData.phi_van_chuyen || 0);
 
-  const itemsWithGia = items.map((item) => {
-    const giaCoBan = Number(item.gia_ban_co_ban) || Number(item.gia_ban_thuc_te) || 0;
-    return { ...item, _gia_co_ban: giaCoBan };
-  });
-
-  const tongCoBan = itemsWithGia.reduce((s, i) => s + Number(i.so_luong) * i._gia_co_ban, 0);
-
-  const itemsWithGiaBan = itemsWithGia.map((item) => {
-    const giaCoBan = item._gia_co_ban;
-    if (cheDoVC === 1 && phiVC > 0 && tongCoBan > 0 && Number(item.so_luong) > 0) {
-      const tyLe = (Number(item.so_luong) * giaCoBan) / tongCoBan;
-      const vcDonGia = Math.round((phiVC * tyLe) / Number(item.so_luong) / 1000) * 1000;
-      return { ...item, _gia_xuat: giaCoBan + vcDonGia };
-    }
-    return { ...item, _gia_xuat: giaCoBan };
-  });
+  // Phân bổ VC từ giá chưa VC (giống UI) — không dùng gia_ban_thuc_te vì đã gồm VC
+  const itemsWithGiaBan = applyVanChuyenToChiTiet(items, cheDoVC, phiVC).map((item) => ({
+    ...item,
+    _gia_xuat: Number(item.gia_ban_thuc_te) || 0,
+  }));
 
   const zip = await JSZip.loadAsync(templateBuffer);
   const sheetKeys = Object.keys(zip.files).filter((k) => /xl\/worksheets\/sheet\d+\.xml$/.test(k));
@@ -531,8 +599,26 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
   const wrapTenStyle = ensureWrapTextStyleIdx(stylesXmlOrig, tenTemplateStyle);
   let stylesXmlOut = wrapTenStyle.stylesXml;
 
+  // Style thuế: giữ border/font của ô {{thue_suat}} trong mẫu, chỉ đổi numFmt sang %
+  // (không dùng style % có sẵn khác — dễ lệch border so với Đơn giá / Thành tiền)
+  const thueTemplateStyle =
+    templateCells.find((c) => c.col === COL_THUE)?.styleIdx ||
+    templateCells.find((c) => c.col === COL_THANH_TIEN)?.styleIdx ||
+    '';
+  let stylesLookupOut = parseStylesLookup(stylesXmlOut);
+  const thueBaseXf = stylesLookupOut.xfs[parseInt(thueTemplateStyle || '-1', 10)];
+  const thueBaseIsPct =
+    !!thueBaseXf &&
+    isPercentNumFmt(getNumFmtId(thueBaseXf, stylesLookupOut.xfs), stylesLookupOut.customFmts);
+  let thueStyleIdx = thueTemplateStyle;
+  if (!thueBaseIsPct) {
+    const pct = ensurePercentStyleIdx(stylesXmlOut, thueTemplateStyle, stylesLookupOut);
+    stylesXmlOut = pct.stylesXml;
+    thueStyleIdx = pct.styleIdx;
+  }
+
   const thueStyleOverride = {
-    [COL_THUE]: resolveThueStyleIdx(templateCells, COL_THUE, stylesLookup),
+    [COL_THUE]: thueStyleIdx,
     [COL_TEN]: wrapTenStyle.styleIdx,
   };
 

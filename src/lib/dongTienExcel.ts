@@ -14,9 +14,12 @@ export const DONG_TIEN_EXCEL_HEADERS = [
   'Tài khoản nhận',
   'Số tiền',
   'Mã hạng mục',
+  'Tên hạng mục',
+  'Phạm vi',
   'Mô tả GD',
   'ID Khách hàng',
   'Khách hàng',
+  'Đơn vị sản xuất',
   'ID NCC',
   'Nhà cung cấp',
   'ID HĐ bán',
@@ -30,6 +33,13 @@ export const DONG_TIEN_EXCEL_HEADERS = [
   'Trạng thái',
   'Mã GD hệ thống',
 ] as const;
+
+const PHAM_VI_LABEL: Record<string, string> = {
+  cong_ty: 'Công ty',
+  ca_nhan: 'Cá nhân',
+  oto: 'Ô tô',
+  vay_no: 'Vay nợ',
+};
 
 const LOAI_EXPORT: Record<LoaiGiaoDich, string> = {
   thu: 'Thu',
@@ -80,6 +90,7 @@ export interface DongTienBulkItem {
   hang_muc_thu_chi_id?: number | null;
   mo_ta_giao_dich?: string | null;
   khach_hang_id?: number | null;
+  don_vi_san_xuat?: string | null;
   nha_cung_cap_id?: number | null;
   hop_dong_id?: number | null;
   hop_dong_mua_id?: number | null;
@@ -157,6 +168,7 @@ function parseTrangThai(raw: string): string {
 }
 
 function rowToArray(row: DongTienMoi, hm?: HangMucThuChi): (string | number)[] {
+  const phamViRaw = String(row.pham_vi_hang_muc || hm?.pham_vi || '').trim();
   return [
     row.id,
     row.ma_giao_dich_ngan_hang || '',
@@ -166,9 +178,12 @@ function rowToArray(row: DongTienMoi, hm?: HangMucThuChi): (string | number)[] {
     row.ten_tai_khoan_nhan || row.tai_khoan_nhan_id || '',
     Number(row.so_tien) || 0,
     hm?.ma_hang_muc || '',
+    row.ten_hang_muc || hm?.ten_hang_muc || '',
+    PHAM_VI_LABEL[phamViRaw] || phamViRaw,
     row.mo_ta_giao_dich || '',
     row.khach_hang_id || '',
     row.ten_cong_ty || '',
+    row.don_vi_san_xuat || '',
     row.nha_cung_cap_id || '',
     row.ten_nha_cung_cap || '',
     row.hop_dong_id || '',
@@ -235,6 +250,7 @@ function mapRawRow(raw: Record<string, unknown>, excelRow: number, lookups: Dong
   }
 
   const khId = get('ID Khách hàng') ? Number(get('ID Khách hàng')) : null;
+  const donViSx = get('Đơn vị sản xuất') || '';
   const nccId = get('ID NCC') ? Number(get('ID NCC')) : null;
   const hdId = get('ID HĐ bán') ? Number(get('ID HĐ bán')) : null;
   const hdmId = get('ID HĐ mua') ? Number(get('ID HĐ mua')) : null;
@@ -250,6 +266,7 @@ function mapRawRow(raw: Record<string, unknown>, excelRow: number, lookups: Dong
     hang_muc_thu_chi_id: hm?.id ?? null,
     mo_ta_giao_dich: get('Mô tả GD') || null,
     khach_hang_id: khId && !Number.isNaN(khId) ? khId : null,
+    don_vi_san_xuat: donViSx.trim() || null,
     nha_cung_cap_id: nccId && !Number.isNaN(nccId) ? nccId : null,
     hop_dong_id: hdId && !Number.isNaN(hdId) ? hdId : null,
     hop_dong_mua_id: hdmId && !Number.isNaN(hdmId) ? hdmId : null,

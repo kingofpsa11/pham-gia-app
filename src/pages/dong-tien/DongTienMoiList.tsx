@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   dongTienMoiApi, taiKhoanTienApi, hangMucThuChiApi,
   khachHangApi, nhaCungCapApi, hopDongApi, hopDongMuaApi,
 } from '../../lib/api';
-import { loadHangMucHayDung, saveHangMucHayDung, toggleHangMucHayDung } from '../../lib/hangMucFavorites';
 import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
 import {
@@ -19,18 +19,21 @@ import NumInput from '../../components/ui/NumInput';
 import Pagination from '../../components/ui/Pagination';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
+import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
+import NhaCungCapFilterField from '../../components/shared/NhaCungCapFilterField';
 import {
   findCkCounterpartForImport,
   parseMoTaCounterpart,
   resolveCkChieu,
   resolveCkCounterpartName,
 } from '../../lib/dongTienCk';
+import { downloadDongTienExcel } from '../../lib/dongTienExcel';
+import { textMatchesQuery } from '../../lib/searchText';
 import {
-  Plus, Pencil, Trash2, Filter, Banknote, Search,
+  Plus, Pencil, Trash2, Banknote, Search,
   ArrowUpRight, ArrowDownRight, ArrowLeftRight, Settings2,
-  ChevronDown, X, RefreshCw, FileSpreadsheet, Save, Star,
+  ChevronDown, X, RefreshCw, FileSpreadsheet, Save, Download,
 } from 'lucide-react';
-import HangMucHayDungManager from '../../components/dong-tien/HangMucHayDungManager';
 import type {
   TaiKhoanTien, HangMucThuChi, DongTienMoi,
   KhachHang, NhaCungCap, HopDong, HopDongMua, LoaiGiaoDich, PhamViTaiKhoan,
@@ -76,13 +79,28 @@ interface HangMucSelectOption {
   label: string;
   indent: number;
   isParent: boolean;
-  groupLabel: string;
-  pathLabel: string;
+  disabled?: boolean;
+  tone?: 'frequent' | 'all';
+}
+
+const HANG_MUC_GHIM_KEY = 'dong-tien-hang-muc-ghim';
+
+function loadPinnedHangMuc(): number[] {
+  try {
+    const raw = localStorage.getItem(HANG_MUC_GHIM_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.map((id) => Number(id)).filter((id) => id > 0);
+  } catch {
+    return [];
+  }
 }
 
 interface BuildHangMucOpts {
   loaiGd?: LoaiGiaoDich;
   taiKhoanPhamVi?: PhamViTaiKhoan;
+  useCount?: Record<number, number>;
+  pinnedIds?: number[];
 }
 
 function allowedHangMucPhamVi(tkPhamVi?: PhamViTaiKhoan): Set<string> | null {
@@ -182,9 +200,7 @@ function filterHangMucForContext(
     return ensureSelectedHangMuc([], selectedId || '', fullList);
   }
   const byLoai = filterHangMucByLoaiGd(fullList, loaiGd);
-  const byTaiKhoan = filterHangMucByTaiKhoan(byLoai, fullList, taiKhoanPhamVi);
-  const withCk = ensureCkSubtreeComplete(byTaiKhoan, byLoai, fullList, taiKhoanPhamVi);
-  return ensureSelectedHangMuc(withCk, selectedId || '', fullList);
+  return ensureSelectedHangMuc(byLoai, selectedId || '', fullList);
 }
 
 function isCaNhanChiRoot(hm: HangMucThuChi): boolean {
@@ -213,8 +229,9 @@ function sortHangMucRoots(roots: HangMucThuChi[], opts?: BuildHangMucOpts): Hang
     }
     if (loai === 'thu') {
       if (hm.ma_hang_muc === 'VAINO') return 0;
-      if (hm.ma_hang_muc === 'THU') return 1;
-      if (hm.ma_hang_muc === 'CK') return 2;
+      if (hm.ma_hang_muc === 'THU.CN' || (hm.pham_vi === 'ca_nhan' && !hm.parent_id && hm.loai_giao_dich === 'thu')) return 1;
+      if (hm.ma_hang_muc === 'THU.CT' || hm.ma_hang_muc === 'THU') return 2;
+      if (hm.ma_hang_muc === 'CK') return 3;
       return 10;
     }
     if (loai === 'chuyen_khoan_noi_bo' && hm.ma_hang_muc === 'CK') return 0;
@@ -228,30 +245,17 @@ function sortHangMucRoots(roots: HangMucThuChi[], opts?: BuildHangMucOpts): Hang
   });
 }
 
-function hangMucPathLabel(
-  hm: HangMucThuChi,
-  byId: Record<number, HangMucThuChi>,
-): string {
-  const names: string[] = [];
-  let cur: HangMucThuChi | undefined = hm;
-  const seen = new Set<number>();
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    names.unshift(cur.ten_hang_muc);
-    cur = cur.parent_id ? byId[cur.parent_id] : undefined;
-  }
-  return names.join(' › ');
-}
-
 function buildHangMucOptions(list: HangMucThuChi[], opts?: BuildHangMucOpts): HangMucSelectOption[] {
+  const ids = new Set(list.map((h) => h.id));
+  const visible = list.map((h) => (
+    h.parent_id && !ids.has(h.parent_id) ? { ...h, parent_id: null } : h
+  ));
   const byParent: Record<number | string, HangMucThuChi[]> = {};
-  const byId: Record<number, HangMucThuChi> = {};
   const parentIds = new Set<number>();
-  for (const hm of list) {
+  for (const hm of visible) {
     const key = hm.parent_id ?? 'root';
     if (!byParent[key]) byParent[key] = [];
     byParent[key].push(hm);
-    byId[hm.id] = hm;
     if (hm.parent_id) parentIds.add(hm.parent_id);
   }
   for (const children of Object.values(byParent)) {
@@ -259,87 +263,296 @@ function buildHangMucOptions(list: HangMucThuChi[], opts?: BuildHangMucOpts): Ha
   }
 
   const result: HangMucSelectOption[] = [];
-  function walkChildren(parentId: number, depth: number, groupLabel: string) {
+  function walkChildren(parentId: number, depth: number) {
     for (const hm of byParent[parentId] || []) {
       result.push({
         id: hm.id,
         label: hm.ten_hang_muc,
         indent: depth,
         isParent: parentIds.has(hm.id),
-        groupLabel,
-        pathLabel: hangMucPathLabel(hm, byId),
+        tone: 'all',
       });
-      walkChildren(hm.id, depth + 1, groupLabel);
+      walkChildren(hm.id, depth + 1);
     }
   }
 
   const roots = sortHangMucRoots(byParent['root'] || [], opts);
 
   for (const hm of roots) {
-    const groupLabel = hm.ten_hang_muc;
     result.push({
       id: hm.id,
       label: hm.ten_hang_muc,
       indent: 0,
       isParent: parentIds.has(hm.id),
-      groupLabel,
-      pathLabel: hangMucPathLabel(hm, byId),
+      tone: 'all',
     });
-    walkChildren(hm.id, 1, groupLabel);
+    walkChildren(hm.id, 1);
   }
-  return result;
+  return prependFrequentHangMuc(list, result, opts?.useCount, opts?.pinnedIds);
+}
+
+function rootHangMuc(hm: HangMucThuChi, byId: Map<number, HangMucThuChi>): HangMucThuChi {
+  let cur = hm;
+  const seen = new Set<number>();
+  while (cur.parent_id && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const parent = byId.get(cur.parent_id);
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+function isLeafHangMuc(hm: HangMucThuChi, list: HangMucThuChi[]): boolean {
+  return !list.some((other) => other.parent_id === hm.id);
+}
+
+/** Mục hay dùng lên đầu, vẫn gom theo hạng mục lớn. Ưu tiên mục nhỏ đã ghim. */
+function prependFrequentHangMuc(
+  list: HangMucThuChi[],
+  tree: HangMucSelectOption[],
+  useCount?: Record<number, number>,
+  pinnedIds?: number[],
+): HangMucSelectOption[] {
+  if (!list.length) return tree;
+  const byId = new Map(list.map((h) => [h.id, h]));
+  const pinned = (pinnedIds || [])
+    .map((id) => byId.get(id))
+    .filter((hm): hm is HangMucThuChi => !!hm && isLeafHangMuc(hm, list));
+  const used = pinned.length > 0
+    ? pinned
+    : (useCount
+      ? list
+        .filter((h) => isLeafHangMuc(h, list) && (useCount[h.id] || 0) > 0)
+        .sort((a, b) => (useCount[b.id] || 0) - (useCount[a.id] || 0))
+        .slice(0, 12)
+      : []);
+  if (!used.length) return tree;
+
+  const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
+  for (const hm of used) {
+    const root = rootHangMuc(hm, byId);
+    let group = groups.get(root.id);
+    if (!group) {
+      group = { root, items: [] };
+      groups.set(root.id, group);
+    }
+    group.items.push(hm);
+  }
+
+  const ordered = [...groups.values()].sort(
+    (a, b) => (a.root.thu_tu ?? 0) - (b.root.thu_tu ?? 0) || a.root.ten_hang_muc.localeCompare(b.root.ten_hang_muc, 'vi'),
+  );
+  for (const group of ordered) {
+    group.items.sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi'));
+  }
+
+  const frequent: HangMucSelectOption[] = [
+    { id: -1, label: 'Hay dùng', indent: 0, isParent: true, disabled: true, tone: 'frequent' },
+  ];
+  let sep = -2;
+  for (const group of ordered) {
+    frequent.push({
+      id: sep,
+      label: group.root.ten_hang_muc,
+      indent: 1,
+      isParent: true,
+      disabled: true,
+      tone: 'frequent',
+    });
+    sep -= 1;
+    for (const hm of group.items) {
+      frequent.push({
+        id: hm.id,
+        label: hm.ten_hang_muc,
+        indent: 2,
+        isParent: false,
+        tone: 'frequent',
+      });
+    }
+  }
+  frequent.push({
+    id: sep,
+    label: 'Tất cả hạng mục',
+    indent: 0,
+    isParent: true,
+    disabled: true,
+    tone: 'all',
+  });
+  return [...frequent, ...tree];
 }
 
 function renderHangMucSelectOptions(
   options: HangMucSelectOption[],
-  opts?: { indentMultiplier?: number; hayDungIds?: number[] },
+  indentMultiplier = 2,
 ) {
-  const indentMultiplier = opts?.indentMultiplier ?? 2;
-  const hayDungIds = opts?.hayDungIds ?? [];
-  const byId = new Map(options.map((o) => [o.id, o]));
-  const frequent = hayDungIds
-    .map((id) => byId.get(id))
-    .filter((o): o is HangMucSelectOption => !!o);
+  return options.map((o, idx) => (
+    <option
+      key={`${idx}-${o.id}`}
+      value={o.disabled ? `__sep_${idx}` : o.id}
+      disabled={o.disabled}
+      className={o.isParent ? 'font-bold' : ''}
+      style={{
+        fontWeight: o.isParent || o.disabled ? 700 : 400,
+        color: o.tone === 'frequent' ? '#92400e' : '#0f766e',
+        backgroundColor: o.tone === 'frequent' ? '#fef3c7' : '#ffffff',
+      }}
+    >
+      {'\u00A0'.repeat(o.indent * indentMultiplier)}
+      {o.isParent ? '▸ ' : ''}
+      {o.label}
+    </option>
+  ));
+}
 
-  const groups: { label: string; options: HangMucSelectOption[] }[] = [];
-  for (const o of options) {
-    const label = o.groupLabel || 'Khác';
-    const last = groups[groups.length - 1];
-    if (last && last.label === label) {
-      last.options.push(o);
-    } else {
-      groups.push({ label, options: [o] });
-    }
+function HangMucDropdown({
+  value,
+  onChange,
+  options,
+  disabled,
+  placeholder,
+  allowClear = false,
+  buttonClassName = 'w-full text-left text-sm px-3 py-2 border border-gray-300 rounded-lg bg-white',
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: HangMucSelectOption[];
+  disabled?: boolean;
+  placeholder: string;
+  allowClear?: boolean;
+  buttonClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [box, setBox] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  function placeMenu() {
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const margin = 8;
+    const gap = 6;
+    const width = Math.max(rect.width, 320);
+    const spaceRight = window.innerWidth - rect.right - margin - gap;
+    const spaceLeft = rect.left - margin - gap;
+    const openRight = spaceRight >= width || spaceRight >= spaceLeft;
+    const left = openRight
+      ? Math.min(rect.right + gap, window.innerWidth - width - margin)
+      : Math.max(margin, rect.left - width - gap);
+    const maxHeight = Math.max(280, window.innerHeight - margin * 2);
+    const preferredTop = Math.min(
+      Math.max(margin, rect.top),
+      window.innerHeight - margin - Math.min(maxHeight, window.innerHeight - margin * 2),
+    );
+    setBox({
+      top: preferredTop,
+      left: Math.max(margin, left),
+      width,
+      maxHeight,
+    });
   }
 
-  function optionEl(o: HangMucSelectOption, key: string, usePath: boolean) {
-    return (
-      <option
-        key={key}
-        value={o.id}
-        className={o.isParent ? 'font-bold' : ''}
-        style={o.isParent ? { fontWeight: 700, color: '#0f766e' } : undefined}
-      >
-        {usePath
-          ? o.pathLabel
-          : `${'\u00A0'.repeat(o.indent * indentMultiplier)}${o.isParent ? '▸ ' : ''}${o.label}`}
-      </option>
-    );
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    function closeOnScroll(e: Event) {
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target) || rootRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    placeMenu();
+    document.addEventListener('mousedown', onDoc);
+    window.addEventListener('scroll', closeOnScroll, true);
+    window.addEventListener('resize', placeMenu);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      window.removeEventListener('scroll', closeOnScroll, true);
+      window.removeEventListener('resize', placeMenu);
+    };
+  }, [open]);
+
+  const selected = options.find((o) => !o.disabled && String(o.id) === String(value));
+
+  function toggle() {
+    if (disabled) return;
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    placeMenu();
+    setOpen(true);
   }
 
   return (
-    <>
-      {frequent.length > 0 && (
-        <optgroup label="★ Hay dùng">
-          {frequent.map((o) => optionEl(o, `haydung-${o.id}`, true))}
-        </optgroup>
+    <div ref={rootRef}>
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={toggle}
+        className={`${buttonClassName} disabled:bg-gray-100 disabled:text-gray-400 truncate`}
+      >
+        {selected ? selected.label : placeholder}
+      </button>
+      {open && box && createPortal(
+        <div
+          ref={menuRef}
+          className="fixed z-[80] overflow-y-auto rounded-lg border border-gray-200 shadow-lg bg-white"
+          style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
+        >
+          {allowClear && (
+            <button
+              type="button"
+              onClick={() => { onChange(''); setOpen(false); }}
+              className="block w-full text-left text-sm px-2 py-1.5 bg-white text-gray-500 hover:bg-slate-50"
+            >
+              {placeholder}
+            </button>
+          )}
+          {options.map((o, idx) => {
+            const frequent = o.tone === 'frequent';
+            if (o.disabled) {
+              return (
+                <div
+                  key={`${idx}-${o.id}`}
+                  className={`px-2 py-1.5 text-[11px] font-bold uppercase tracking-wide ${
+                    frequent ? 'bg-amber-200 text-amber-950' : 'bg-slate-200 text-slate-800'
+                  }`}
+                  style={{ paddingLeft: 8 + o.indent * 10 }}
+                >
+                  {o.label}
+                </div>
+              );
+            }
+            const active = String(o.id) === String(value);
+            return (
+              <button
+                key={`${idx}-${o.id}`}
+                type="button"
+                onClick={() => {
+                  onChange(String(o.id));
+                  setOpen(false);
+                }}
+                className={`block w-full text-left text-sm py-1.5 pr-2 ${
+                  frequent
+                    ? 'bg-amber-50 text-amber-950 hover:bg-amber-100'
+                    : 'bg-white text-gray-800 hover:bg-teal-50'
+                } ${active ? 'font-semibold' : ''} ${o.isParent ? 'font-semibold' : ''}`}
+                style={{ paddingLeft: 8 + o.indent * 12 }}
+              >
+                {o.isParent ? '▸ ' : ''}{o.label}
+              </button>
+            );
+          })}
+        </div>,
+        document.body,
       )}
-      {groups.map((g) => (
-        <optgroup key={g.label} label={g.label}>
-          {g.options.map((o) => optionEl(o, String(o.id), false))}
-        </optgroup>
-      ))}
-    </>
+    </div>
   );
 }
 
@@ -390,11 +603,17 @@ function hangMucOptionsForImportRow(
   row: ExcelRow,
   list: HangMucThuChi[],
   taiKhoanPhamVi?: PhamViTaiKhoan,
+  useCount?: Record<number, number>,
+  pinnedIds?: number[],
 ): HangMucSelectOption[] {
   if (!taiKhoanPhamVi) return [];
   const loaiGd: LoaiGiaoDich = row.ghi_co > 0 ? 'thu' : 'chi';
   const filtered = filterHangMucForContext(list, loaiGd, taiKhoanPhamVi, row.hang_muc_thu_chi_id);
-  return buildHangMucOptions(filtered, { loaiGd, taiKhoanPhamVi });
+  return buildHangMucOptions(filtered, { loaiGd, taiKhoanPhamVi, useCount, pinnedIds });
+}
+
+function isImportRowReady(row: ExcelRow): boolean {
+  return row.valid && !!row.hang_muc_thu_chi_id;
 }
 
 function clearInvalidImportHangMuc(
@@ -407,6 +626,7 @@ function clearInvalidImportHangMuc(
       ...row,
       hang_muc_thu_chi_id: '',
       khach_hang_id: '',
+      don_vi_san_xuat: '',
       nha_cung_cap_id: '',
       hop_dong_id: '',
     }));
@@ -421,6 +641,7 @@ function clearInvalidImportHangMuc(
       ...row,
       hang_muc_thu_chi_id: '',
       khach_hang_id: '',
+      don_vi_san_xuat: '',
       nha_cung_cap_id: '',
       hop_dong_id: '',
     };
@@ -443,6 +664,7 @@ interface ExcelRow {
   valid: boolean;
   error?: string;
   khach_hang_id: string;
+  don_vi_san_xuat: string;
   nha_cung_cap_id: string;
   hop_dong_id: string;
   hang_muc_thu_chi_id: string;
@@ -597,6 +819,84 @@ function resolveImportNgay(cols: string[]): { ngayISO: string; ngayGD: string } 
   return { ngayISO, ngayGD: isoToDmySlash(ngayISO, timePart) || col0 };
 }
 
+function isTaiKhoanTheTinDung(ten?: string): boolean {
+  const n = (ten || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  return n === 'the tin dung';
+}
+
+function isTheTinDungHeader(cols: string[]): boolean {
+  const joined = cols.join(' ').toLowerCase();
+  return joined.includes('ngày giao dịch')
+    || joined.includes('ngay giao dich')
+    || joined.includes('ghi nợ')
+    || joined.includes('ghi no')
+    || cols[0]?.trim().toLowerCase() === 'tt';
+}
+
+/** Sao kê thẻ: TT, Ngày GD, Ngày hệ thống, Mô tả, Số tham chiếu, Số tiền gốc, Loại tiền, Ghi nợ VND, Ghi có VND, Biến động. */
+function parseTheTinDungPaste(text: string): ExcelRow[] {
+  const lines = text.trim().split(/\r?\n/).filter(l => l.trim());
+  const rows: ExcelRow[] = [];
+  let stt = 1;
+  for (const line of lines) {
+    const cols = line.split('\t').map(c => c.trim());
+    if (cols.length < 8) continue;
+    if (isTheTinDungHeader(cols)) continue;
+
+    const hasTt = !parseExcelDate(cols[0] || '') && !!parseExcelDate(cols[1] || '');
+    const base = hasTt ? 1 : 0;
+    const ngayGdRaw = cols[base] || '';
+    const ngayHtRaw = cols[base + 1] || '';
+    const dienGiai = cols[base + 2] || '';
+    const soThamChieu = cols[base + 3] || '';
+    const soTienGocRaw = cols[base + 4] || '';
+    const loaiTien = (cols[base + 5] || '').trim().toUpperCase();
+    const ghiNo = Math.round(Math.abs(parseExcelNum(cols[base + 6] || '')));
+    const ghiCo = Math.round(Math.abs(parseExcelNum(cols[base + 7] || '')));
+    const ngayISO = parseExcelDate(ngayGdRaw) || parseExcelDate(ngayHtRaw);
+    if (!dienGiai && ghiNo === 0 && ghiCo === 0) continue;
+
+    const ngayGD = ngayISO ? isoToDmySlash(ngayISO) : ngayGdRaw;
+    const loaiKhacVnd = !!loaiTien && loaiTien !== 'VND' && !/^\d/.test(loaiTien);
+    const valid = !!ngayISO && !!dienGiai && (ghiNo > 0 || ghiCo > 0);
+    rows.push({
+      stt: stt++,
+      ngay_gd: ngayGD,
+      ngay_gt: ngayHtRaw,
+      ngay_iso: ngayISO,
+      dien_giai: dienGiai,
+      ghi_no: ghiNo,
+      ghi_co: ghiCo,
+      so_du: 0,
+      tk_doi_ung: '',
+      chu_tk: '',
+      ma_giao_dich_ngan_hang: soThamChieu,
+      valid,
+      error: !ngayISO ? 'Ngày không hợp lệ'
+        : !dienGiai ? 'Thiếu mô tả'
+          : ghiNo === 0 && ghiCo === 0 ? 'Không có số tiền VND' : undefined,
+      khach_hang_id: '',
+      don_vi_san_xuat: '',
+      nha_cung_cap_id: '',
+      hop_dong_id: '',
+      hang_muc_thu_chi_id: '',
+      ghi_chu: loaiKhacVnd && soTienGocRaw ? `Số tiền gốc: ${soTienGocRaw} ${loaiTien}` : '',
+    });
+  }
+  return rows;
+}
+
+function parsePastedStatement(text: string, tenTaiKhoan?: string): ExcelRow[] {
+  if (isTaiKhoanTheTinDung(tenTaiKhoan)) return parseTheTinDungPaste(text);
+  return parseExcelPaste(text);
+}
+
 function parseExcelPaste(text: string): ExcelRow[] {
   const lines = text.trim().split('\n').filter(l => l.trim());
   const rows: ExcelRow[] = [];
@@ -626,7 +926,7 @@ function parseExcelPaste(text: string): ExcelRow[] {
         : !dienGiai ? 'Thiếu diễn giải'
           : ghiNo === 0 && ghiCo === 0 ? 'Không có số tiền'
             : expectsMaCol && !maGiaoDichNganHang ? 'Thiếu mã giao dịch' : undefined,
-      khach_hang_id: '', nha_cung_cap_id: '', hop_dong_id: '', hang_muc_thu_chi_id: '', ghi_chu: '',
+      khach_hang_id: '', don_vi_san_xuat: '', nha_cung_cap_id: '', hop_dong_id: '', hang_muc_thu_chi_id: '', ghi_chu: '',
     });
   }
   return rows;
@@ -642,6 +942,9 @@ interface FormValues {
   hang_muc_thu_chi_id: string;
   khach_hang_id: string;
   hop_dong_id: string;
+  /** Text — chọn từ danh sách NCC (không FK) */
+  don_vi_san_xuat: string;
+  /** FK NCC — liên kết / lọc hợp đồng mua */
   nha_cung_cap_id: string;
   hop_dong_mua_id: string;
   mo_ta_giao_dich: string;
@@ -660,6 +963,7 @@ const emptyForm: FormValues = {
   hang_muc_thu_chi_id: '',
   khach_hang_id: '',
   hop_dong_id: '',
+  don_vi_san_xuat: '',
   nha_cung_cap_id: '',
   hop_dong_mua_id: '',
   mo_ta_giao_dich: '',
@@ -677,12 +981,16 @@ interface Filters {
   pham_vi: string;
   hang_muc_thu_chi_id: string;
   khach_hang_id: string;
+  hop_dong_id: string;
+  don_vi_san_xuat: string;
+  nha_cung_cap_id: string;
   search: string;
 }
 
 const emptyFilters: Filters = {
   dateFrom: '', dateTo: '', loai_giao_dich: '', tai_khoan_tien_id: '',
-  pham_vi: '', hang_muc_thu_chi_id: '', khach_hang_id: '', search: '',
+  pham_vi: '', hang_muc_thu_chi_id: '', khach_hang_id: '', hop_dong_id: '',
+  don_vi_san_xuat: '', nha_cung_cap_id: '', search: '',
 };
 
 // ─── Component ───────────────────────────────────────────────────────────────
@@ -693,6 +1001,10 @@ export default function DongTienMoiList() {
   // ── Master data ────────────────────────────────────────────────────────────
   const [taiKhoanList, setTaiKhoanList] = useState<TaiKhoanTien[]>([]);
   const [hangMucList, setHangMucList] = useState<HangMucThuChi[]>([]);
+  const [hangMucUseCount, setHangMucUseCount] = useState<Record<number, number>>({});
+  const [pinnedHangMucIds, setPinnedHangMucIds] = useState<number[]>(() => loadPinnedHangMuc());
+  const [pinHangMucOpen, setPinHangMucOpen] = useState(false);
+  const [pinSearch, setPinSearch] = useState('');
   const [khachHangList, setKhachHangList] = useState<KhachHang[]>([]);
   const [nhaCungCapList, setNhaCungCapList] = useState<NhaCungCap[]>([]);
   const [hopDongList, setHopDongList] = useState<HopDong[]>([]);
@@ -707,13 +1019,11 @@ export default function DongTienMoiList() {
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
 
   // ── Summary ────────────────────────────────────────────────────────────────
-  const [tongThu, setTongThu] = useState(0);
-  const [tongChi, setTongChi] = useState(0);
 
   // ── Filters ────────────────────────────────────────────────────────────────
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [filtersApplied, setFiltersApplied] = useState<Filters>(emptyFilters);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const hasActiveFilters = Object.values(filtersApplied).some(v => v !== '');
 
   // ── Modal ──────────────────────────────────────────────────────────────────
@@ -733,6 +1043,8 @@ export default function DongTienMoiList() {
   const hangMucOptions = buildHangMucOptions(hangMucFiltered, {
     loaiGd: form.loai_giao_dich,
     taiKhoanPhamVi: formTaiKhoan?.pham_vi,
+    useCount: hangMucUseCount,
+    pinnedIds: pinnedHangMucIds,
   });
   const isPersonalTaiKhoan = formTaiKhoan?.pham_vi != null && formTaiKhoan.pham_vi !== 'cong_ty';
   const showDoiTuongModal = showDoiTuongTagFields(form.hang_muc_thu_chi_id, hangMucList);
@@ -745,6 +1057,10 @@ export default function DongTienMoiList() {
   const hopDongFiltered = form.khach_hang_id
     ? hopDongList.filter(hd => String((hd as any).khach_hang_id) === form.khach_hang_id)
     : hopDongList;
+
+  const filterHopDongOptions = filters.khach_hang_id
+    ? hopDongList.filter((hd) => String((hd as { khach_hang_id?: number }).khach_hang_id) === filters.khach_hang_id)
+    : [];
 
   // ── Excel import ───────────────────────────────────────────────────────────
   const [showImport, setShowImport] = useState(false);
@@ -774,10 +1090,6 @@ export default function DongTienMoiList() {
     }, 250);
   }
 
-  const [nccSearchMap, setNccSearchMap] = useState<Record<number, string>>({});
-  const [nccDropMap, setNccDropMap] = useState<Record<number, boolean>>({});
-  const [nccResultsMap, setNccResultsMap] = useState<Record<number, NhaCungCap[]>>({});
-  const nccTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
   const [hdSearchMap, setHdSearchMap] = useState<Record<number, string>>({});
   const [hdDropMap, setHdDropMap] = useState<Record<number, boolean>>({});
   const [hdResultsMap, setHdResultsMap] = useState<Record<number, HopDong[]>>({});
@@ -785,43 +1097,34 @@ export default function DongTienMoiList() {
   const [copyDownOpen, setCopyDownOpen] = useState<number | null>(null);
   const [copyDownCount, setCopyDownCount] = useState(1);
   const [selectedImportStts, setSelectedImportStts] = useState<Set<number>>(new Set());
-  const lastImportClickIdx = useRef<number | null>(null);
-  const [importRangeFrom, setImportRangeFrom] = useState('');
-  const [importRangeTo, setImportRangeTo] = useState('');
-  const [hangMucHayDungIds, setHangMucHayDungIds] = useState<number[]>(() => loadHangMucHayDung());
-  const [hayDungManagerOpen, setHayDungManagerOpen] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
+  const [shiftHeld, setShiftHeld] = useState(false);
+  const [anchorIdx, setAnchorIdx] = useState<number | null>(null);
+  const [anchorMode, setAnchorMode] = useState<'add' | 'remove'>('add');
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const lastSelectIdxRef = useRef<number | null>(null);
+  const shiftHeldRef = useRef(false);
+  const skipClickRef = useRef(false);
+  const simpleToggleRef = useRef<(idx: number) => void>(() => {});
+  const dragSelectRef = useRef<{ start: number; base: Set<number>; moved: boolean } | null>(null);
+  const anchorModeRef = useRef<'add' | 'remove'>('add');
+  const selectedSttsRef = useRef<Set<number>>(new Set());
+  const shiftBaseRef = useRef<Set<number>>(new Set());
+  const shiftGestureActiveRef = useRef(false);
+  const lastShiftClickRef = useRef<number | null>(null);
+  selectedSttsRef.current = selectedImportStts;
+  const importOnlySttsRef = useRef<Set<number>>(new Set());
 
   function resetImportTagMaps() {
     setKhSearchMap({});
     setKhDropMap({});
     setKhResultsMap({});
-    setNccSearchMap({});
-    setNccDropMap({});
-    setNccResultsMap({});
     setHdSearchMap({});
     setHdDropMap({});
     setHdResultsMap({});
     setCopyDownOpen(null);
     setCopyDownCount(1);
-    setSelectedImportStts(new Set());
-    lastImportClickIdx.current = null;
-    setImportRangeFrom('');
-    setImportRangeTo('');
-  }
-
-  function setHangMucHayDung(ids: number[]) {
-    setHangMucHayDungIds(saveHangMucHayDung(ids));
-  }
-
-  function searchNccForRow(stt: number, q: string) {
-    if (nccTimers.current[stt]) clearTimeout(nccTimers.current[stt]);
-    if (!q.trim()) { setNccResultsMap(m => ({ ...m, [stt]: [] })); return; }
-    nccTimers.current[stt] = setTimeout(async () => {
-      try {
-        const res = await nhaCungCapApi.list({ search: q.trim(), limit: 15 });
-        setNccResultsMap(m => ({ ...m, [stt]: (res.data as NhaCungCap[]) || [] }));
-      } catch { /* ignore */ }
-    }, 250);
   }
 
   function searchHdForRow(stt: number, q: string, khachHangId: string) {
@@ -844,19 +1147,16 @@ export default function DongTienMoiList() {
   useEffect(() => {
     taiKhoanTienApi.list().then(({ data }) => setTaiKhoanList((data as TaiKhoanTien[]) ?? [])).catch(console.error);
     hangMucThuChiApi.list().then(({ data }) => setHangMucList((data as HangMucThuChi[]) ?? [])).catch(console.error);
+    dongTienMoiApi.hangMucHayDung().then(({ data }) => {
+      const map: Record<number, number> = {};
+      for (const row of data || []) map[Number(row.id)] = Number(row.so_lan) || 0;
+      setHangMucUseCount(map);
+    }).catch(console.error);
     khachHangApi.list({ limit: 1000 }).then(({ data }) => setKhachHangList((data as KhachHang[]) ?? [])).catch(console.error);
     nhaCungCapApi.list({ limit: 1000 }).then(({ data }) => setNhaCungCapList((data as NhaCungCap[]) ?? [])).catch(console.error);
     hopDongApi.list({ limit: 1000 }).then(({ data }) => setHopDongList((data as HopDong[]) ?? [])).catch(console.error);
     hopDongMuaApi.list({ limit: 1000 }).then(({ data }) => setHopDongMuaList((data as HopDongMua[]) ?? [])).catch(console.error);
   }, []);
-
-  useEffect(() => {
-    if (hangMucList.length === 0) return;
-    const valid = new Set(hangMucList.filter(h => h.trang_thai !== 'an').map(h => h.id));
-    const pruned = hangMucHayDungIds.filter(id => valid.has(id));
-    if (pruned.length !== hangMucHayDungIds.length) setHangMucHayDung(pruned);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hangMucList]);
 
   // ── Fetch data ─────────────────────────────────────────────────────────────
   const fetchData = useCallback(async () => {
@@ -871,17 +1171,15 @@ export default function DongTienMoiList() {
       if (f.pham_vi) params.pham_vi = f.pham_vi;
       if (f.hang_muc_thu_chi_id) params.hang_muc_thu_chi_id = f.hang_muc_thu_chi_id;
       if (f.khach_hang_id) params.khach_hang_id = f.khach_hang_id;
+      if (f.hop_dong_id) params.hop_dong_id = f.hop_dong_id;
+      if (f.don_vi_san_xuat.trim()) params.don_vi_san_xuat = f.don_vi_san_xuat.trim();
+      if (f.nha_cung_cap_id) params.nha_cung_cap_id = f.nha_cung_cap_id;
       if (f.search.trim()) params.search = f.search.trim();
 
-      const { data: rows, total, tong_thu, tong_chi } = await dongTienMoiApi.list({
-        ...params,
-        summary: '1',
-      });
+      const { data: rows, total } = await dongTienMoiApi.list(params);
       setData(rows as DongTienMoi[]);
       setTotalCount(total);
       setAllFilteredRows(rows as DongTienMoi[]);
-      setTongThu(Number(tong_thu) || 0);
-      setTongChi(Number(tong_chi) || 0);
     } catch (err) {
       console.error(err);
       addToast('error', 'Không thể tải danh sách dòng tiền');
@@ -896,6 +1194,60 @@ export default function DongTienMoiList() {
   // ── Filter actions ─────────────────────────────────────────────────────────
   function applyFilters() { setFiltersApplied({ ...filters }); setCurrentPage(1); }
   function clearFilters() { setFilters(emptyFilters); setFiltersApplied(emptyFilters); setCurrentPage(1); }
+
+  async function handleExportExcel() {
+    setExporting(true);
+    try {
+      const f = filtersApplied;
+      const baseParams = {
+        date_from: f.dateFrom || undefined,
+        date_to: f.dateTo || undefined,
+        loai_giao_dich: f.loai_giao_dich || undefined,
+        tai_khoan_tien_id: f.tai_khoan_tien_id || undefined,
+        pham_vi: f.pham_vi || undefined,
+        hang_muc_thu_chi_id: f.hang_muc_thu_chi_id || undefined,
+        khach_hang_id: f.khach_hang_id || undefined,
+        hop_dong_id: f.hop_dong_id || undefined,
+        don_vi_san_xuat: f.don_vi_san_xuat.trim() || undefined,
+        nha_cung_cap_id: f.nha_cung_cap_id || undefined,
+        search: f.search || undefined,
+      };
+      const pageSize = 5000;
+      const list: DongTienMoi[] = [];
+      let page = 1;
+      let total = Infinity;
+      while (list.length < total && page <= 40) {
+        const { data: rows, total: t } = await dongTienMoiApi.list({
+          ...baseParams,
+          page,
+          limit: pageSize,
+        });
+        total = Number(t) || 0;
+        const batch = (rows as DongTienMoi[]) || [];
+        if (batch.length === 0) break;
+        list.push(...batch);
+        page += 1;
+      }
+      if (list.length === 0) {
+        addToast('warning', 'Không có giao dịch nào khớp bộ lọc để xuất');
+        return;
+      }
+      downloadDongTienExcel(list, {
+        hangMucList,
+        taiKhoanList,
+        khachHangList,
+        nhaCungCapList,
+        hopDongList,
+        hopDongMuaList,
+      });
+      addToast('success', `Đã xuất ${list.length} giao dịch ra Excel`);
+    } catch (err) {
+      console.error(err);
+      addToast('error', 'Không thể xuất Excel');
+    } finally {
+      setExporting(false);
+    }
+  }
 
   // ── Modal open ─────────────────────────────────────────────────────────────
   function openAddModal() {
@@ -919,6 +1271,7 @@ export default function DongTienMoiList() {
       hang_muc_thu_chi_id: row.hang_muc_thu_chi_id ? String(row.hang_muc_thu_chi_id) : '',
       khach_hang_id: row.khach_hang_id ? String(row.khach_hang_id) : '',
       hop_dong_id: row.hop_dong_id ? String(row.hop_dong_id) : '',
+      don_vi_san_xuat: row.don_vi_san_xuat || '',
       nha_cung_cap_id: row.nha_cung_cap_id ? String(row.nha_cung_cap_id) : '',
       hop_dong_mua_id: row.hop_dong_mua_id ? String(row.hop_dong_mua_id) : '',
       mo_ta_giao_dich: row.mo_ta_giao_dich || '',
@@ -955,6 +1308,7 @@ export default function DongTienMoiList() {
         hang_muc_thu_chi_id: form.hang_muc_thu_chi_id ? Number(form.hang_muc_thu_chi_id) : null,
         khach_hang_id: form.khach_hang_id ? Number(form.khach_hang_id) : null,
         hop_dong_id: form.hop_dong_id ? Number(form.hop_dong_id) : null,
+        don_vi_san_xuat: form.don_vi_san_xuat.trim() || null,
         nha_cung_cap_id: form.nha_cung_cap_id ? Number(form.nha_cung_cap_id) : null,
         hop_dong_mua_id: form.hop_dong_mua_id ? Number(form.hop_dong_mua_id) : null,
         mo_ta_giao_dich: form.mo_ta_giao_dich.trim() || null,
@@ -1003,82 +1357,19 @@ export default function DongTienMoiList() {
 
   function handleParsePaste() {
     if (!pasteText.trim()) { addToast('warning', 'Vui lòng dán dữ liệu Excel'); return; }
-    const rows = parseExcelPaste(pasteText);
+    const rows = parsePastedStatement(pasteText, importTaiKhoan?.ten_tai_khoan);
     if (rows.length === 0) { addToast('warning', 'Không tìm thấy dữ liệu hợp lệ'); return; }
     resetImportTagMaps();
     clearImportDuplicateState();
+    setSelectedImportStts(new Set());
+    rememberImportAnchor(null);
     setExcelRows(rows);
     addToast('success', `Đã bóc tách ${rows.length} dòng`);
-  }
-
-  function selectImportStts(stts: number[], mode: 'replace' | 'add' = 'replace') {
-    setSelectedImportStts(prev => {
-      const next = mode === 'replace' ? new Set<number>() : new Set(prev);
-      for (const stt of stts) next.add(stt);
-      return next;
-    });
-  }
-
-  function toggleImportRow(idx: number, stt: number, checked: boolean, shiftKey: boolean) {
-    const anchor = lastImportClickIdx.current;
-    lastImportClickIdx.current = idx;
-    setSelectedImportStts(prev => {
-      const next = new Set(prev);
-      if (shiftKey && anchor != null) {
-        const from = Math.min(anchor, idx);
-        const to = Math.max(anchor, idx);
-        for (let i = from; i <= to; i++) {
-          const r = excelRows[i];
-          if (!r?.valid) continue;
-          if (checked) next.add(r.stt);
-          else next.delete(r.stt);
-        }
-      } else if (checked) {
-        next.add(stt);
-      } else {
-        next.delete(stt);
-      }
-      return next;
-    });
-  }
-
-  function selectCompletedImportRows() {
-    const stts = excelRows.filter(r => r.valid && r.hang_muc_thu_chi_id).map(r => r.stt);
-    if (stts.length === 0) {
-      addToast('warning', 'Chưa có dòng nào đã gắn hạng mục');
-      return;
-    }
-    selectImportStts(stts);
-    addToast('success', `Đã chọn ${stts.length} dòng đã gắn hạng mục`);
-  }
-
-  function selectAllValidImportRows() {
-    const stts = excelRows.filter(r => r.valid).map(r => r.stt);
-    selectImportStts(stts);
-  }
-
-  function selectImportRange() {
-    const from = Number(importRangeFrom);
-    const to = Number(importRangeTo);
-    if (!Number.isFinite(from) || !Number.isFinite(to) || from <= 0 || to <= 0) {
-      addToast('warning', 'Nhập STT từ — đến để chọn khoảng dòng');
-      return;
-    }
-    const lo = Math.min(from, to);
-    const hi = Math.max(from, to);
-    const stts = excelRows.filter(r => r.valid && r.stt >= lo && r.stt <= hi).map(r => r.stt);
-    if (stts.length === 0) {
-      addToast('warning', `Không có dòng hợp lệ trong khoảng STT ${lo}–${hi}`);
-      return;
-    }
-    selectImportStts(stts);
-    addToast('success', `Đã chọn ${stts.length} dòng (STT ${lo}–${hi})`);
   }
 
   function updateExcelRow(stt: number, field: keyof ExcelRow, value: string) {
     if (field === 'hang_muc_thu_chi_id' && !showDoiTuongTagFields(value, hangMucList)) {
       setKhSearchMap((m) => ({ ...m, [stt]: '' }));
-      setNccSearchMap((m) => ({ ...m, [stt]: '' }));
       setHdSearchMap((m) => ({ ...m, [stt]: '' }));
     }
     if (field === 'khach_hang_id') {
@@ -1090,62 +1381,47 @@ export default function DongTienMoiList() {
       if (field === 'khach_hang_id') updated.hop_dong_id = '';
       if (field === 'hang_muc_thu_chi_id' && !showDoiTuongTagFields(value, hangMucList)) {
         updated.khach_hang_id = '';
+        updated.don_vi_san_xuat = '';
         updated.nha_cung_cap_id = '';
         updated.hop_dong_id = '';
       }
       return updated;
     }));
-    if (field === 'hang_muc_thu_chi_id') {
-      setSelectedImportStts(prev => {
-        const next = new Set(prev);
-        if (value) next.add(stt);
-        else next.delete(stt);
-        return next;
-      });
-    }
   }
 
   function copyTagsDown(fromIdx: number, count: number) {
     setCopyDownOpen(null);
-    const src = excelRows[fromIdx];
-    if (!src) return;
-    const targets = excelRows.slice(fromIdx + 1, fromIdx + 1 + count);
-    if (targets.length === 0) return;
-
-    const khName = khachHangList.find(k => String(k.id) === src.khach_hang_id)?.ten_cong_ty || '';
-    const nccName = nhaCungCapList.find(n => String(n.id) === src.nha_cung_cap_id)?.ten_nha_cung_cap || '';
-    const hdSo = hopDongList.find(h => String(h.id) === src.hop_dong_id)?.so_hop_dong || '';
     const khUpdates: Record<number, string> = {};
-    const nccUpdates: Record<number, string> = {};
     const hdUpdates: Record<number, string> = {};
-    const copiedStts: number[] = [];
-    for (const target of targets) {
-      khUpdates[target.stt] = khName;
-      nccUpdates[target.stt] = nccName;
-      hdUpdates[target.stt] = hdSo;
-      copiedStts.push(target.stt);
-    }
+    let copied = 0;
 
-    const targetStts = new Set(copiedStts);
-    setExcelRows(prev => prev.map((row) => {
-      if (!targetStts.has(row.stt)) return row;
-      return {
-        ...row,
-        khach_hang_id: src.khach_hang_id,
-        nha_cung_cap_id: src.nha_cung_cap_id,
-        hop_dong_id: src.hop_dong_id,
-        hang_muc_thu_chi_id: src.hang_muc_thu_chi_id,
-        ghi_chu: src.ghi_chu,
-      };
-    }));
+    setExcelRows(prev => {
+      const src = prev[fromIdx];
+      if (!src) return prev;
+      const khName = khachHangList.find(k => String(k.id) === src.khach_hang_id)?.ten_cong_ty || '';
+      const hdSo = hopDongList.find(h => String(h.id) === src.hop_dong_id)?.so_hop_dong || '';
+      const next = [...prev];
+      for (let i = fromIdx + 1; i <= fromIdx + count && i < next.length; i++) {
+        const target = next[i];
+        next[i] = {
+          ...target,
+          khach_hang_id: src.khach_hang_id,
+          don_vi_san_xuat: src.don_vi_san_xuat,
+          nha_cung_cap_id: src.nha_cung_cap_id,
+          hop_dong_id: src.hop_dong_id,
+          hang_muc_thu_chi_id: src.hang_muc_thu_chi_id,
+          ghi_chu: src.ghi_chu,
+        };
+        khUpdates[target.stt] = khName;
+        hdUpdates[target.stt] = hdSo;
+        copied++;
+      }
+      return next;
+    });
+    if (copied === 0) return;
     setKhSearchMap(m => ({ ...m, ...khUpdates }));
-    setNccSearchMap(m => ({ ...m, ...nccUpdates }));
     setHdSearchMap(m => ({ ...m, ...hdUpdates }));
-    if (src.hang_muc_thu_chi_id) {
-      copiedStts.unshift(src.stt);
-      selectImportStts(copiedStts, 'add');
-    }
-    addToast('success', `Đã copy tag cho ${targets.length} dòng bên dưới`);
+    addToast('success', `Đã copy tag cho ${copied} dòng bên dưới`);
   }
 
   useEffect(() => {
@@ -1158,36 +1434,214 @@ export default function DongTienMoiList() {
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [copyDownOpen]);
 
-  function removeImportedRows(removeStts: Set<number>) {
-    setExcelRows(prev => prev.filter(r => !removeStts.has(r.stt)));
-    setSelectedImportStts(prev => {
-      const next = new Set(prev);
-      for (const stt of removeStts) next.delete(stt);
-      return next;
-    });
-    setKhSearchMap(m => {
-      const next = { ...m };
-      for (const stt of removeStts) delete next[stt];
-      return next;
-    });
-    setNccSearchMap(m => {
-      const next = { ...m };
-      for (const stt of removeStts) delete next[stt];
-      return next;
-    });
-    setHdSearchMap(m => {
-      const next = { ...m };
-      for (const stt of removeStts) delete next[stt];
-      return next;
-    });
-    clearImportDuplicateState();
+  useEffect(() => {
+    const syncShift = (down: boolean) => {
+      if (shiftHeldRef.current === down) return;
+      shiftHeldRef.current = down;
+      setShiftHeld(down);
+    };
+    const endShiftGesture = () => {
+      if (lastShiftClickRef.current != null) {
+        lastSelectIdxRef.current = lastShiftClickRef.current;
+        setAnchorIdx(lastShiftClickRef.current);
+      }
+      lastShiftClickRef.current = null;
+      shiftGestureActiveRef.current = false;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' && e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
+      if (!shiftHeldRef.current) {
+        shiftBaseRef.current = new Set(selectedSttsRef.current);
+        shiftGestureActiveRef.current = true;
+        lastShiftClickRef.current = null;
+      }
+      syncShift(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== 'Shift' && e.code !== 'ShiftLeft' && e.code !== 'ShiftRight') return;
+      if (shiftHeldRef.current) endShiftGesture();
+      syncShift(false);
+    };
+    const onWindowBlur = () => {
+      if (shiftHeldRef.current) endShiftGesture();
+      syncShift(false);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onWindowBlur);
+    const onMouseUp = () => {
+      const drag = dragSelectRef.current;
+      dragSelectRef.current = null;
+      if (drag && !drag.moved) simpleToggleRef.current(drag.start);
+      window.setTimeout(() => { skipClickRef.current = false; }, 0);
+    };
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, []);
+
+  function isShiftSelect(e: { shiftKey: boolean; getModifierState?: (key: string) => boolean }) {
+    return e.shiftKey || !!e.getModifierState?.('Shift') || shiftHeldRef.current;
   }
 
-  async function runImportExcel(skipStts: Set<number>, rowsToImport: ExcelRow[]) {
-    const validRows = rowsToImport.filter(r => r.valid);
+  function rememberImportAnchor(idx: number | null) {
+    lastSelectIdxRef.current = idx;
+    setAnchorIdx(idx);
+    if (idx == null) setImportAnchorMode('add');
+  }
+
+  function setImportAnchorMode(mode: 'add' | 'remove') {
+    anchorModeRef.current = mode;
+    setAnchorMode(mode);
+  }
+
+  function toggleImportSelect(idx: number, shift: boolean) {
+    const row = excelRows[idx];
+    if (!row) return;
+    const turningOff = selectedImportStts.has(row.stt);
+    if (!shift) setImportAnchorMode(turningOff ? 'remove' : 'add');
+    setSelectedImportStts((prev) => {
+      const next = new Set(prev);
+      if (shift && lastSelectIdxRef.current != null) {
+        const a = Math.min(lastSelectIdxRef.current, idx);
+        const b = Math.max(lastSelectIdxRef.current, idx);
+        const mode = anchorModeRef.current;
+        for (let i = a; i <= b; i++) {
+          const stt = excelRows[i].stt;
+          if (mode === 'remove') next.delete(stt);
+          else next.add(stt);
+        }
+        return next;
+      }
+      if (next.has(row.stt)) next.delete(row.stt);
+      else next.add(row.stt);
+      selectedSttsRef.current = next;
+      return next;
+    });
+    rememberImportAnchor(idx);
+  }
+
+  simpleToggleRef.current = (idx: number) => toggleImportSelect(idx, false);
+
+  function applyImportIndexRange(from: number, to: number, base: Set<number>, mode: 'add' | 'remove', moveAnchor: boolean) {
+    const next = new Set(base);
+    const a = Math.min(from, to);
+    const b = Math.max(from, to);
+    for (let i = a; i <= b; i++) {
+      const row = excelRows[i];
+      if (!row) continue;
+      if (mode === 'remove') next.delete(row.stt);
+      else next.add(row.stt);
+    }
+    selectedSttsRef.current = next;
+    setSelectedImportStts(next);
+    if (moveAnchor) rememberImportAnchor(to);
+  }
+
+  function selectImportIndexRange(from: number, to: number, base: Set<number>) {
+    applyImportIndexRange(from, to, base, 'add', true);
+  }
+
+  function shiftImportIndexRange(to: number) {
+    const from = lastSelectIdxRef.current;
+    if (from == null) return;
+    if (!shiftGestureActiveRef.current) {
+      shiftBaseRef.current = new Set(selectedSttsRef.current);
+      shiftGestureActiveRef.current = true;
+    }
+    applyImportIndexRange(from, to, shiftBaseRef.current, anchorModeRef.current, false);
+    lastShiftClickRef.current = to;
+  }
+
+  function importEventEl(target: EventTarget | null): Element | null {
+    if (target instanceof Element) return target;
+    if (target instanceof Node) return target.parentElement;
+    return null;
+  }
+
+  function isImportEditorTarget(el: Element | null) {
+    return !!el?.closest('button, textarea, select, a, input:not([type="checkbox"]), [contenteditable="true"]');
+  }
+
+  function onImportRowMouseDown(e: MouseEvent, idx: number) {
+    if (e.button !== 0) return;
+    const el = importEventEl(e.target);
+    if (isImportEditorTarget(el)) return;
+    const onPicker = !!el?.closest('[data-import-select]');
+    const shift = isShiftSelect(e);
+    if (shift && lastSelectIdxRef.current != null) {
+      e.preventDefault();
+      skipClickRef.current = true;
+      shiftImportIndexRange(idx);
+      return;
+    }
+    if (!onPicker) return;
+    e.preventDefault();
+    skipClickRef.current = true;
+    dragSelectRef.current = { start: idx, base: new Set(selectedImportStts), moved: false };
+  }
+
+  function onImportRowMouseEnter(idx: number) {
+    const drag = dragSelectRef.current;
+    if (!drag || idx === drag.start) return;
+    drag.moved = true;
+    selectImportIndexRange(drag.start, idx, drag.base);
+  }
+
+  function onImportRowClick(e: MouseEvent, idx: number) {
+    if (skipClickRef.current) return;
+    const el = importEventEl(e.target);
+    if (isImportEditorTarget(el)) return;
+    if (isShiftSelect(e) && lastSelectIdxRef.current != null) {
+      shiftImportIndexRange(idx);
+      return;
+    }
+    if (!el?.closest('[data-import-select]')) return;
+    toggleImportSelect(idx, false);
+  }
+
+  function selectReadyImportRows() {
+    setSelectedImportStts(new Set(excelRows.filter(isImportRowReady).map((r) => r.stt)));
+    rememberImportAnchor(null);
+  }
+
+  function selectAllImportRows() {
+    setSelectedImportStts(new Set(excelRows.filter((r) => r.valid).map((r) => r.stt)));
+    rememberImportAnchor(null);
+  }
+
+  function selectImportRange() {
+    const from = Number(rangeFrom);
+    const to = Number(rangeTo);
+    if (!from || !to) {
+      addToast('warning', 'Nhập STT dòng bắt đầu và dòng kết thúc');
+      return;
+    }
+    const lo = Math.min(from, to);
+    const hi = Math.max(from, to);
+    const picked = excelRows.filter((r) => r.stt >= lo && r.stt <= hi);
+    if (picked.length === 0) {
+      addToast('warning', 'Không có dòng nào trong khoảng STT này');
+      return;
+    }
+    setSelectedImportStts((prev) => {
+      const next = new Set(prev);
+      picked.forEach((r) => next.add(r.stt));
+      return next;
+    });
+    rememberImportAnchor(excelRows.findIndex((r) => r.stt === picked[picked.length - 1].stt));
+    addToast('success', `Đã chọn ${picked.length} dòng (STT ${lo}–${hi})`);
+  }
+
+  async function runImportExcel(skipStts: Set<number>, onlyStts: Set<number>) {
+    const validRows = excelRows.filter(r => r.valid && onlyStts.has(r.stt));
     const existingKeys = importExistingKeysRef.current;
+    const savedStts = new Set<number>();
     let ok = 0, skipped = 0, err = 0;
-    const importedStts = new Set<number>();
 
     for (const row of validRows) {
       if (skipStts.has(row.stt)) {
@@ -1230,6 +1684,7 @@ export default function DongTienMoiList() {
           so_du_sau_giao_dich: row.so_du > 0 ? row.so_du : null,
           ma_giao_dich_ngan_hang: row.ma_giao_dich_ngan_hang || null,
           khach_hang_id: row.khach_hang_id ? Number(row.khach_hang_id) : null,
+          don_vi_san_xuat: row.don_vi_san_xuat.trim() || null,
           nha_cung_cap_id: row.nha_cung_cap_id ? Number(row.nha_cung_cap_id) : null,
           hop_dong_id: row.hop_dong_id ? Number(row.hop_dong_id) : null,
           hang_muc_thu_chi_id: row.hang_muc_thu_chi_id ? Number(row.hang_muc_thu_chi_id) : null,
@@ -1237,7 +1692,7 @@ export default function DongTienMoiList() {
           nguon_du_lieu: 'import_excel',
         });
         existingKeys.add(dupKey);
-        importedStts.add(row.stt);
+        savedStts.add(row.stt);
         ok++;
       } catch { err++; }
     }
@@ -1252,28 +1707,38 @@ export default function DongTienMoiList() {
       addToast('error', 'Không nhập được giao dịch nào');
     }
 
-    if (ok > 0 || skipStts.size > 0) {
-      const removeStts = new Set<number>([...importedStts, ...skipStts]);
-      const remaining = excelRows.filter(r => !removeStts.has(r.stt));
-      removeImportedRows(removeStts);
-      if (remaining.length === 0) setPasteText('');
+    if (ok > 0) {
+      clearImportDuplicateState();
+      setExcelRows((prev) => prev.filter((r) => !savedStts.has(r.stt)));
+      setSelectedImportStts((prev) => {
+        const next = new Set(prev);
+        savedStts.forEach((stt) => next.delete(stt));
+        return next;
+      });
+      if (excelRows.every((r) => savedStts.has(r.stt))) setPasteText('');
       fetchData();
+      dongTienMoiApi.hangMucHayDung().then(({ data }) => {
+        const map: Record<number, number> = {};
+        for (const row of data || []) map[Number(row.id)] = Number(row.so_lan) || 0;
+        setHangMucUseCount(map);
+      }).catch(() => {});
     }
   }
 
-  function rowsChosenForImport(): ExcelRow[] {
-    if (selectedImportStts.size === 0) return [];
-    return excelRows.filter(r => r.valid && selectedImportStts.has(r.stt));
+  function importTargetRows(): ExcelRow[] {
+    const selected = excelRows.filter((r) => r.valid && selectedImportStts.has(r.stt));
+    if (selected.length > 0) return selected;
+    return excelRows.filter(isImportRowReady);
   }
 
   async function handleImportExcel() {
     if (!importTaiKhoanId) { addToast('warning', 'Vui lòng chọn tài khoản'); return; }
-    if (selectedImportStts.size === 0) {
-      addToast('warning', 'Chọn dòng cần nhập — dùng “Chọn dòng đã gắn hạng mục”, khoảng STT, hoặc Shift+click');
+    const validRows = importTargetRows();
+    if (validRows.length === 0) {
+      addToast('warning', 'Chưa có dòng đã gắn hạng mục. Gắn hạng mục, hoặc chọn các dòng cần nhập.');
       return;
     }
-    const validRows = rowsChosenForImport();
-    if (validRows.length === 0) { addToast('warning', 'Các dòng đã chọn không hợp lệ'); return; }
+    importOnlySttsRef.current = new Set(validRows.map((r) => r.stt));
     setImporting(true);
     try {
       const dates = validRows.map(r => r.ngay_iso).filter(Boolean).sort();
@@ -1297,7 +1762,7 @@ export default function DongTienMoiList() {
         return;
       }
 
-      await runImportExcel(new Set(), validRows);
+      await runImportExcel(new Set(), importOnlySttsRef.current);
     } catch {
       addToast('error', 'Lỗi khi nhập dữ liệu');
     } finally {
@@ -1307,16 +1772,17 @@ export default function DongTienMoiList() {
 
   async function handleImportSkipDuplicates() {
     const skipStts = new Set(importDuplicates.map(d => d.stt));
-    const remaining = rowsChosenForImport().filter(r => !skipStts.has(r.stt));
+    const onlyStts = importOnlySttsRef.current;
+    const remaining = excelRows.filter(r => onlyStts.has(r.stt) && r.valid && !skipStts.has(r.stt));
     if (remaining.length === 0) {
-      addToast('warning', 'Tất cả giao dịch đã chọn đều trùng — không có gì để lưu');
+      addToast('warning', 'Tất cả giao dịch đều trùng — không có gì để lưu');
       setImportDupDialogOpen(false);
       return;
     }
     setImportDupDialogOpen(false);
     setImporting(true);
     try {
-      await runImportExcel(skipStts, rowsChosenForImport());
+      await runImportExcel(skipStts, onlyStts);
     } catch {
       addToast('error', 'Lỗi khi nhập dữ liệu');
     } finally {
@@ -1324,12 +1790,24 @@ export default function DongTienMoiList() {
     }
   }
 
-  const validImportCount = excelRows.filter(r => r.valid).length;
-  const selectedValidCount = excelRows.filter(r => r.valid && selectedImportStts.has(r.stt)).length;
-  const completedImportCount = excelRows.filter(r => r.valid && r.hang_muc_thu_chi_id).length;
+  const readyImportRows = excelRows.filter(isImportRowReady);
+  const selectedImportRows = excelRows.filter(r => r.valid && selectedImportStts.has(r.stt));
+  const importButtonCount = selectedImportRows.length > 0 ? selectedImportRows.length : readyImportRows.length;
+  const importButtonLabel = selectedImportRows.length > 0
+    ? `Nhập ${selectedImportRows.length} dòng đã chọn`
+    : readyImportRows.length > 0
+      ? `Nhập ${readyImportRows.length} dòng đã gắn hạng mục`
+      : 'Nhập dòng đã hoàn thiện';
+  const validImportRows = excelRows.filter((r) => r.valid);
+  const allValidSelected = validImportRows.length > 0
+    && validImportRows.every((r) => selectedImportStts.has(r.stt));
   const importDupSkipStts = new Set(importDuplicates.map(d => d.stt));
-  const importSaveableCount = excelRows.filter(r => r.valid && selectedImportStts.has(r.stt) && !importDupSkipStts.has(r.stt)).length;
-  const allValidSelected = validImportCount > 0 && excelRows.filter(r => r.valid).every(r => selectedImportStts.has(r.stt));
+  const importTargetStts = new Set(
+    (selectedImportRows.length > 0 ? selectedImportRows : readyImportRows).map((r) => r.stt),
+  );
+  const importSaveableCount = excelRows.filter(
+    (r) => importTargetStts.has(r.stt) && r.valid && !importDupSkipStts.has(r.stt),
+  ).length;
 
   // ── Helpers ────────────────────────────────────────────────────────────────
   function getTaiKhoanLabel(id?: number | null) {
@@ -1338,27 +1816,64 @@ export default function DongTienMoiList() {
     return tk ? tk.ten_tai_khoan : '--';
   }
 
+  function togglePinnedHangMuc(id: number) {
+    setPinnedHangMucIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      localStorage.setItem(HANG_MUC_GHIM_KEY, JSON.stringify(next));
+      return next;
+    });
+  }
+
+  const pinLeafGroups = (() => {
+    const leaves = hangMucList.filter((hm) => isLeafHangMuc(hm, hangMucList));
+    const byId = new Map(hangMucList.map((h) => [h.id, h]));
+    const q = pinSearch.trim();
+    const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
+    for (const hm of leaves) {
+      if (q && !textMatchesQuery(hm.ten_hang_muc, q)) continue;
+      const root = rootHangMuc(hm, byId);
+      let group = groups.get(root.id);
+      if (!group) {
+        group = { root, items: [] };
+        groups.set(root.id, group);
+      }
+      group.items.push(hm);
+    }
+    return [...groups.values()]
+      .sort((a, b) => (a.root.thu_tu ?? 0) - (b.root.thu_tu ?? 0) || a.root.ten_hang_muc.localeCompare(b.root.ten_hang_muc, 'vi'))
+      .map((group) => ({
+        ...group,
+        items: [...group.items].sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi')),
+      }));
+  })();
+
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dòng tiền</h1>
-          <p className="mt-1 text-sm text-gray-500">Quản lý thu chi thực tế</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap justify-end">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h1 className="text-lg font-bold text-gray-900">Dòng tiền</h1>
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
           <button
-            className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg text-sm font-semibold hover:bg-teal-700 transition-colors shadow-sm"
+            type="button"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
+            onClick={handleExportExcel}
+            disabled={exporting}
+          >
+            <Download className="w-3.5 h-3.5" />
+            {exporting ? 'Đang xuất...' : 'Xuất Excel'}
+          </button>
+          <button
+            className="flex items-center gap-1.5 px-2.5 py-1.5 bg-teal-600 text-white rounded-lg text-xs font-semibold hover:bg-teal-700 transition-colors"
             onClick={() => setShowImport(!showImport)}
           >
-            <FileSpreadsheet className="w-4 h-4" />
-            Nhập từ Excel
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showImport ? 'rotate-180' : ''}`} />
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            Nhập Excel
+            <ChevronDown className={`w-3 h-3 transition-transform ${showImport ? 'rotate-180' : ''}`} />
           </button>
-          <button className="btn-primary flex items-center gap-2" onClick={openAddModal}>
-            <Plus className="w-4 h-4" />
-            Thêm giao dịch
+          <button className="btn-primary flex items-center gap-1.5 text-xs px-2.5 py-1.5" onClick={openAddModal}>
+            <Plus className="w-3.5 h-3.5" />
+            Thêm GD
           </button>
         </div>
       </div>
@@ -1371,7 +1886,7 @@ export default function DongTienMoiList() {
               <FileSpreadsheet className="w-5 h-5 text-white" />
               <h2 className="text-sm font-bold text-white uppercase tracking-wide">Nhập liệu từ sao kê ngân hàng</h2>
             </div>
-            <button onClick={() => { setShowImport(false); setPasteText(''); setExcelRows([]); resetImportTagMaps(); clearImportDuplicateState(); }} className="text-teal-100 hover:text-white p-1">
+            <button onClick={() => { setShowImport(false); setPasteText(''); setExcelRows([]); setSelectedImportStts(new Set()); resetImportTagMaps(); clearImportDuplicateState(); }} className="text-teal-100 hover:text-white p-1">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -1384,7 +1899,16 @@ export default function DongTienMoiList() {
                     const newId = e.target.value;
                     setImportTaiKhoanId(newId);
                     const newTk = taiKhoanList.find((t) => String(t.id) === newId);
-                    setExcelRows((rows) => clearInvalidImportHangMuc(rows, hangMucList, newTk?.pham_vi));
+                    if (pasteText.trim()) {
+                      const rows = parsePastedStatement(pasteText, newTk?.ten_tai_khoan);
+                      resetImportTagMaps();
+                      clearImportDuplicateState();
+                      setSelectedImportStts(new Set());
+                      rememberImportAnchor(null);
+                      setExcelRows(rows);
+                    } else {
+                      setExcelRows((rows) => clearInvalidImportHangMuc(rows, hangMucList, newTk?.pham_vi));
+                    }
                   }}
                   className="w-full px-3 py-2 text-sm border-2 border-teal-300 rounded-lg focus:outline-none focus:border-teal-500 bg-white">
                   <option value="">-- Chọn tài khoản --</option>
@@ -1396,7 +1920,9 @@ export default function DongTienMoiList() {
                 <div className="flex gap-2 items-start">
                   <textarea ref={pasteRef} value={pasteText} onChange={e => setPasteText(e.target.value)}
                     className="flex-1 h-16 px-3 py-2 text-xs border-2 border-dashed border-teal-300 rounded-lg focus:outline-none focus:border-teal-500 font-mono resize-none bg-white placeholder-teal-400"
-                    placeholder="Dán (Ctrl+V) dữ liệu Excel vào đây..." />
+                    placeholder={isTaiKhoanTheTinDung(importTaiKhoan?.ten_tai_khoan)
+                      ? 'Dán sao kê thẻ: TT, Ngày giao dịch, Ngày hệ thống, Mô tả, Số tham chiếu...'
+                      : 'Dán (Ctrl+V) dữ liệu Excel vào đây...'} />
                   <button onClick={handleParsePaste}
                     className="flex items-center gap-2 px-3 py-2 bg-teal-600 text-white rounded-lg text-xs font-bold hover:bg-teal-700 transition-colors whitespace-nowrap self-start">
                     <RefreshCw className="w-3.5 h-3.5" /> Bóc tách
@@ -1405,7 +1931,11 @@ export default function DongTienMoiList() {
               </div>
               <div className="flex items-start gap-2 p-3 bg-teal-50 border border-teal-200 rounded-lg text-xs text-teal-700 self-end">
                 <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center font-bold flex-shrink-0 mt-0.5">i</span>
-                <span>Cột: <strong>Ngày GD · Ngày GT · Diễn giải · Nợ · Có · Số dư · TK đối ứng · Chủ TK · Mã GD</strong> — trùng khi <strong>tất cả các cột</strong> giống hệt dòng đã có</span>
+                <span>
+                  {isTaiKhoanTheTinDung(importTaiKhoan?.ten_tai_khoan)
+                    ? <>Thẻ tín dụng: <strong>TT · Ngày giao dịch · Ngày hệ thống · Mô tả · Số tham chiếu · Số tiền gốc · Loại tiền · Ghi nợ (VND) · Ghi có (VND) · Biến động</strong>. Tiền lấy từ Ghi nợ / Ghi có (bỏ dấu âm). Biến động không ghi vào số dư.</>
+                    : <>Cột: <strong>Ngày GD · Ngày GT · Diễn giải · Nợ · Có · Số dư · TK đối ứng · Chủ TK · Mã GD</strong> — trùng khi <strong>tất cả các cột</strong> giống hệt dòng đã có</>}
+                </span>
               </div>
             </div>
           </div>
@@ -1413,80 +1943,65 @@ export default function DongTienMoiList() {
           <div className="flex-1 overflow-auto px-5 py-4">
             {excelRows.length > 0 ? (
               <div className="h-full flex flex-col">
-                <div className="flex flex-col gap-2 mb-2 flex-shrink-0">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="text-sm font-semibold text-teal-700">
-                      3. Kiểm tra & gắn tag
-                      <span className="ml-2 text-xs font-normal text-gray-500">
-                        {validImportCount}/{excelRows.length} hợp lệ · {completedImportCount} đã gắn hạng mục · {selectedValidCount} đang chọn
-                      </span>
-                    </span>
-                    <button onClick={() => { setPasteText(''); setExcelRows([]); resetImportTagMaps(); clearImportDuplicateState(); }}
-                      className="text-xs text-gray-400 hover:text-red-500 flex items-center gap-1">
-                      <X className="w-3 h-3" /> Xóa tất cả
-                    </button>
-                  </div>
+                <div className="flex items-center justify-between mb-2 flex-shrink-0 gap-3 flex-wrap">
+                  <span className="text-sm font-semibold text-teal-700">
+                    3. Kiểm tra & gắn tag
+                    <span className="ml-2 text-xs font-normal text-gray-500">{validImportRows.length}/{excelRows.length} hợp lệ · {readyImportRows.length} đã gắn hạng mục · {selectedImportStts.size} đang chọn</span>
+                  </span>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={selectCompletedImportRows}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold bg-teal-600 text-white hover:bg-teal-700"
-                    >
+                    <button type="button" onClick={selectAllImportRows}
+                      disabled={validImportRows.length === 0}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-40">
+                      Chọn tất cả
+                    </button>
+                    <button type="button" onClick={selectReadyImportRows}
+                      disabled={readyImportRows.length === 0}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 disabled:opacity-40">
                       Chọn dòng đã gắn hạng mục
-                    </button>
-                    <button
-                      type="button"
-                      onClick={selectAllValidImportRows}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-teal-200 text-teal-700 hover:bg-teal-50"
-                    >
-                      Chọn tất cả hợp lệ
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedImportStts(new Set())}
-                      className="px-2.5 py-1 rounded-md text-xs font-medium border border-gray-200 text-gray-600 hover:bg-gray-50"
-                    >
-                      Bỏ chọn
                     </button>
                     <div className="flex items-center gap-1 text-xs text-gray-600">
                       <span>STT</span>
                       <input
                         type="number"
                         min={1}
-                        value={importRangeFrom}
-                        onChange={e => setImportRangeFrom(e.target.value)}
-                        className="w-14 px-1.5 py-1 border border-gray-200 rounded"
+                        value={rangeFrom}
+                        onChange={(e) => setRangeFrom(e.target.value)}
                         placeholder="từ"
+                        className="w-14 px-1.5 py-1 border border-gray-300 rounded"
                       />
-                      <span>→</span>
+                      <span>–</span>
                       <input
                         type="number"
                         min={1}
-                        value={importRangeTo}
-                        onChange={e => setImportRangeTo(e.target.value)}
-                        className="w-14 px-1.5 py-1 border border-gray-200 rounded"
+                        value={rangeTo}
+                        onChange={(e) => setRangeTo(e.target.value)}
                         placeholder="đến"
+                        className="w-14 px-1.5 py-1 border border-gray-300 rounded"
                       />
-                      <button
-                        type="button"
-                        onClick={selectImportRange}
-                        className="px-2 py-1 rounded-md text-xs font-medium bg-white border border-teal-200 text-teal-700 hover:bg-teal-50"
-                      >
-                        Chọn khoảng
+                      <button type="button" onClick={selectImportRange}
+                        className="px-2 py-1 rounded-lg border border-teal-200 text-teal-700 font-semibold hover:bg-teal-50">
+                        Chọn dải
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setHayDungManagerOpen(true)}
-                      className="ml-auto px-2.5 py-1 rounded-md text-xs font-medium border border-amber-200 text-amber-800 bg-amber-50 hover:bg-amber-100 flex items-center gap-1"
-                    >
-                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                      Ghim hạng mục hay dùng
+                    <button type="button" onClick={() => { setSelectedImportStts(new Set()); rememberImportAnchor(null); }}
+                      disabled={selectedImportStts.size === 0}
+                      className="text-xs px-2.5 py-1 rounded-lg text-gray-600 border border-gray-200 hover:bg-gray-50 disabled:opacity-40">
+                      Bỏ chọn
+                    </button>
+                    {shiftHeld && anchorIdx != null
+                      ? <span className={`text-[11px] font-semibold ${anchorMode === 'remove' ? 'text-rose-700' : 'text-teal-700'}`}>
+                        Shift đang giữ — {anchorMode === 'remove' ? 'bỏ chọn' : 'chọn'} từ dòng {excelRows[anchorIdx]?.stt} đến dòng bạn bấm. Thả Shift để chốt.
+                      </span>
+                      : <span className="text-[11px] text-gray-500">Bấm một dòng, giữ Shift rồi bấm dòng khác. Chưa thả Shift thì mọi lần bấm vẫn tính từ dòng đó.</span>}
+                    <button type="button" onClick={() => setPinHangMucOpen(true)}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white text-teal-700 border border-teal-200 hover:bg-teal-50">
+                      Chọn mục hay dùng
+                    </button>
+                    <button onClick={() => { setPasteText(''); setExcelRows([]); setSelectedImportStts(new Set()); rememberImportAnchor(null); resetImportTagMaps(); clearImportDuplicateState(); }}
+                      className="text-xs text-gray-400 hover:text-red-500 flex items-center gap-1">
+                      <X className="w-3 h-3" /> Xóa tất cả
                     </button>
                   </div>
-                  <p className="text-[11px] text-gray-500">
-                    Shift+click để chọn dải dòng. Chỉ các dòng đã chọn được nhập — phần chưa xong giữ lại trên bảng.
-                  </p>
                 </div>
                 <div className="overflow-x-auto rounded-lg border border-gray-200 flex-1">
                   <table className="w-full text-xs">
@@ -1498,10 +2013,10 @@ export default function DongTienMoiList() {
                             checked={allValidSelected}
                             onChange={() => {
                               if (allValidSelected) setSelectedImportStts(new Set());
-                              else selectAllValidImportRows();
+                              else selectAllImportRows();
                             }}
-                            title="Chọn / bỏ chọn tất cả dòng hợp lệ"
-                            className="rounded border-white/70"
+                            title="Chọn tất cả dòng"
+                            className="accent-white w-4 h-4"
                           />
                         </th>
                         <th className="px-2 py-2 w-8 text-center">STT</th>
@@ -1515,6 +2030,7 @@ export default function DongTienMoiList() {
                         <th className="px-2 py-2 w-32 text-left font-mono">MÃ GD</th>
                         <th className="px-2 py-2 w-44 text-left bg-teal-700">HẠNG MỤC</th>
                         <th className="px-2 py-2 w-44 text-left bg-teal-700">KHÁCH HÀNG</th>
+                        <th className="px-2 py-2 w-44 text-left bg-teal-700">ĐƠN VỊ SẢN XUẤT</th>
                         <th className="px-2 py-2 w-44 text-left bg-teal-700">NHÀ CUNG CẤP</th>
                         <th className="px-2 py-2 w-36 text-left bg-teal-700">SỐ HỢP ĐỒNG</th>
                         <th className="px-2 py-2 w-28 text-left bg-teal-700">GHI CHÚ</th>
@@ -1529,50 +2045,54 @@ export default function DongTienMoiList() {
                           hopDongList.find(h => String(h.id) === row.hop_dong_id)
                           || (hdResultsMap[row.stt] || []).find(h => String(h.id) === row.hop_dong_id);
                         const hdSo = selectedHd?.so_hop_dong || '';
-                        const hmOptions = hangMucOptionsForImportRow(row, hangMucList, importTaiKhoan?.pham_vi);
+                        const hmOptions = hangMucOptionsForImportRow(row, hangMucList, importTaiKhoan?.pham_vi, hangMucUseCount, pinnedHangMucIds);
+                        const isSelected = selectedImportStts.has(row.stt);
                         const showDoiTuong = showDoiTuongTagFields(row.hang_muc_thu_chi_id, hangMucList);
                         const isThu = row.ghi_co > 0;
                         const isChi = row.ghi_no > 0;
                         const isCopyOpen = copyDownOpen === row.stt;
                         const rowsBelow = excelRows.length - 1 - idx;
                         const isDuplicate = importDuplicateStts.has(row.stt);
-                        const isSelected = selectedImportStts.has(row.stt);
+                        const hasHangMuc = !!row.hang_muc_thu_chi_id;
                         const rowBg = !row.valid
                           ? 'bg-rose-50 hover:bg-rose-100'
-                          : isDuplicate
-                            ? 'bg-amber-50 hover:bg-amber-100'
-                            : isSelected
-                              ? 'bg-teal-100 hover:bg-teal-200'
-                              : idx % 2 === 0
-                                ? 'bg-sky-50 hover:bg-sky-100'
-                                : 'bg-indigo-50 hover:bg-indigo-100';
+                          : hasHangMuc
+                            ? 'bg-emerald-50 hover:bg-emerald-100'
+                            : 'bg-orange-50 hover:bg-orange-100';
                         const tagCellBg = !row.valid
                           ? 'bg-rose-100'
-                          : isDuplicate
-                            ? 'bg-amber-100'
-                            : isSelected
-                              ? 'bg-teal-200'
-                              : idx % 2 === 0
-                                ? 'bg-sky-100'
-                                : 'bg-indigo-100';
+                          : hasHangMuc
+                            ? 'bg-emerald-100'
+                            : 'bg-orange-100';
+                        const inShiftPreview = shiftHeld && anchorIdx != null && hoverIdx != null
+                          && idx >= Math.min(anchorIdx, hoverIdx) && idx <= Math.max(anchorIdx, hoverIdx);
+                        const shiftPreviewRing = anchorMode === 'remove' ? 'ring-rose-400' : 'ring-teal-300';
                         return (
-                          <tr key={row.stt} className={rowBg}>
-                            <td className="px-2 py-1 text-center">
+                          <tr
+                            key={row.stt}
+                            className={`${rowBg} ${inShiftPreview ? `ring-2 ring-inset ${shiftPreviewRing}` : isSelected ? 'ring-2 ring-inset ring-teal-500' : ''} ${shiftHeld ? 'select-none' : ''}`}
+                            onMouseDown={(e) => onImportRowMouseDown(e, idx)}
+                            onClick={(e) => onImportRowClick(e, idx)}
+                            onMouseEnter={() => { setHoverIdx(idx); onImportRowMouseEnter(idx); }}
+                          >
+                            <td
+                              data-import-select=""
+                              className="px-2 py-1 text-center cursor-pointer select-none"
+                            >
                               <input
                                 type="checkbox"
-                                disabled={!row.valid}
                                 checked={isSelected}
-                                onMouseDown={e => {
-                                  if (!row.valid || e.button !== 0) return;
-                                  e.preventDefault();
-                                  toggleImportRow(idx, row.stt, !isSelected, e.shiftKey);
-                                }}
-                                onChange={() => { /* chọn qua onMouseDown để Shift+click chọn được khoảng */ }}
-                                className="rounded border-gray-300 disabled:opacity-40"
-                                title={row.valid ? 'Shift+click để chọn khoảng' : 'Dòng không hợp lệ'}
+                                readOnly
+                                className="accent-teal-600 w-4 h-4 pointer-events-none"
                               />
                             </td>
-                            <td className="px-2 py-1 text-center text-gray-500">{row.stt}</td>
+                            <td
+                              data-import-select=""
+                              className="px-2 py-1 text-center text-gray-500 cursor-pointer font-medium select-none"
+                              title="Bấm để chọn một dòng. Giữ chuột và kéo đến dòng khác để chọn cả vùng"
+                            >
+                              {row.stt}
+                            </td>
                             <td className="px-2 py-1 whitespace-nowrap">
                               <span className={`text-xs font-medium ${row.ngay_iso ? 'text-teal-700' : 'text-red-500'}`}>
                                 {row.ngay_gd || '—'}
@@ -1597,15 +2117,14 @@ export default function DongTienMoiList() {
                             <td className="px-2 py-1 text-gray-700 font-mono text-[10px] whitespace-nowrap">{row.ma_giao_dich_ngan_hang || '—'}</td>
                             {/* Hạng mục — chọn trước KH/NCC/HĐ */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
-                              <select
+                              <HangMucDropdown
                                 value={row.hang_muc_thu_chi_id}
                                 disabled={!importTaiKhoanId}
-                                onChange={e => updateExcelRow(row.stt, 'hang_muc_thu_chi_id', e.target.value)}
-                                className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white disabled:bg-gray-100 disabled:text-gray-400"
-                              >
-                                <option value="">{importTaiKhoanId ? '— Hạng mục —' : 'Chọn TK trước'}</option>
-                                {renderHangMucSelectOptions(hmOptions, { hayDungIds: hangMucHayDungIds })}
-                              </select>
+                                placeholder={importTaiKhoanId ? '— Hạng mục —' : 'Chọn TK trước'}
+                                options={hmOptions}
+                                onChange={(v) => updateExcelRow(row.stt, 'hang_muc_thu_chi_id', v)}
+                                buttonClassName="w-full text-left text-xs px-1.5 py-1 border border-teal-200 rounded bg-white"
+                              />
                             </td>
                             {/* KH — thu: KH+HĐ; chi HĐ/công trình: KH+NCC+HĐ */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
@@ -1648,48 +2167,47 @@ export default function DongTienMoiList() {
                                 <span className="text-gray-300 text-xs px-1.5">—</span>
                               )}
                             </td>
-                            {/* NCC — chỉ tiền chi */}
+                            {/* Đơn vị sản xuất — chọn từ danh sách NCC (lưu text) */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
-                              {showDoiTuong && isChi ? (() => {
-                                const nccName = nhaCungCapList.find(n => String(n.id) === row.nha_cung_cap_id)?.ten_nha_cung_cap || '';
-                                const displayVal = nccSearchMap[row.stt] !== undefined ? nccSearchMap[row.stt] : nccName;
-                                return (
-                                  <div className="relative">
-                                    <input type="text" value={displayVal}
-                                      placeholder="Tìm NCC..."
-                                      className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white"
-                                      onChange={e => {
-                                        const v = e.target.value;
-                                        setNccSearchMap(m => ({ ...m, [row.stt]: v }));
-                                        setNccDropMap(m => ({ ...m, [row.stt]: true }));
-                                        if (!v) updateExcelRow(row.stt, 'nha_cung_cap_id', '');
-                                        searchNccForRow(row.stt, v);
-                                      }}
-                                      onFocus={() => { setNccDropMap(m => ({ ...m, [row.stt]: true })); searchNccForRow(row.stt, nccSearchMap[row.stt] || nccName || ''); }}
-                                      onBlur={() => setTimeout(() => setNccDropMap(m => ({ ...m, [row.stt]: false })), 200)}
-                                    />
-                                    {row.nha_cung_cap_id && (
-                                      <button type="button" onClick={() => { updateExcelRow(row.stt, 'nha_cung_cap_id', ''); setNccSearchMap(m => ({ ...m, [row.stt]: '' })); }}
-                                        className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-300 hover:text-red-400">
-                                        <X className="w-3 h-3" />
-                                      </button>
-                                    )}
-                                    {nccDropMap[row.stt] && (nccResultsMap[row.stt] || []).length > 0 && (
-                                      <div className="absolute left-0 top-full mt-0.5 z-50 bg-white border border-teal-200 rounded shadow-lg max-h-40 overflow-y-auto min-w-[180px]">
-                                        {(nccResultsMap[row.stt] || []).map(ncc => (
-                                          <button key={ncc.id} type="button"
-                                            className="w-full text-left px-2 py-1 text-xs hover:bg-teal-50 text-gray-800"
-                                            onMouseDown={() => {
-                                              updateExcelRow(row.stt, 'nha_cung_cap_id', String(ncc.id));
-                                              setNccSearchMap(m => ({ ...m, [row.stt]: ncc.ten_nha_cung_cap }));
-                                              setNccDropMap(m => ({ ...m, [row.stt]: false }));
-                                            }}>{ncc.ten_nha_cung_cap}</button>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })() : <span className="text-gray-300 text-xs px-1.5">—</span>}
+                              {showDoiTuong && isChi ? (
+                                <select
+                                  value={row.don_vi_san_xuat}
+                                  className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white"
+                                  onChange={(e) => updateExcelRow(row.stt, 'don_vi_san_xuat', e.target.value)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                >
+                                  <option value="">— ĐVSX —</option>
+                                  {nhaCungCapList.map((ncc) => (
+                                    <option key={`imp-dvsx-${row.stt}-${ncc.id}`} value={ncc.ten_nha_cung_cap}>
+                                      {ncc.ten_nha_cung_cap}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-gray-300 text-xs px-1.5">—</span>
+                              )}
+                            </td>
+                            {/* Nhà cung cấp — FK, gắn HĐ mua */}
+                            <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
+                              {showDoiTuong && isChi ? (
+                                <select
+                                  value={row.nha_cung_cap_id}
+                                  className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white"
+                                  onChange={(e) => updateExcelRow(row.stt, 'nha_cung_cap_id', e.target.value)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onMouseDown={(e) => e.stopPropagation()}
+                                >
+                                  <option value="">— NCC —</option>
+                                  {nhaCungCapList.map((ncc) => (
+                                    <option key={`imp-ncc-${row.stt}-${ncc.id}`} value={ncc.id}>
+                                      {ncc.ten_nha_cung_cap}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-gray-300 text-xs px-1.5">—</span>
+                              )}
                             </td>
                             {/* Số HĐ */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 130 }}>
@@ -1813,7 +2331,7 @@ export default function DongTienMoiList() {
                             <td className="px-1 py-1 text-center">
                               <button onClick={() => {
                                 setExcelRows(prev => prev.filter(r => r.stt !== row.stt));
-                                setSelectedImportStts(prev => {
+                                setSelectedImportStts((prev) => {
                                   const next = new Set(prev);
                                   next.delete(row.stt);
                                   return next;
@@ -1841,20 +2359,13 @@ export default function DongTienMoiList() {
           </div>
 
           <div className="flex-shrink-0 px-5 py-3 border-t border-gray-200 bg-gray-50 flex items-center gap-3">
-            <button onClick={handleImportExcel} disabled={importing || selectedValidCount === 0 || !importTaiKhoanId}
+            <button onClick={handleImportExcel} disabled={importing || importButtonCount === 0 || !importTaiKhoanId}
               className="flex items-center gap-2 px-5 py-2 bg-teal-600 text-white rounded-lg text-sm font-bold hover:bg-teal-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
               <Save className="w-4 h-4" />
-              {importing
-                ? 'Đang nhập...'
-                : selectedValidCount > 0
-                  ? `Nhập ${selectedValidCount} dòng đã chọn`
-                  : 'Chọn dòng để nhập'}
+              {importing ? 'Đang nhập...' : importButtonLabel}
             </button>
             {!importTaiKhoanId && <span className="text-xs text-amber-600 font-medium">Vui lòng chọn tài khoản trước</span>}
-            {importTaiKhoanId && selectedValidCount === 0 && validImportCount > 0 && (
-              <span className="text-xs text-amber-600 font-medium">Chọn dòng đã hoàn thiện rồi nhập — bảng còn lại giữ nguyên</span>
-            )}
-            <button onClick={() => { setShowImport(false); setPasteText(''); setExcelRows([]); resetImportTagMaps(); clearImportDuplicateState(); }}
+            <button onClick={() => { setShowImport(false); setPasteText(''); setExcelRows([]); setSelectedImportStts(new Set()); resetImportTagMaps(); clearImportDuplicateState(); }}
               className="ml-auto flex items-center gap-2 px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-100">
               <X className="w-4 h-4" /> Đóng
             </button>
@@ -1862,121 +2373,128 @@ export default function DongTienMoiList() {
         </div>
       )}
 
-      {/* ── Summary cards ──────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-green-50 flex items-center justify-center flex-shrink-0">
-            <ArrowUpRight className="w-5 h-5 text-green-600" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Tổng thu</p>
-            <p className="text-lg font-bold text-green-600">{formatVND(tongThu)}</p>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-red-50 flex items-center justify-center flex-shrink-0">
-            <ArrowDownRight className="w-5 h-5 text-red-600" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Tổng chi</p>
-            <p className="text-lg font-bold text-red-600">{formatVND(tongChi)}</p>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl border border-gray-200 p-4 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-sky-50 flex items-center justify-center flex-shrink-0">
-            <Banknote className="w-5 h-5 text-sky-600" />
-          </div>
-          <div>
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Dòng tiền thuần</p>
-            <p className={`text-lg font-bold ${tongThu - tongChi >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
-              {formatVND(tongThu - tongChi)}
-            </p>
-          </div>
-        </div>
-      </div>
-
       {/* ── Filters ────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-xl border border-gray-200">
-        <button className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors rounded-xl"
-          onClick={() => setFiltersOpen(!filtersOpen)}>
-          <span className="flex items-center gap-2">
-            <Filter className="w-4 h-4" />
-            Bộ lọc
-            {hasActiveFilters && (
-              <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-primary-600 text-white text-xs">
-                {Object.values(filtersApplied).filter(v => v !== '').length}
-              </span>
-            )}
-          </span>
-          <ChevronDown className={`w-4 h-4 transition-transform ${filtersOpen ? 'rotate-180' : ''}`} />
-        </button>
-        {filtersOpen && (
-          <div className="px-4 pb-4 border-t border-gray-100 space-y-4 pt-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-                <input type="date" value={sanitizeInputDateValue(filters.dateFrom)} onChange={e => setFilters(f => ({ ...f, dateFrom: sanitizeInputDateValue(e.target.value) }))} className="input-field w-full" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-                <input type="date" value={sanitizeInputDateValue(filters.dateTo)} onChange={e => setFilters(f => ({ ...f, dateTo: sanitizeInputDateValue(e.target.value) }))} className="input-field w-full" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Loại giao dịch</label>
-                <select value={filters.loai_giao_dich} onChange={e => setFilters(f => ({ ...f, loai_giao_dich: e.target.value }))} className="select-field w-full">
-                  <option value="">Tất cả</option>
-                  <option value="thu">Thu</option>
-                  <option value="chi">Chi</option>
-                  <option value="chuyen_khoan_noi_bo">Chuyển khoản nội bộ</option>
-                  <option value="dieu_chinh_so_du">Điều chỉnh số dư</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Tài khoản tiền</label>
-                <select value={filters.tai_khoan_tien_id} onChange={e => setFilters(f => ({ ...f, tai_khoan_tien_id: e.target.value }))} className="select-field w-full">
-                  <option value="">Tất cả</option>
-                  {taiKhoanList.map(tk => <option key={tk.id} value={tk.id}>{tk.ten_tai_khoan}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Phạm vi</label>
-                <select value={filters.pham_vi} onChange={e => setFilters(f => ({ ...f, pham_vi: e.target.value }))} className="select-field w-full">
-                  <option value="">Tất cả</option>
-                  <option value="cong_ty">Công ty</option>
-                  <option value="ca_nhan">Cá nhân</option>
-                  <option value="oto">Ô tô</option>
-                  <option value="vay_no">Vay nợ</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Hạng mục</label>
-                <select value={filters.hang_muc_thu_chi_id} onChange={e => setFilters(f => ({ ...f, hang_muc_thu_chi_id: e.target.value }))} className="select-field w-full">
-                  <option value="">Tất cả</option>
-                  {renderHangMucSelectOptions(buildHangMucOptions(hangMucList), { hayDungIds: hangMucHayDungIds })}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
-                <select value={filters.khach_hang_id} onChange={e => setFilters(f => ({ ...f, khach_hang_id: e.target.value }))} className="select-field w-full">
-                  <option value="">Tất cả</option>
-                  {khachHangList.map(kh => <option key={kh.id} value={kh.id}>{kh.ten_cong_ty}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-                  <input type="text" value={filters.search} onChange={e => setFilters(f => ({ ...f, search: e.target.value }))}
-                    placeholder="Mô tả giao dịch..." className="input-field w-full pl-9" />
-                </div>
-              </div>
+      <div className="bg-white rounded-lg border border-gray-200 text-[11px] px-2.5 py-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-1.5 gap-y-1.5">
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Từ ngày</label>
+            <input type="date" value={sanitizeInputDateValue(filters.dateFrom)} onChange={e => setFilters(f => ({ ...f, dateFrom: sanitizeInputDateValue(e.target.value) }))} className="input-field w-full !text-[11px] !py-1 !h-7" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Đến ngày</label>
+            <input type="date" value={sanitizeInputDateValue(filters.dateTo)} onChange={e => setFilters(f => ({ ...f, dateTo: sanitizeInputDateValue(e.target.value) }))} className="input-field w-full !text-[11px] !py-1 !h-7" />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Loại GD</label>
+            <select value={filters.loai_giao_dich} onChange={e => setFilters(f => ({ ...f, loai_giao_dich: e.target.value }))} className="select-field w-full !text-[11px] !py-1 !h-7">
+              <option value="">Tất cả</option>
+              <option value="thu">Thu</option>
+              <option value="chi">Chi</option>
+              <option value="chuyen_khoan_noi_bo">CK nội bộ</option>
+              <option value="dieu_chinh_so_du">Điều chỉnh</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Tài khoản</label>
+            <select value={filters.tai_khoan_tien_id} onChange={e => setFilters(f => ({ ...f, tai_khoan_tien_id: e.target.value }))} className="select-field w-full !text-[11px] !py-1 !h-7">
+              <option value="">Tất cả</option>
+              {taiKhoanList.map(tk => <option key={tk.id} value={tk.id}>{tk.ten_tai_khoan}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Phạm vi</label>
+            <select value={filters.pham_vi} onChange={e => setFilters(f => ({ ...f, pham_vi: e.target.value }))} className="select-field w-full !text-[11px] !py-1 !h-7">
+              <option value="">Tất cả</option>
+              <option value="cong_ty">Công ty</option>
+              <option value="ca_nhan">Cá nhân</option>
+              <option value="oto">Ô tô</option>
+              <option value="vay_no">Vay nợ</option>
+            </select>
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-1 mb-0.5">
+              <label className="block text-[10px] font-medium text-gray-500">Hạng mục</label>
+              <button type="button" onClick={() => setPinHangMucOpen(true)} className="text-[10px] font-semibold text-teal-700 hover:text-teal-900">
+                Hay dùng
+              </button>
             </div>
-            <div className="flex items-center gap-3 pt-1">
-              <button className="btn-primary text-sm" onClick={applyFilters}>Áp dụng</button>
-              {hasActiveFilters && <button className="btn-secondary text-sm" onClick={clearFilters}>Xóa bộ lọc</button>}
+            <HangMucDropdown
+              value={filters.hang_muc_thu_chi_id}
+              placeholder="Tất cả"
+              allowClear
+              options={buildHangMucOptions(hangMucList, { useCount: hangMucUseCount, pinnedIds: pinnedHangMucIds })}
+              onChange={(v) => setFilters(f => ({ ...f, hang_muc_thu_chi_id: v }))}
+              buttonClassName="select-field w-full text-left !text-[11px] !py-1 !h-7"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Khách hàng</label>
+            <KhachHangFilterField
+              value={filters.khach_hang_id}
+              onChange={(id) => setFilters(f => ({ ...f, khach_hang_id: id, hop_dong_id: '' }))}
+              placeholder="Tìm KH..."
+              className="w-full [&_input]:!text-[11px] [&_input]:!py-1 [&_input]:!h-7 [&_input]:!pl-7"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Số hợp đồng</label>
+            <select
+              value={filters.hop_dong_id}
+              onChange={(e) => setFilters((f) => ({ ...f, hop_dong_id: e.target.value }))}
+              disabled={!filters.khach_hang_id}
+              className="select-field w-full !text-[11px] !py-1 !h-7 disabled:bg-gray-50 disabled:text-gray-400"
+              title={!filters.khach_hang_id ? 'Chọn khách hàng trước' : undefined}
+            >
+              <option value="">
+                {!filters.khach_hang_id ? 'Chọn KH trước' : 'Tất cả'}
+              </option>
+              {filterHopDongOptions.map((hd) => (
+                <option key={hd.id} value={hd.id}>
+                  {hd.so_hop_dong}{hd.ten_du_an ? ` — ${hd.ten_du_an}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Đơn vị sản xuất</label>
+            <NhaCungCapFilterField
+              value={filters.don_vi_san_xuat}
+              valueMode="name"
+              onChange={(ten) => setFilters((f) => ({ ...f, don_vi_san_xuat: ten }))}
+              options={nhaCungCapList}
+              placeholder="Tìm ĐVSX..."
+              emptyLabel="Không tìm thấy đơn vị sản xuất"
+              clearTitle="Xóa lọc đơn vị sản xuất"
+              className="w-full [&_input]:!text-[11px] [&_input]:!py-1 [&_input]:!h-7 [&_input]:!pl-7"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Nhà cung cấp</label>
+            <NhaCungCapFilterField
+              value={filters.nha_cung_cap_id}
+              onChange={(id) => setFilters((f) => ({ ...f, nha_cung_cap_id: id }))}
+              options={nhaCungCapList}
+              placeholder="Tìm NCC..."
+              className="w-full [&_input]:!text-[11px] [&_input]:!py-1 [&_input]:!h-7 [&_input]:!pl-7"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Tìm kiếm</label>
+            <div className="relative">
+              <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
+              <input type="text" value={filters.search} onChange={e => setFilters(f => ({ ...f, search: e.target.value }))}
+                placeholder="Mô tả, KH, ĐVSX..." className="input-field w-full !text-[11px] !py-1 !h-7 !pl-7"
+                onKeyDown={(e) => { if (e.key === 'Enter') applyFilters(); }}
+              />
             </div>
           </div>
-        )}
+          <div className="flex items-end gap-1.5">
+            <button type="button" className="btn-primary !text-[11px] !px-2 !py-1 !h-7" onClick={applyFilters}>Áp dụng</button>
+            {hasActiveFilters && (
+              <button type="button" className="btn-secondary !text-[11px] !px-2 !py-1 !h-7" onClick={clearFilters}>Xóa</button>
+            )}
+          </div>
+        </div>
       </div>
 
       {totalPages > 1 && (
@@ -1996,6 +2514,8 @@ export default function DongTienMoiList() {
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Loại</th>
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Mô tả</th>
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Đối tượng</th>
+                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Đơn vị sản xuất</th>
+                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Nhà cung cấp</th>
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Hợp đồng</th>
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Tài khoản</th>
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Hạng mục</th>
@@ -2009,7 +2529,7 @@ export default function DongTienMoiList() {
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center">
+                    <td colSpan={13} className="py-12 text-center">
                       <div className="flex flex-col items-center gap-3">
                         <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                         <p className="text-sm text-gray-500">Đang tải...</p>
@@ -2046,7 +2566,13 @@ export default function DongTienMoiList() {
                       )}
                     </td>
                     <td className="px-2 py-1.5 text-xs text-gray-700 max-w-[160px]">
-                      {row.ten_cong_ty || row.ten_nha_cung_cap || row.ten_doi_tuong || '--'}
+                      {row.ten_cong_ty || row.ten_doi_tuong || '--'}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs text-gray-700 max-w-[160px]">
+                      {row.don_vi_san_xuat || '--'}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs text-gray-700 max-w-[160px]">
+                      {row.ten_nha_cung_cap || '--'}
                     </td>
                     <td className="px-2 py-1.5 text-xs text-gray-600 whitespace-nowrap">
                       {row.so_hop_dong || row.so_hop_dong_mua || '--'}
@@ -2189,7 +2715,7 @@ export default function DongTienMoiList() {
                       ...f,
                       tai_khoan_tien_id: newTkId,
                       hang_muc_thu_chi_id: stillValid ? f.hang_muc_thu_chi_id : '',
-                      ...(stillValid ? {} : { khach_hang_id: '', hop_dong_id: '', nha_cung_cap_id: '', hop_dong_mua_id: '' }),
+                      ...(stillValid ? {} : { khach_hang_id: '', hop_dong_id: '', don_vi_san_xuat: '', nha_cung_cap_id: '', hop_dong_mua_id: '' }),
                     };
                   });
                 }}
@@ -2214,58 +2740,39 @@ export default function DongTienMoiList() {
           </div>
 
           <div>
-              <div className="flex items-center justify-between mb-1 gap-2">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="block text-sm font-medium text-gray-700">Hạng mục thu chi</label>
-                <button
-                  type="button"
-                  onClick={() => setHayDungManagerOpen(true)}
-                  className="text-xs text-amber-800 hover:text-amber-900 flex items-center gap-1"
-                >
-                  <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                  Ghim hay dùng
+                <button type="button" onClick={() => setPinHangMucOpen(true)} className="text-xs font-semibold text-teal-700 hover:text-teal-900">
+                  Chọn mục hay dùng
                 </button>
               </div>
-              <div className="flex items-center gap-2">
-                <select value={form.hang_muc_thu_chi_id}
-                  onChange={e => {
-                    const v = e.target.value;
-                    setForm((f) => {
-                      const wasShow = showDoiTuongTagFields(f.hang_muc_thu_chi_id, hangMucList);
-                      const nowShow = showDoiTuongTagFields(v, hangMucList);
-                      const isCk = isHangMucChuyenKhoanNoiBo(v, hangMucList);
-                      const leavingCk = f.loai_giao_dich === 'chuyen_khoan_noi_bo' && !isCk;
-                      return {
-                        ...f,
-                        hang_muc_thu_chi_id: v,
-                        loai_giao_dich: isCk
-                          ? 'chuyen_khoan_noi_bo'
-                          : leavingCk
-                            ? 'chi'
-                            : f.loai_giao_dich,
-                        ...(leavingCk ? { tai_khoan_nhan_id: '' } : {}),
-                        ...(wasShow !== nowShow
-                          ? { khach_hang_id: '', hop_dong_id: '', nha_cung_cap_id: '', hop_dong_mua_id: '' }
-                          : {}),
-                      };
-                    });
-                  }}
-                  className="select-field w-full">
-                  <option value="">-- Chọn hạng mục --</option>
-                  {renderHangMucSelectOptions(hangMucOptions, { indentMultiplier: 2, hayDungIds: hangMucHayDungIds })}
-                </select>
-                <button
-                  type="button"
-                  disabled={!form.hang_muc_thu_chi_id}
-                  onClick={() => {
-                    if (!form.hang_muc_thu_chi_id) return;
-                    setHangMucHayDung(toggleHangMucHayDung(hangMucHayDungIds, Number(form.hang_muc_thu_chi_id)));
-                  }}
-                  title={hangMucHayDungIds.includes(Number(form.hang_muc_thu_chi_id)) ? 'Bỏ ghim hạng mục này' : 'Ghim hạng mục đang chọn lên đầu'}
-                  className="p-2 rounded-lg border border-gray-200 text-gray-400 hover:bg-amber-50 disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
-                >
-                  <Star className={`w-4 h-4 ${hangMucHayDungIds.includes(Number(form.hang_muc_thu_chi_id)) ? 'fill-amber-400 text-amber-500' : ''}`} />
-                </button>
-              </div>
+              <HangMucDropdown
+                value={form.hang_muc_thu_chi_id}
+                placeholder="-- Chọn hạng mục --"
+                options={hangMucOptions}
+                buttonClassName="select-field w-full text-left"
+                onChange={(v) => {
+                  setForm((f) => {
+                    const wasShow = showDoiTuongTagFields(f.hang_muc_thu_chi_id, hangMucList);
+                    const nowShow = showDoiTuongTagFields(v, hangMucList);
+                    const isCk = isHangMucChuyenKhoanNoiBo(v, hangMucList);
+                    const leavingCk = f.loai_giao_dich === 'chuyen_khoan_noi_bo' && !isCk;
+                    return {
+                      ...f,
+                      hang_muc_thu_chi_id: v,
+                      loai_giao_dich: isCk
+                        ? 'chuyen_khoan_noi_bo'
+                        : leavingCk
+                          ? 'chi'
+                          : f.loai_giao_dich,
+                      ...(leavingCk ? { tai_khoan_nhan_id: '' } : {}),
+                      ...(wasShow !== nowShow
+                        ? { khach_hang_id: '', hop_dong_id: '', don_vi_san_xuat: '', nha_cung_cap_id: '', hop_dong_mua_id: '' }
+                        : {}),
+                    };
+                  });
+                }}
+              />
               {isPersonalTaiKhoan && form.loai_giao_dich === 'thu' && (
                 <p className="mt-1 text-xs text-violet-600">
                   Tài khoản cá nhân: ưu tiên Vay nợ / Thu khác / Chuyển khoản nội bộ
@@ -2334,26 +2841,61 @@ export default function DongTienMoiList() {
                 </>
               )}
               <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Đơn vị sản xuất</label>
+                <NhaCungCapFilterField
+                  value={form.don_vi_san_xuat}
+                  valueMode="name"
+                  onChange={(ten) => setForm((f) => ({ ...f, don_vi_san_xuat: ten }))}
+                  options={nhaCungCapList}
+                  placeholder="Tìm đơn vị sản xuất..."
+                  emptyLabel="Không tìm thấy đơn vị sản xuất"
+                  clearTitle="Xóa đơn vị sản xuất"
+                  className="w-full"
+                />
+              </div>
+              <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Nhà cung cấp</label>
-                <select value={form.nha_cung_cap_id}
-                  onChange={e => setForm(f => ({
-                    ...f,
-                    nha_cung_cap_id: e.target.value,
-                    hop_dong_mua_id: showKhHopDongChi ? f.hop_dong_mua_id : '',
-                  }))} className="select-field w-full">
+                <select
+                  value={form.nha_cung_cap_id}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      nha_cung_cap_id: e.target.value,
+                      hop_dong_mua_id: '',
+                    }))
+                  }
+                  className="select-field w-full"
+                >
                   <option value="">-- Nhà cung cấp --</option>
-                  {nhaCungCapList.map(ncc => <option key={ncc.id} value={ncc.id}>{ncc.ten_nha_cung_cap}</option>)}
+                  {nhaCungCapList.map((ncc) => (
+                    <option key={ncc.id} value={ncc.id}>
+                      {ncc.ten_nha_cung_cap}
+                    </option>
+                  ))}
                 </select>
               </div>
               {!showKhHopDongChi && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Hợp đồng mua</label>
-                  <select value={form.hop_dong_mua_id}
-                    onChange={e => setForm(f => ({ ...f, hop_dong_mua_id: e.target.value }))} className="select-field w-full">
-                    <option value="">-- Hợp đồng mua --</option>
-                    {hopDongMuaList.filter(hdm => !form.nha_cung_cap_id || String(hdm.nha_cung_cap_id) === form.nha_cung_cap_id).map(hdm => (
-                      <option key={hdm.id} value={hdm.id}>{hdm.so_hop_dong}</option>
-                    ))}
+                  <select
+                    value={form.hop_dong_mua_id}
+                    onChange={(e) => setForm((f) => ({ ...f, hop_dong_mua_id: e.target.value }))}
+                    className="select-field w-full"
+                  >
+                    <option value="">
+                      {form.nha_cung_cap_id ? '-- Hợp đồng mua --' : 'Chọn NCC trước'}
+                    </option>
+                    {hopDongMuaList
+                      .filter(
+                        (hdm) =>
+                          !form.nha_cung_cap_id ||
+                          String(hdm.nha_cung_cap_id) === form.nha_cung_cap_id,
+                      )
+                      .map((hdm) => (
+                        <option key={hdm.id} value={hdm.id}>
+                          {hdm.so_hop_dong}
+                        </option>
+                      ))}
                   </select>
                 </div>
               )}
@@ -2450,6 +2992,55 @@ export default function DongTienMoiList() {
         </div>
       </Modal>
 
+      <Modal
+        open={pinHangMucOpen}
+        onOpenChange={setPinHangMucOpen}
+        title="Chọn mục nhỏ cho Hay dùng"
+        panelClassName="max-w-2xl"
+        footer={
+          <button type="button" className="btn-primary" onClick={() => setPinHangMucOpen(false)}>
+            Xong
+          </button>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-gray-600">
+            Chọn các mục nhỏ. Chúng hiện ở đầu dropdown hạng mục, vẫn chia theo hạng mục lớn.
+            Bỏ hết lựa chọn thì nhóm Hay dùng trở lại theo mục bạn dùng nhiều.
+          </p>
+          <input
+            type="text"
+            value={pinSearch}
+            onChange={(e) => setPinSearch(e.target.value)}
+            placeholder="Tìm mục nhỏ..."
+            className="input-field w-full text-sm"
+          />
+          <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+            {pinLeafGroups.length === 0 ? (
+              <p className="px-3 py-4 text-sm text-gray-400">Không có mục nhỏ phù hợp</p>
+            ) : pinLeafGroups.map((group) => (
+              <div key={group.root.id} className="px-3 py-2">
+                <p className="text-xs font-bold text-teal-800 mb-1">{group.root.ten_hang_muc}</p>
+                <div className="space-y-1">
+                  {group.items.map((hm) => (
+                    <label key={hm.id} className="flex items-center gap-2 text-sm text-gray-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pinnedHangMucIds.includes(hm.id)}
+                        onChange={() => togglePinnedHangMuc(hm.id)}
+                        className="accent-teal-600"
+                      />
+                      <span>{hm.ten_hang_muc}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500">Đã chọn {pinnedHangMucIds.length} mục</p>
+        </div>
+      </Modal>
+
       {/* ── Delete Dialog ──────────────────────────────────────────────────── */}
       <ConfirmDialog
         open={!!deleteTarget}
@@ -2460,14 +3051,6 @@ export default function DongTienMoiList() {
         confirmText="Xóa"
         cancelText="Hủy"
         variant="danger"
-      />
-
-      <HangMucHayDungManager
-        open={hayDungManagerOpen}
-        onOpenChange={setHayDungManagerOpen}
-        hangMucList={hangMucList}
-        pinnedIds={hangMucHayDungIds}
-        onChange={setHangMucHayDung}
       />
     </div>
   );

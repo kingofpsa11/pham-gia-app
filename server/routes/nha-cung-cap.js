@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
+import { toSqlLikePattern } from '../utils/searchLike.js';
 
 const router = Router();
 
@@ -16,10 +17,10 @@ router.get('/nha-cung-cap', async (req, res) => {
 
     let where = '';
     const params = [];
-    if (search) {
+    const like = toSqlLikePattern(search);
+    if (like) {
       where = 'WHERE ten_nha_cung_cap LIKE ? OR dien_thoai LIKE ? OR dia_chi LIKE ?';
-      const s = `%${search}%`;
-      params.push(s, s, s);
+      params.push(like, like, like);
     }
 
     const countRow = await queryOne(`SELECT COUNT(*) AS total FROM nha_cung_cap ${where}`, params);

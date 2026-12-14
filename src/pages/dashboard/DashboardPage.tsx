@@ -144,6 +144,8 @@ export default function DashboardPage() {
     switch (value) {
       case 'Hieu luc':
         return 'Hiệu lực';
+      case 'Hoan thanh':
+        return 'Hoàn thành';
       case 'Thanh ly':
         return 'Thanh lý';
       case 'Huy':
@@ -157,6 +159,8 @@ export default function DashboardPage() {
     switch (value) {
       case 'Hieu luc':
         return 'badge-success';
+      case 'Hoan thanh':
+        return 'badge-info';
       case 'Thanh ly':
         return 'badge-warning';
       case 'Huy':

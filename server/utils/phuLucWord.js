@@ -109,6 +109,15 @@ export async function generatePhuLucDocx(phuLucId) {
   }
 
   const buffer = doc.getZip().generate({ type: 'nodebuffer', compression: 'DEFLATE' });
-  const safeHd = (pl.so_hop_dong || `HD-${pl.hop_dong_id}`).replace(/[^\w.-]+/g, '_');
-  return { buffer, fileName: `PLHD_${pl.so_phu_luc || phuLucId}_${safeHd}.docx` };
+  const safeHd = String(pl.so_hop_dong || `HD-${pl.hop_dong_id}`)
+    .normalize('NFC')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '') || `HD-${pl.hop_dong_id}`;
+  return {
+    buffer,
+    fileName: `PLHD_${pl.so_phu_luc || phuLucId}_${safeHd}.docx`,
+    hopDongId: pl.hop_dong_id,
+  };
 }

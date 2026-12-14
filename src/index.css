@@ -9,10 +9,15 @@
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
   }
 
   body {
-    @apply bg-gray-50 text-gray-900;
+    @apply bg-gray-50 text-gray-900 overflow-x-hidden;
+  }
+
+  #root {
+    @apply min-w-0 overflow-x-hidden;
   }
 
   * {
@@ -82,23 +87,119 @@
   }
 
   .card {
-    @apply bg-white rounded-xl shadow-sm border border-gray-200;
+    @apply bg-white rounded-xl shadow-sm border border-gray-200 min-w-0;
   }
 
   .card-header {
-    @apply px-6 py-4 border-b border-gray-200;
+    @apply px-3 py-2.5 sm:px-6 sm:py-4 border-b border-gray-200;
   }
 
   .card-body {
-    @apply px-6 py-4;
+    @apply px-3 py-2.5 sm:px-6 sm:py-4;
   }
 
   .table-header {
-    @apply px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50;
+    @apply px-3 py-2.5 sm:px-4 sm:py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50;
   }
 
   .table-cell {
-    @apply px-4 py-3 text-sm text-gray-700 whitespace-nowrap;
+    @apply px-3 py-2.5 sm:px-4 sm:py-3 text-sm text-gray-700 whitespace-nowrap;
+  }
+
+  .page-header {
+    @apply flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between;
+  }
+
+  .page-actions {
+    @apply grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:w-auto;
+  }
+
+  .page-actions > .btn-primary,
+  .page-actions > .btn-secondary,
+  .page-actions > .btn-danger,
+  .page-actions > a.btn-primary,
+  .page-actions > a.btn-secondary,
+  .page-actions > a.badge-success {
+    @apply text-xs sm:text-sm px-2.5 py-2 justify-center;
+  }
+
+  .mobile-compact {
+    @apply space-y-3 sm:space-y-6;
+  }
+
+  .filter-grid {
+    @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end;
+  }
+
+  .table-scroll {
+    @apply overflow-x-auto -mx-0 rounded-lg border border-gray-200;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .table-scroll-hint {
+    @apply md:hidden text-[11px] text-gray-400 px-1 pb-1;
+  }
+
+  /* Bảng chi tiết HĐ/BG: vừa 1 màn hình, tên wrap, cột số hẹp */
+  .chi-tiet-compact {
+    @apply w-full table-fixed text-[13px] leading-snug;
+  }
+  .chi-tiet-compact th {
+    @apply px-0.5 py-1.5 text-[13px] font-bold uppercase tracking-wide whitespace-normal break-words;
+  }
+  .chi-tiet-compact td {
+    @apply px-0.5 py-0.5 align-top text-[13px];
+  }
+  /* Xem chi tiết HĐ mua: dòng thoáng hơn form nhập */
+  .chi-tiet-compact.chi-tiet-spaced td {
+    @apply py-2.5;
+  }
+  .chi-tiet-compact.chi-tiet-spaced th {
+    @apply py-2;
+  }
+  .chi-tiet-compact.chi-tiet-spaced {
+    @apply leading-normal;
+  }
+  .chi-tiet-compact .num-col {
+    @apply whitespace-nowrap tabular-nums text-right;
+  }
+  .chi-tiet-compact input,
+  .chi-tiet-compact textarea,
+  .chi-tiet-compact select {
+    font-size: 13px !important;
+    line-height: 1.3 !important;
+    padding-top: 0.2rem !important;
+    padding-bottom: 0.2rem !important;
+  }
+  .chi-tiet-compact textarea.input-field {
+    padding-left: 1.5rem !important;
+  }
+  .chi-tiet-compact .chi-tiet-name {
+    @apply break-words whitespace-normal;
+    word-break: break-word;
+  }
+  .chi-tiet-compact .relative > svg {
+    width: 0.75rem;
+    height: 0.75rem;
+    left: 0.35rem;
+    top: 0.35rem;
+  }
+  .chi-tiet-compact .absolute.right-2 {
+    right: 0.25rem;
+    top: 0.25rem;
+  }
+
+  .mobile-list {
+    @apply md:hidden space-y-3;
+  }
+
+  .mobile-list-card {
+    @apply card p-4 active:bg-gray-50 transition-colors cursor-pointer;
+  }
+
+  .desktop-only-table {
+    @apply hidden md:block;
   }
 
   .badge {
@@ -134,7 +235,7 @@
   @keyframes slide-in {
     from {
       opacity: 0;
-      transform: translateX(100%);
+      transform: translateX(-100%);
     }
     to {
       opacity: 1;

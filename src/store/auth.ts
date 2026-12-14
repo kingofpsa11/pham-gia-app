@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { UserProfile } from '../types';
+import { apiFetch } from '../lib/apiFetch';
 
-const TOKEN_KEY = 'token';
 const USER_KEY = 'user';
 
 interface LoginApiUser {
@@ -12,14 +12,9 @@ interface LoginApiUser {
   ten?: string;
 }
 
-interface LoginApiResponse {
-  token: string;
-  user: LoginApiUser;
-}
-
 interface AuthState {
   user: UserProfile | null;
-  session: string | null;
+  session: boolean;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -37,35 +32,23 @@ function mapApiUserToProfile(apiUser: LoginApiUser): UserProfile {
   };
 }
 
-function isValidUserProfile(value: unknown): value is UserProfile {
-  if (!value || typeof value !== 'object') return false;
-  const u = value as Record<string, unknown>;
-  return (
-    typeof u.id === 'string' &&
-    typeof u.email === 'string' &&
-    (u.role === 'admin' || u.role === 'staff')
-  );
-}
-
 function clearStoredAuth() {
-  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem('token');
   localStorage.removeItem(USER_KEY);
 }
 
-function persistAuth(token: string, user: UserProfile) {
-  localStorage.setItem(TOKEN_KEY, token);
+function persistUser(user: UserProfile) {
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
-  session: null,
+  session: false,
   loading: true,
 
   login: async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
+    const res = await apiFetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
 
@@ -75,19 +58,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       throw new Error(data.error || data.message || 'Đăng nhập thất bại');
     }
 
-    const { token, user: apiUser } = data as LoginApiResponse;
-    if (!token || !apiUser) {
+    const apiUser = data.user as LoginApiUser | undefined;
+    if (!apiUser) {
       throw new Error('Phản hồi đăng nhập không hợp lệ');
     }
 
     const user = mapApiUserToProfile(apiUser);
-    persistAuth(token, user);
-    set({ session: token, user });
+    localStorage.removeItem('token');
+    persistUser(user);
+    set({ session: true, user });
   },
 
   logout: async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // vẫn xóa state local
+    }
     clearStoredAuth();
-    set({ user: null, session: null });
+    set({ user: null, session: false });
   },
 
   setUser: (user) => set({ user }),
@@ -96,34 +85,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   initialize: async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
-      const userRaw = localStorage.getItem(USER_KEY);
+      // Dọn token cũ trong localStorage (đã chuyển sang cookie httpOnly)
+      localStorage.removeItem('token');
 
-      if (!token || !userRaw) {
+      const res = await apiFetch('/api/auth/me');
+      if (!res.ok) {
         clearStoredAuth();
-        set({ user: null, session: null, loading: false });
+        set({ user: null, session: false, loading: false });
         return;
       }
 
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(userRaw);
-      } catch {
+      const data = await res.json().catch(() => ({}));
+      const apiUser = data.user as LoginApiUser | undefined;
+      if (!apiUser) {
         clearStoredAuth();
-        set({ user: null, session: null, loading: false });
+        set({ user: null, session: false, loading: false });
         return;
       }
 
-      if (!isValidUserProfile(parsed)) {
-        clearStoredAuth();
-        set({ user: null, session: null, loading: false });
-        return;
-      }
-
-      set({ session: token, user: parsed, loading: false });
+      const user = mapApiUserToProfile(apiUser);
+      persistUser(user);
+      set({ session: true, user, loading: false });
     } catch {
       clearStoredAuth();
-      set({ user: null, session: null, loading: false });
+      set({ user: null, session: false, loading: false });
     }
   },
 }));

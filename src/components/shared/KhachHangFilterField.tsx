@@ -10,6 +10,8 @@ interface KhachHangFilterFieldProps {
   onChange: (khachHangId: string) => void;
   placeholder?: string;
   className?: string;
+  /** Text phụ bên cạnh tên KH (vd. tên dự án) */
+  getOptionHint?: (kh: KhachHang) => string | undefined;
 }
 
 /** Ô lọc khách hàng có tìm kiếm — dùng trên danh sách báo giá, hợp đồng, ... */
@@ -18,6 +20,7 @@ export default function KhachHangFilterField({
   onChange,
   placeholder = 'Tìm khách hàng...',
   className = 'min-w-[220px] sm:min-w-[280px]',
+  getOptionHint,
 }: KhachHangFilterFieldProps) {
   const addToast = useToastStore((s) => s.addToast);
   const [khSearch, setKhSearch] = useState('');
@@ -66,7 +69,22 @@ export default function KhachHangFilterField({
     if (!value) {
       setKhSearch('');
       selectedNameRef.current = '';
+      return;
     }
+    if (selectedNameRef.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await khachHangApi.get(Number(value));
+        const name = String(res.data?.ten_cong_ty || '').trim();
+        if (cancelled || !name || selectedNameRef.current) return;
+        selectedNameRef.current = name;
+        setKhSearch(name);
+      } catch {
+        /* ID đã chọn vẫn giữ; ô chỉ thiếu tên hiển thị */
+      }
+    })();
+    return () => { cancelled = true; };
   }, [value]);
 
   function selectKhachHang(kh: KhachHang) {
@@ -120,7 +138,7 @@ export default function KhachHangFilterField({
         )}
       </div>
       {khDropOpen && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
+        <div className={`absolute z-50 top-full left-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto ${getOptionHint ? 'min-w-full w-max max-w-[min(420px,80vw)]' : 'right-0'}`}>
           {!khSearch.trim() ? (
             <div className="px-3 py-2 text-xs text-gray-400">Nhập tên để tìm khách hàng</div>
           ) : khSearching ? (
@@ -128,18 +146,28 @@ export default function KhachHangFilterField({
           ) : khResults.length === 0 ? (
             <div className="px-3 py-2 text-xs text-gray-400">Không tìm thấy khách hàng</div>
           ) : (
-            khResults.map((kh) => (
-              <button
-                key={kh.id}
-                type="button"
-                className={`w-full text-left px-3 py-2 text-sm hover:bg-blue-50 transition-colors ${
-                  String(kh.id) === value ? 'bg-blue-50 font-medium' : ''
-                }`}
-                onClick={() => selectKhachHang(kh)}
-              >
-                {kh.ten_cong_ty}
-              </button>
-            ))
+            khResults.map((kh) => {
+              const hint = getOptionHint?.(kh)?.trim();
+              return (
+                <button
+                  key={kh.id}
+                  type="button"
+                  className={`w-full text-left px-3 py-2 text-sm hover:bg-blue-50 transition-colors ${
+                    String(kh.id) === value ? 'bg-blue-50 font-medium' : ''
+                  }`}
+                  onClick={() => selectKhachHang(kh)}
+                >
+                  {hint ? (
+                    <span className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 break-words text-gray-900">{kh.ten_cong_ty}</span>
+                      <span className="shrink-0 text-xs text-gray-500 text-right max-w-[50%] break-words">{hint}</span>
+                    </span>
+                  ) : (
+                    kh.ten_cong_ty
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
       )}

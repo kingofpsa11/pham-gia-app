@@ -413,4 +413,545 @@ export async function ensureSchema() {
     }
     await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hop_dong_drive_folder_v1')`);
   }
+
+  const bgSttPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'bao_gia_stt_v1'`,
+  );
+  if (!bgSttPatch) {
+    const sttCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'bao_gia' AND COLUMN_NAME = 'stt'`,
+    );
+    if (!sttCol) {
+      await query(
+        `ALTER TABLE bao_gia
+         ADD COLUMN stt INT NOT NULL DEFAULT 0 AFTER id`,
+      );
+      console.log('Schema: added bao_gia.stt');
+    }
+    const { backfillBaoGiaStt } = await import('./baoGiaStt.js');
+    const n = await backfillBaoGiaStt();
+    console.log('Schema: backfilled bao_gia.stt for', n, 'rows');
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('bao_gia_stt_v1')`);
+  }
+
+  const trangThaiCol = await queryOne("SHOW COLUMNS FROM hop_dong LIKE 'trang_thai'");
+  const trangThaiType = String(trangThaiCol?.Type || '');
+  if (trangThaiType.startsWith('enum(') && !trangThaiType.includes('Hoan thanh')) {
+    await query(
+      `ALTER TABLE hop_dong
+       MODIFY COLUMN trang_thai ENUM('Hieu luc','Hoan thanh','Thanh ly','Huy') NULL DEFAULT 'Hieu luc'`,
+    );
+    console.log('Schema: added hop_dong.trang_thai Hoan thanh');
+  }
+
+  const giuTrangThaiCol = await queryOne(
+    `SELECT COLUMN_NAME AS name FROM information_schema.columns
+     WHERE table_schema = DATABASE() AND table_name = 'hop_dong' AND COLUMN_NAME = 'giu_trang_thai'`,
+  );
+  if (!giuTrangThaiCol) {
+    await query(
+      `ALTER TABLE hop_dong
+       ADD COLUMN giu_trang_thai TINYINT NOT NULL DEFAULT 0 AFTER trang_thai`,
+    );
+    console.log('Schema: added hop_dong.giu_trang_thai');
+  }
+
+  const nccChiTietCol = await queryOne(
+    `SELECT COLUMN_NAME AS name FROM information_schema.columns
+     WHERE table_schema = DATABASE() AND table_name = 'hop_dong_chi_tiet' AND COLUMN_NAME = 'nha_cung_cap_id'`,
+  );
+  if (!nccChiTietCol) {
+    await query(
+      `ALTER TABLE hop_dong_chi_tiet
+       ADD COLUMN nha_cung_cap_id INT NULL DEFAULT NULL AFTER ten_san_pham`,
+    );
+    console.log('Schema: added hop_dong_chi_tiet.nha_cung_cap_id');
+  }
+
+  const hdBaoGiaPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hop_dong_bao_gia_id_v1'`,
+  );
+  if (!hdBaoGiaPatch) {
+    const baoGiaCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'hop_dong' AND COLUMN_NAME = 'bao_gia_id'`,
+    );
+    if (!baoGiaCol) {
+      await query(
+        `ALTER TABLE hop_dong
+         ADD COLUMN bao_gia_id INT NULL DEFAULT NULL
+         COMMENT 'Báo giá nguồn khi HĐ được chuyển từ báo giá'
+         AFTER khach_hang_id`,
+      );
+      console.log('Schema: added hop_dong.bao_gia_id');
+    }
+    const backfill = await query(
+      `UPDATE hop_dong hd
+       INNER JOIN bao_gia bg ON bg.hop_dong_id = hd.id
+       SET hd.bao_gia_id = bg.id
+       WHERE hd.bao_gia_id IS NULL`,
+    );
+    const n = Number(backfill?.affectedRows ?? backfill?.[0]?.affectedRows ?? 0);
+    if (n > 0) console.log('Schema: backfilled hop_dong.bao_gia_id for', n, 'rows');
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hop_dong_bao_gia_id_v1')`);
+  }
+
+  const thuSplitPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hang_muc_thu_cong_ty_ca_nhan_v1'`,
+  );
+  if (!thuSplitPatch) {
+    const thuRoot = await queryOne(
+      `SELECT id FROM hang_muc_thu_chi WHERE ma_hang_muc IN ('THU', 'THU.CT') AND parent_id IS NULL LIMIT 1`,
+    );
+    if (thuRoot?.id) {
+      await query(
+        `UPDATE hang_muc_thu_chi
+         SET ten_hang_muc = 'Thu công ty', ma_hang_muc = 'THU.CT', pham_vi = 'cong_ty', loai_giao_dich = 'thu', cap_do = 1
+         WHERE id = ?`,
+        [thuRoot.id],
+      );
+
+      let thuCaNhan = await queryOne(
+        `SELECT id FROM hang_muc_thu_chi WHERE ma_hang_muc = 'THU.CN' AND parent_id IS NULL LIMIT 1`,
+      );
+      if (!thuCaNhan?.id) {
+        const ins = await query(
+          `INSERT INTO hang_muc_thu_chi
+            (ma_hang_muc, ten_hang_muc, loai_giao_dich, pham_vi, parent_id, cap_do, thu_tu, trang_thai)
+           VALUES ('THU.CN', 'Thu cá nhân', 'thu', 'ca_nhan', NULL, 1, 51, 'hoat_dong')`,
+        );
+        const newId = Number(ins?.insertId ?? ins?.[0]?.insertId);
+        thuCaNhan = { id: newId };
+      }
+
+      if (thuCaNhan?.id) {
+        await query(
+          `UPDATE hang_muc_thu_chi
+           SET parent_id = ?, pham_vi = 'ca_nhan', loai_giao_dich = 'thu', ma_hang_muc = 'THU.CN.NHAU', cap_do = 2
+           WHERE ma_hang_muc IN ('THU.NHAU', 'THU.CN.NHAU')
+              OR (ten_hang_muc IN ('Giải trí / Nhậu', 'Giải trí / nhậu') AND parent_id = ?)`,
+          [thuCaNhan.id, thuRoot.id],
+        );
+        await query(
+          `UPDATE hang_muc_thu_chi
+           SET parent_id = ?, pham_vi = 'ca_nhan', loai_giao_dich = 'thu', ma_hang_muc = 'THU.CN.CTX', cap_do = 2
+           WHERE ma_hang_muc IN ('THU.CTX', 'THU.CN.CTX')
+              OR (ten_hang_muc = 'Cho thuê xe' AND loai_giao_dich = 'thu' AND parent_id = ?)`,
+          [thuCaNhan.id, thuRoot.id],
+        );
+
+        const thuKhacCn = await queryOne(
+          `SELECT id FROM hang_muc_thu_chi WHERE ma_hang_muc = 'THU.CN.KHAC' LIMIT 1`,
+        );
+        if (!thuKhacCn?.id) {
+          await query(
+            `INSERT INTO hang_muc_thu_chi
+              (ma_hang_muc, ten_hang_muc, loai_giao_dich, pham_vi, parent_id, cap_do, thu_tu, trang_thai)
+             VALUES ('THU.CN.KHAC', 'Thu khác', 'thu', 'ca_nhan', ?, 2, 99, 'hoat_dong')`,
+            [thuCaNhan.id],
+          );
+        }
+      }
+
+      await query(
+        `UPDATE hang_muc_thu_chi
+         SET pham_vi = 'cong_ty', loai_giao_dich = 'thu', cap_do = 2
+         WHERE parent_id = ?`,
+        [thuRoot.id],
+      );
+      await query(
+        `UPDATE hang_muc_thu_chi
+         SET pham_vi = 'cong_ty', ma_hang_muc = IF(ma_hang_muc = 'THU.KHAC', 'THU.CT.KHAC', ma_hang_muc)
+         WHERE ma_hang_muc IN ('THU.KHAC', 'THU.CT.KHAC') OR (ten_hang_muc = 'Thu khác' AND parent_id = ?)`,
+        [thuRoot.id],
+      );
+
+      console.log('Schema: split hang_muc Thu -> Thu công ty / Thu cá nhân');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hang_muc_thu_cong_ty_ca_nhan_v1')`);
+  }
+
+  const tonKhoPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'ton_kho_phieu_nhap_bom_v1'`,
+  );
+  if (!tonKhoPatch) {
+    await query(
+      `CREATE TABLE IF NOT EXISTS vat_tu (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        ma_vat_tu VARCHAR(64) NOT NULL,
+        ten_vat_tu VARCHAR(255) NOT NULL,
+        don_vi_tinh VARCHAR(64) NOT NULL DEFAULT '',
+        ton_kho DECIMAL(18,4) NOT NULL DEFAULT 0,
+        UNIQUE KEY uq_vat_tu_ma (ma_vat_tu)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS hoa_don_nhap (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        so_hoa_don VARCHAR(64) NOT NULL,
+        ngay_nhap DATE NOT NULL,
+        nha_cung_cap_id INT NOT NULL,
+        hop_dong_mua_id INT NULL,
+        tong_tien DECIMAL(18,2) NOT NULL DEFAULT 0,
+        ghi_chu TEXT NULL,
+        KEY idx_hdn_ncc (nha_cung_cap_id),
+        KEY idx_hdn_hdm (hop_dong_mua_id),
+        KEY idx_hdn_ngay (ngay_nhap)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS hoa_don_nhap_chi_tiet (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        hoa_don_nhap_id INT NOT NULL,
+        vat_tu_id INT NOT NULL,
+        so_luong DECIMAL(18,4) NOT NULL DEFAULT 0,
+        don_gia DECIMAL(18,2) NOT NULL DEFAULT 0,
+        thanh_tien DECIMAL(18,2) NOT NULL DEFAULT 0,
+        KEY idx_hdnct_hdn (hoa_don_nhap_id),
+        KEY idx_hdnct_vt (vat_tu_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS phieu_nhap_hang (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        so_phieu VARCHAR(64) NOT NULL,
+        ngay_nhap DATE NOT NULL,
+        nha_cung_cap_id INT NOT NULL,
+        hop_dong_mua_id INT NULL,
+        hoa_don_nhap_id INT NULL,
+        ghi_chu TEXT NULL,
+        KEY idx_pnh_ncc (nha_cung_cap_id),
+        KEY idx_pnh_hdm (hop_dong_mua_id),
+        KEY idx_pnh_hdn (hoa_don_nhap_id),
+        KEY idx_pnh_ngay (ngay_nhap)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS phieu_nhap_hang_chi_tiet (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        phieu_nhap_hang_id INT NOT NULL,
+        vat_tu_id INT NOT NULL,
+        hop_dong_mua_chi_tiet_id INT NULL,
+        so_luong DECIMAL(18,4) NOT NULL DEFAULT 0,
+        don_gia DECIMAL(18,2) NULL,
+        ghi_chu VARCHAR(500) NULL,
+        KEY idx_pnhct_pnh (phieu_nhap_hang_id),
+        KEY idx_pnhct_vt (vat_tu_id),
+        KEY idx_pnhct_hdmct (hop_dong_mua_chi_tiet_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS ton_kho_phat_sinh (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        vat_tu_id INT NOT NULL,
+        loai ENUM('nhap','xuat') NOT NULL,
+        so_luong DECIMAL(18,4) NOT NULL DEFAULT 0,
+        ref_type VARCHAR(64) NOT NULL,
+        ref_id INT NOT NULL,
+        ref_chi_tiet_id INT NULL,
+        ghi_chu VARCHAR(500) NULL,
+        tao_luc DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_tkps_vt (vat_tu_id),
+        KEY idx_tkps_ref (ref_type, ref_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    await query(
+      `CREATE TABLE IF NOT EXISTS hop_dong_chi_tiet_thanh_phan (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        hop_dong_chi_tiet_id INT NOT NULL,
+        vat_tu_id INT NOT NULL,
+        so_luong_dinh_muc DECIMAL(18,4) NOT NULL DEFAULT 0,
+        ghi_chu VARCHAR(500) NULL,
+        KEY idx_hdcttp_hdct (hop_dong_chi_tiet_id),
+        KEY idx_hdcttp_vt (vat_tu_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+
+    const hdmctVatTu = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hop_dong_mua_chi_tiet'
+         AND COLUMN_NAME = 'vat_tu_id'`,
+    );
+    if (!hdmctVatTu) {
+      await query(
+        `ALTER TABLE hop_dong_mua_chi_tiet
+         ADD COLUMN vat_tu_id INT NULL AFTER ten_san_pham`,
+      );
+      console.log('Schema: added hop_dong_mua_chi_tiet.vat_tu_id');
+    }
+
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('ton_kho_phieu_nhap_bom_v1')`);
+    console.log('Schema: ton_kho / phieu_nhap / BOM tables ready');
+  }
+
+  const hdmTenHdPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hdm_ten_tren_hoa_don_v1'`,
+  );
+  if (!hdmTenHdPatch) {
+    const col = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hop_dong_mua_chi_tiet'
+         AND COLUMN_NAME = 'ten_tren_hoa_don'`,
+    );
+    if (!col) {
+      await query(
+        `ALTER TABLE hop_dong_mua_chi_tiet
+         ADD COLUMN ten_tren_hoa_don VARCHAR(500) NULL AFTER ten_san_pham`,
+      );
+      console.log('Schema: added hop_dong_mua_chi_tiet.ten_tren_hoa_don');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hdm_ten_tren_hoa_don_v1')`);
+  }
+
+  const hdnKeThuaPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hdn_ke_thua_hdm_v1'`,
+  );
+  if (!hdnKeThuaPatch) {
+    const hdmctCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hoa_don_nhap_chi_tiet'
+         AND COLUMN_NAME = 'hop_dong_mua_chi_tiet_id'`,
+    );
+    if (!hdmctCol) {
+      await query(
+        `ALTER TABLE hoa_don_nhap_chi_tiet
+         ADD COLUMN hop_dong_mua_chi_tiet_id INT NULL AFTER vat_tu_id`,
+      );
+      console.log('Schema: added hoa_don_nhap_chi_tiet.hop_dong_mua_chi_tiet_id');
+    }
+    const tenHdnCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hoa_don_nhap_chi_tiet'
+         AND COLUMN_NAME = 'ten_tren_hoa_don'`,
+    );
+    if (!tenHdnCol) {
+      await query(
+        `ALTER TABLE hoa_don_nhap_chi_tiet
+         ADD COLUMN ten_tren_hoa_don VARCHAR(500) NULL AFTER hop_dong_mua_chi_tiet_id`,
+      );
+      console.log('Schema: added hoa_don_nhap_chi_tiet.ten_tren_hoa_don');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hdn_ke_thua_hdm_v1')`);
+  }
+
+  const hdnDonViThuePatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hdn_don_vi_thue_v1'`,
+  );
+  if (!hdnDonViThuePatch) {
+    const donViCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hoa_don_nhap_chi_tiet'
+         AND COLUMN_NAME = 'don_vi'`,
+    );
+    if (!donViCol) {
+      await query(
+        `ALTER TABLE hoa_don_nhap_chi_tiet
+         ADD COLUMN don_vi VARCHAR(64) NULL AFTER ten_tren_hoa_don`,
+      );
+      console.log('Schema: added hoa_don_nhap_chi_tiet.don_vi');
+    }
+    const thueCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hoa_don_nhap_chi_tiet'
+         AND COLUMN_NAME = 'thue_suat'`,
+    );
+    if (!thueCol) {
+      await query(
+        `ALTER TABLE hoa_don_nhap_chi_tiet
+         ADD COLUMN thue_suat DECIMAL(5,2) NOT NULL DEFAULT 10 AFTER don_gia`,
+      );
+      console.log('Schema: added hoa_don_nhap_chi_tiet.thue_suat');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hdn_don_vi_thue_v1')`);
+  }
+
+  /** Vật tư: 3 tên — theo HĐ mua / hóa đơn mua / hóa đơn bán */
+  const vatTu3TenPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'vat_tu_3_ten_v1'`,
+  );
+  if (!vatTu3TenPatch) {
+    const cols = [
+      ['ten_theo_hop_dong_mua', 'ten_vat_tu'],
+      ['ten_theo_hoa_don_mua', 'ten_theo_hop_dong_mua'],
+      ['ten_theo_hoa_don_ban', 'ten_theo_hoa_don_mua'],
+    ];
+    for (const [col, after] of cols) {
+      const exists = await queryOne(
+        `SELECT COLUMN_NAME AS name FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'vat_tu'
+           AND COLUMN_NAME = ?`,
+        [col],
+      );
+      if (!exists) {
+        await query(
+          `ALTER TABLE vat_tu
+           ADD COLUMN ${col} VARCHAR(500) NULL AFTER ${after}`,
+        );
+        console.log(`Schema: added vat_tu.${col}`);
+      }
+    }
+    // Seed: tên HĐ mua mặc định = tên vật tư cũ
+    await query(
+      `UPDATE vat_tu
+       SET ten_theo_hop_dong_mua = ten_vat_tu
+       WHERE ten_theo_hop_dong_mua IS NULL OR TRIM(ten_theo_hop_dong_mua) = ''`,
+    );
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('vat_tu_3_ten_v1')`);
+  }
+
+  /** Báo giá chi tiết: gắn vat_tu_id để hiển thị mã vật tư */
+  const bgctVatTuPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'bao_gia_chi_tiet_vat_tu_id_v1'`,
+  );
+  if (!bgctVatTuPatch) {
+    const bgctVtCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'bao_gia_chi_tiet'
+         AND COLUMN_NAME = 'vat_tu_id'`,
+    );
+    if (!bgctVtCol) {
+      await query(
+        `ALTER TABLE bao_gia_chi_tiet
+         ADD COLUMN vat_tu_id INT NULL DEFAULT NULL AFTER ten_san_pham`,
+      );
+      console.log('Schema: added bao_gia_chi_tiet.vat_tu_id');
+    }
+    await query(
+      `INSERT INTO app_schema_patches (patch_key) VALUES ('bao_gia_chi_tiet_vat_tu_id_v1')`,
+    );
+  }
+
+  /** HĐ bán chi tiết: tên trên HĐ + tên vật tư (CSDL) */
+  const hdctVatTuPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hop_dong_chi_tiet_vat_tu_ten_v1'`,
+  );
+  if (!hdctVatTuPatch) {
+    const vtIdCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hop_dong_chi_tiet'
+         AND COLUMN_NAME = 'vat_tu_id'`,
+    );
+    if (!vtIdCol) {
+      await query(
+        `ALTER TABLE hop_dong_chi_tiet
+         ADD COLUMN vat_tu_id INT NULL DEFAULT NULL AFTER ten_san_pham`,
+      );
+      console.log('Schema: added hop_dong_chi_tiet.vat_tu_id');
+    }
+    const tenVtCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hop_dong_chi_tiet'
+         AND COLUMN_NAME = 'ten_theo_vat_tu'`,
+    );
+    if (!tenVtCol) {
+      await query(
+        `ALTER TABLE hop_dong_chi_tiet
+         ADD COLUMN ten_theo_vat_tu VARCHAR(500) NULL DEFAULT NULL AFTER vat_tu_id`,
+      );
+      console.log('Schema: added hop_dong_chi_tiet.ten_theo_vat_tu');
+    }
+    await query(
+      `INSERT INTO app_schema_patches (patch_key) VALUES ('hop_dong_chi_tiet_vat_tu_ten_v1')`,
+    );
+  }
+
+  const hdmTenDuAnPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hdm_ten_du_an_v1'`,
+  );
+  if (!hdmTenDuAnPatch) {
+    const col = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE()
+         AND table_name = 'hop_dong_mua'
+         AND COLUMN_NAME = 'ten_du_an'`,
+    );
+    if (!col) {
+      await query(
+        `ALTER TABLE hop_dong_mua
+         ADD COLUMN ten_du_an VARCHAR(500) NULL DEFAULT NULL AFTER so_hop_dong`,
+      );
+      console.log('Schema: added hop_dong_mua.ten_du_an');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hdm_ten_du_an_v1')`);
+  }
+
+  // Dòng tiền: đơn vị sản xuất (text tự do, không FK nha_cung_cap)
+  {
+    const patchKey = 'dtm_don_vi_san_xuat_v1';
+    const patched = await queryOne(
+      `SELECT patch_key FROM app_schema_patches WHERE patch_key = ?`,
+      [patchKey],
+    );
+    if (!patched) {
+      const cols = await query(`SHOW COLUMNS FROM dong_tien_moi LIKE 'don_vi_san_xuat'`);
+      if (cols.length === 0) {
+        await query(
+          `ALTER TABLE dong_tien_moi
+           ADD COLUMN don_vi_san_xuat VARCHAR(255) NULL DEFAULT NULL
+           COMMENT 'Đơn vị sản xuất (text tự do, không liên kết NCC)'
+           AFTER nha_cung_cap_id`,
+        );
+        console.log('Schema: added dong_tien_moi.don_vi_san_xuat');
+      }
+      await query(
+        `UPDATE dong_tien_moi dt
+         INNER JOIN nha_cung_cap ncc ON ncc.id = dt.nha_cung_cap_id
+         SET dt.don_vi_san_xuat = ncc.ten_nha_cung_cap
+         WHERE (dt.don_vi_san_xuat IS NULL OR TRIM(dt.don_vi_san_xuat) = '')
+           AND dt.nha_cung_cap_id IS NOT NULL`,
+      );
+      await query(
+        `UPDATE dong_tien_moi
+         SET nha_cung_cap_id = NULL
+         WHERE don_vi_san_xuat IS NOT NULL AND TRIM(don_vi_san_xuat) <> ''`,
+      );
+      await query(`INSERT INTO app_schema_patches (patch_key) VALUES (?)`, [patchKey]);
+      console.log('Schema: migrated dong_tien_moi NCC → don_vi_san_xuat');
+    }
+  }
+
+  // Dòng tiền: gán lại nha_cung_cap_id từ tên don_vi_san_xuat (khớp exact với NCC)
+  {
+    const patchKey = 'dtm_dvsx_backfill_ncc_id_v1';
+    const patched = await queryOne(
+      `SELECT patch_key FROM app_schema_patches WHERE patch_key = ?`,
+      [patchKey],
+    );
+    if (!patched) {
+      const result = await query(
+        `UPDATE dong_tien_moi dt
+         INNER JOIN nha_cung_cap ncc
+           ON LOWER(TRIM(ncc.ten_nha_cung_cap)) = LOWER(TRIM(dt.don_vi_san_xuat))
+         SET dt.nha_cung_cap_id = ncc.id
+         WHERE dt.don_vi_san_xuat IS NOT NULL
+           AND TRIM(dt.don_vi_san_xuat) <> ''
+           AND dt.nha_cung_cap_id IS NULL`,
+      );
+      await query(`INSERT INTO app_schema_patches (patch_key) VALUES (?)`, [patchKey]);
+      console.log(
+        'Schema: backfilled dong_tien_moi.nha_cung_cap_id from don_vi_san_xuat',
+        `(${result?.affectedRows ?? 0} rows)`,
+      );
+    }
+  }
+
+  const { syncAllHopDongTrangThaiGiaoHang } = await import('./hopDongTrangThai.js');
+  await syncAllHopDongTrangThaiGiaoHang();
 }

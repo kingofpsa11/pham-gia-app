@@ -110,9 +110,8 @@ export default function PhuLucForm({
   }, [changedExisting, validNews]);
 
   const giaTriHdTruoc = useMemo(
-    () => chiTiet.reduce((s, ct) => s + lineGiaTri(Number(ct.so_luong) || 0, Number(ct.gia_hop_dong) || 0, Number(ct.thue_suat) || 0), 0)
-      + (Number(hopDong.che_do_van_chuyen ?? 0) === 0 ? Number(hopDong.phi_van_chuyen) || 0 : 0),
-    [chiTiet, hopDong],
+    () => chiTiet.reduce((s, ct) => s + lineGiaTri(Number(ct.so_luong) || 0, Number(ct.gia_hop_dong) || 0, Number(ct.thue_suat) || 0), 0),
+    [chiTiet],
   );
 
   async function handleSave() {

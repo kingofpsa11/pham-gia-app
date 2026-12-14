@@ -13,6 +13,7 @@ import hopDongRouter from './routes/hop-dong.js';
 import phieuGiaoHangRouter from './routes/phieu-giao-hang.js';
 import xuatBaoGiaExcelRouter from './routes/xuat-bao-gia-excel.js';
 import xuatHopDongWordRouter from './routes/xuat-hop-dong-word.js';
+import xuatHopDongExcelRouter from './routes/xuat-hop-dong-excel.js';
 import xuatBbbgExcelRouter from './routes/xuat-bbbg-excel.js';
 import xuatDeNghiWordRouter from './routes/xuat-de-nghi-word.js';
 import phuLucHopDongRouter from './routes/phu-luc-hop-dong.js';
@@ -22,14 +23,28 @@ import taiKhoanTienRouter from './routes/tai-khoan-tien.js';
 import hangMucThuChiRouter from './routes/hang-muc-thu-chi.js';
 import nhaCungCapRouter from './routes/nha-cung-cap.js';
 import hopDongMuaRouter from './routes/hop-dong-mua.js';
+import vatTuRouter from './routes/vat-tu.js';
+import baoCaoTonKhoRouter from './routes/bao-cao-ton-kho.js';
+import bangChiTietRouter from './routes/bang-chi-tiet.js';
+import hoaDonNhapRouter from './routes/hoa-don-nhap.js';
+import phieuNhapHangRouter from './routes/phieu-nhap-hang.js';
 import dongTienMoiRouter from './routes/dong-tien-moi.js';
 import congNoRouter from './routes/cong-no.js';
 import googleDriveRouter from './routes/google-drive.js';
 import cauHinhRouter from './routes/cau-hinh.js';
 import usersRouter from './routes/users.js';
 import { ensureSchema } from './utils/ensureSchema.js';
+import { requireApiAuth, requireAdmin } from './middleware/auth.js';
+import { assertJwtSecretConfigured } from './utils/jwtSecret.js';
 
 dotenv.config();
+
+try {
+  assertJwtSecretConfigured();
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distPath = path.join(__dirname, '../dist');
@@ -38,7 +53,13 @@ const isProduction = process.env.NODE_ENV === 'production';
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(cors());
+app.set('trust proxy', 1);
+
+app.use(cors({
+  origin: true,
+  credentials: true,
+  exposedHeaders: ['X-Drive-Link', 'X-Drive-Warning', 'Content-Disposition'],
+}));
 app.use(express.json());
 
 app.get('/api/health', async (_req, res) => {
@@ -63,7 +84,10 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
-app.get('/api/tables', async (_req, res) => {
+/** Mọi /api/* còn lại cần JWT (trừ login + Google OAuth callback). */
+app.use('/api', requireApiAuth);
+
+app.get('/api/tables', requireAdmin, async (_req, res) => {
   try {
     const rows = await query(
       `SELECT TABLE_NAME AS table_name
@@ -75,7 +99,7 @@ app.get('/api/tables', async (_req, res) => {
     return res.json({ tables, count: tables.length });
   } catch (err) {
     console.error('GET /api/tables error:', err.message);
-    return res.status(500).json({ error: 'Không thể lấy danh sách bảng', message: err.message });
+    return res.status(500).json({ error: 'Không thể lấy danh sách bảng' });
   }
 });
 
@@ -88,6 +112,7 @@ app.use('/api', hopDongRouter);
 app.use('/api', phieuGiaoHangRouter);
 app.use('/api', xuatBaoGiaExcelRouter);
 app.use('/api', xuatHopDongWordRouter);
+app.use('/api', xuatHopDongExcelRouter);
 app.use('/api', xuatBbbgExcelRouter);
 app.use('/api', xuatDeNghiWordRouter);
 app.use('/api', phuLucHopDongRouter);
@@ -97,6 +122,11 @@ app.use('/api', taiKhoanTienRouter);
 app.use('/api', hangMucThuChiRouter);
 app.use('/api', nhaCungCapRouter);
 app.use('/api', hopDongMuaRouter);
+app.use('/api', vatTuRouter);
+app.use('/api', baoCaoTonKhoRouter);
+app.use('/api', bangChiTietRouter);
+app.use('/api', hoaDonNhapRouter);
+app.use('/api', phieuNhapHangRouter);
 app.use('/api', dongTienMoiRouter);
 app.use('/api', congNoRouter);
 app.use('/api', googleDriveRouter);
@@ -125,7 +155,6 @@ app.listen(PORT, async () => {
   }
   console.log(`Phạm Gia API listening on http://localhost:${PORT}`);
   console.log(`  Health:  http://localhost:${PORT}/api/health`);
-  console.log(`  Tables:  http://localhost:${PORT}/api/tables`);
   console.log(`  Login:   POST http://localhost:${PORT}/api/auth/login`);
   console.log(`  Stats:   http://localhost:${PORT}/api/dashboard-stats`);
   console.log(`  Báo giá: http://localhost:${PORT}/api/bao-gia`);

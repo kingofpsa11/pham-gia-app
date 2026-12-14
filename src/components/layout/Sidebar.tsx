@@ -8,7 +8,10 @@ import {
   Receipt,
   BookMarked,
   FileInput,
+  PackagePlus,
   Package,
+  Warehouse,
+  Table2,
   LineChart,
   Settings,
   ChevronLeft,
@@ -28,10 +31,22 @@ const menuItems = [
   { to: '/cong-no', label: 'Công nợ', icon: Receipt },
   { to: '/hop-dong-mua', label: 'Hợp đồng mua', icon: BookMarked },
   { to: '/hoa-don-nhap', label: 'Hóa đơn nhập', icon: FileInput },
+  { to: '/phieu-nhap-hang', label: 'Phiếu nhập hàng', icon: PackagePlus },
   { to: '/vat-tu', label: 'Vật tư', icon: Package },
+  { to: '/bao-cao-ton-kho', label: 'Báo cáo tồn kho', icon: Warehouse },
+  { to: '/bang-chi-tiet', label: 'Bảng chi tiết', icon: Table2 },
   { to: '/phan-tich-dong-tien', label: 'Phân tích dòng tiền', icon: LineChart },
   { to: '/cai-dat', label: 'Cài đặt', icon: Settings, adminOnly: true },
 ];
+
+function vietTat(label: string): string {
+  return label
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toLocaleUpperCase('vi'))
+    .join('');
+}
 
 interface SidebarProps {
   collapsed: boolean;
@@ -82,8 +97,10 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
                 className={({ isActive }) => {
                   const active = isActive || ('match' in item && item.match?.(location.pathname));
                   return cn(
-                    'flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150',
-                    collapsed ? 'justify-center' : '',
+                    'flex rounded-lg text-sm font-medium transition-colors duration-150',
+                    collapsed
+                      ? 'flex-col items-center justify-center gap-1 px-0.5 py-2'
+                      : 'items-center gap-3 px-2.5 py-2.5',
                     active
                       ? 'bg-sidebar-active text-sidebar-text-active'
                       : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white',
@@ -91,14 +108,13 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
                 }}
               >
                 <item.icon size={18} className="flex-shrink-0" />
-                <span
-                  className={cn(
-                    'transition-all duration-300 overflow-hidden whitespace-nowrap',
-                    collapsed ? 'w-0 opacity-0' : 'w-auto opacity-100'
-                  )}
-                >
-                  {item.label}
-                </span>
+                {collapsed ? (
+                  <span className="text-[10px] font-bold leading-none tracking-tight text-center">
+                    {vietTat(item.label)}
+                  </span>
+                ) : (
+                  <span className="whitespace-nowrap">{item.label}</span>
+                )}
               </NavLink>
             </li>
           ))}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
-import { phieuGiaoHangApi, dongTienMoiApi, tepDinhKemApi, khachHangApi, hopDongApi } from '../../lib/api';
+import { phieuGiaoHangApi, dongTienMoiApi, tepDinhKemApi } from '../../lib/api';
+import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import {
@@ -8,7 +9,6 @@ import {
   formatNumber,
   formatPercent,
   formatVND,
-  toInputDateValue,
   calcThanhTienBan,
   calcVAT,
   calcTongTruocVAT,
@@ -16,14 +16,16 @@ import {
   calcTongThanhToan,
 } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
+import PhieuGiaoHangForm from './PhieuGiaoHangForm';
 import {
   ArrowLeft,
   Pencil,
   Paperclip,
   Truck,
   CreditCard,
-  X,
   FileSpreadsheet,
+  Trash2,
 } from 'lucide-react';
 import type {
   PhieuGiaoHang,
@@ -32,7 +34,6 @@ import type {
   HopDong,
   DongTienMoi,
   TepDinhKem,
-  HopDongChiTiet,
 } from '../../types';
 
 function isDongTienThu(dt: DongTienMoi): boolean {
@@ -53,27 +54,6 @@ interface PhieuGiaoHangFull extends PhieuGiaoHang {
   chi_tiet?: PhieuGiaoHangChiTiet[];
 }
 
-interface LineItem {
-  key: string;
-  id?: number;
-  hop_dong_chi_tiet_id?: number;
-  ten_san_pham: string;
-  don_vi: string;
-  gia_hop_dong?: number;
-  so_luong_hop_dong?: number;
-  da_giao_khac?: number;
-  so_luong_giao: number;
-  ghi_chu: string;
-}
-
-interface EditFormValues {
-  ngay_giao: string;
-  khach_hang_id: string;
-  hop_dong_id: string;
-  noi_dung: string;
-  line_items: LineItem[];
-}
-
 function donGiaChuaVat(ct: PhieuGiaoHangChiTiet): number {
   return Number(ct.gia_hop_dong) || Number(ct.gia_ban_thuc_te) || 0;
 }
@@ -91,16 +71,6 @@ function normalizePhieuGiaoHang(raw: Record<string, unknown>): PhieuGiaoHangFull
   };
 }
 
-function makeEmptyLineItem(): LineItem {
-  return {
-    key: crypto.randomUUID(),
-    ten_san_pham: '',
-    don_vi: '',
-    so_luong_giao: 0,
-    ghi_chu: '',
-  };
-}
-
 export default function PhieuGiaoHangDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -111,21 +81,10 @@ export default function PhieuGiaoHangDetail() {
   const [dongTienList, setDongTienList] = useState<DongTienMoi[]>([]);
   const [fileList, setFileList] = useState<TepDinhKem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editForm, setEditForm] = useState<EditFormValues>({
-    ngay_giao: '',
-    khach_hang_id: '',
-    hop_dong_id: '',
-    noi_dung: '',
-    line_items: [],
-  });
-  const [saving, setSaving] = useState(false);
-  const [loadingHD, setLoadingHD] = useState(false);
-
-  const [khachHangList, setKhachHangList] = useState<KhachHang[]>([]);
-  const [hopDongList, setHopDongList] = useState<HopDong[]>([]);
-  const [filteredHopDongList, setFilteredHopDongList] = useState<HopDong[]>([]);
   const [bbbgOpen, setBbbgOpen] = useState(false);
   const [exportingBbbg, setExportingBbbg] = useState(false);
   const [bbbgForm, setBbbgForm] = useState({
@@ -138,17 +97,7 @@ export default function PhieuGiaoHangDetail() {
 
   useEffect(() => {
     if (id) fetchPhieuGiao();
-    khachHangApi.list({ limit: 1000 }).then((res) => setKhachHangList(res.data as KhachHang[]));
-    hopDongApi.list({ limit: 1000 }).then((res) => setHopDongList(res.data as HopDong[]));
   }, [id]);
-
-  useEffect(() => {
-    if (editForm.khach_hang_id) {
-      setFilteredHopDongList(hopDongList.filter((hd) => String(hd.khach_hang_id) === editForm.khach_hang_id));
-    } else {
-      setFilteredHopDongList([]);
-    }
-  }, [editForm.khach_hang_id, hopDongList]);
 
   async function fetchPhieuGiao() {
     setLoading(true);
@@ -185,143 +134,22 @@ export default function PhieuGiaoHangDetail() {
     }
   }
 
-  async function openEditModal() {
-    if (!phieuGiao) return;
-
-    // Base line items from current chi_tiet
-    const baseItems: LineItem[] = chiTiet.length > 0
-      ? chiTiet.map((ct) => ({
-          key: crypto.randomUUID(),
-          id: ct.id,
-          hop_dong_chi_tiet_id: ct.hop_dong_chi_tiet_id || undefined,
-          ten_san_pham: ct.ten_san_pham || '',
-          don_vi: ct.don_vi,
-          gia_hop_dong: ct.gia_hop_dong,
-          so_luong_hop_dong: ct.so_luong_hop_dong,
-          so_luong_giao: ct.so_luong_giao,
-          ghi_chu: ct.ghi_chu || '',
-        }))
-      : [makeEmptyLineItem()];
-
-    setEditForm({
-      ngay_giao: toInputDateValue(phieuGiao.ngay_giao),
-      khach_hang_id: String(phieuGiao.khach_hang_id),
-      hop_dong_id: phieuGiao.hop_dong_id ? String(phieuGiao.hop_dong_id) : '',
-      noi_dung: phieuGiao.noi_dung || '',
-      line_items: baseItems,
-    });
-    setEditModalOpen(true);
-
-    // If linked to hop dong, enrich with HD data
-    if (phieuGiao.hop_dong_id) {
-      setLoadingHD(true);
-      try {
-        const [hdRes, pghRes] = await Promise.all([
-          hopDongApi.get(phieuGiao.hop_dong_id),
-          phieuGiaoHangApi.byHopDong(phieuGiao.hop_dong_id),
-        ]);
-        const chiTietHD: HopDongChiTiet[] = (hdRes.data as any)?.chi_tiet || [];
-        const allPhieu: any[] = pghRes.data || [];
-
-        // Sum delivered in OTHER phieu (exclude current)
-        const daGiaoKhacMap: Record<number, number> = {};
-        for (const p of allPhieu) {
-          if (p.id === phieuGiao.id) continue;
-          for (const ct of (p.chi_tiet || [])) {
-            const ref = ct.hop_dong_chi_tiet_id;
-            if (ref) daGiaoKhacMap[ref] = (daGiaoKhacMap[ref] || 0) + (ct.so_luong_giao || 0);
-          }
-        }
-
-        // Merge HD info into line items
-        setEditForm((prev) => ({
-          ...prev,
-          line_items: prev.line_items.map((item) => {
-            if (!item.hop_dong_chi_tiet_id) return item;
-            const hdCt = chiTietHD.find((c) => c.id === item.hop_dong_chi_tiet_id)
-              || chiTietHD[prev.line_items.indexOf(item)];
-            if (!hdCt) return item;
-            return {
-              ...item,
-              ten_san_pham: item.ten_san_pham || hdCt.ten_san_pham,
-              gia_hop_dong: item.gia_hop_dong ?? hdCt.gia_hop_dong,
-              so_luong_hop_dong: hdCt.so_luong,
-              da_giao_khac: daGiaoKhacMap[item.hop_dong_chi_tiet_id!] || daGiaoKhacMap[hdCt.id] || 0,
-            };
-          }),
-        }));
-      } finally {
-        setLoadingHD(false);
-      }
-    }
-  }
-
-
-  function updateLineItem(index: number, field: keyof LineItem, value: string | number) {
-    setEditForm((prev) => {
-      const items = [...prev.line_items];
-      items[index] = { ...items[index], [field]: value };
-      return { ...prev, line_items: items };
-    });
-  }
-
-  function removeLineItem(index: number) {
-    setEditForm((prev) => ({ ...prev, line_items: prev.line_items.filter((_, i) => i !== index) }));
-  }
-
-  async function handleEditSave() {
-    if (!phieuGiao) return;
-    if (!editForm.khach_hang_id) { addToast('warning', 'Vui lòng chọn khách hàng'); return; }
-    if (!editForm.ngay_giao) { addToast('warning', 'Vui lòng chọn ngày giao'); return; }
-    if (!editForm.hop_dong_id) { addToast('warning', 'Vui lòng chọn hợp đồng'); return; }
-
-    const validItems = editForm.line_items.filter(
-      (item) => item.hop_dong_chi_tiet_id && item.so_luong_giao > 0,
-    );
-    if (validItems.length === 0) {
-      addToast('warning', 'Vui lòng nhập số lượng giao cho ít nhất một dòng hợp đồng');
-      return;
-    }
-
-    setSaving(true);
-    try {
-      await phieuGiaoHangApi.update(phieuGiao.id, {
-        ngay_giao: editForm.ngay_giao,
-        khach_hang_id: Number(editForm.khach_hang_id),
-        hop_dong_id: editForm.hop_dong_id ? Number(editForm.hop_dong_id) : null,
-        gia_tri_ghi_no: 0,
-        noi_dung: editForm.noi_dung.trim() || null,
-        chi_tiet: validItems.map((item) => ({
-          hop_dong_chi_tiet_id: item.hop_dong_chi_tiet_id || null,
-          ten_san_pham: item.ten_san_pham.trim(),
-          don_vi: item.don_vi.trim(),
-          so_luong_giao: item.so_luong_giao || 0,
-          don_gia: 0,
-          thanh_tien: 0,
-          ghi_chu: item.ghi_chu?.trim() || '',
-        })),
-      });
-      addToast('success', 'Cập nhật phiếu giao hàng thành công');
-      setEditModalOpen(false);
-      fetchPhieuGiao();
-    } catch {
-      addToast('error', 'Không thể cập nhật phiếu giao hàng');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   function openBbbgModal() {
     if (!phieuGiao) return;
     const year = phieuGiao.ngay_giao
       ? new Date(phieuGiao.ngay_giao).getFullYear()
       : new Date().getFullYear();
+    const soPhieu = String(phieuGiao.so_phieu || '').trim();
+    // so_phieu đã dạng 49/GH/2026 — không nối thêm năm
+    const soBbbg = soPhieu
+      ? (/\d{4}\s*$/.test(soPhieu) ? soPhieu : `${soPhieu}/${year}`)
+      : ` /${year}`;
     setBbbgForm({
-      so_bbbg: phieuGiao.so_phieu ? `${phieuGiao.so_phieu}/${year}` : ` /${year}`,
+      so_bbbg: soBbbg,
       nguoi_giao: 'Phạm Mạnh Hà',
       chuc_vu_giao: '',
-      nguoi_nhan: phieuGiao.khach_hang?.nguoi_dai_dien || '',
-      chuc_vu_nhan: phieuGiao.khach_hang?.chuc_vu || '',
+      nguoi_nhan: '',
+      chuc_vu_nhan: '',
     });
     setBbbgOpen(true);
   }
@@ -330,26 +158,35 @@ export default function PhieuGiaoHangDetail() {
     if (!phieuGiao) return;
     setExportingBbbg(true);
     try {
-      const token = localStorage.getItem('token');
-      const resp = await fetch('/api/xuat-bbbg-excel', {
+      const resp = await apiFetch('/api/xuat-bbbg-excel', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: JSON.stringify({
           phieu_giao_hang_id: phieuGiao.id,
           so_bbbg: bbbgForm.so_bbbg.trim() || undefined,
           nguoi_giao: bbbgForm.nguoi_giao.trim() || undefined,
           chuc_vu_giao: bbbgForm.chuc_vu_giao.trim() || undefined,
-          nguoi_nhan: bbbgForm.nguoi_nhan.trim() || undefined,
-          chuc_vu_nhan: bbbgForm.chuc_vu_nhan.trim() || undefined,
+          nguoi_nhan: bbbgForm.nguoi_nhan.trim(),
+          chuc_vu_nhan: bbbgForm.chuc_vu_nhan.trim(),
         }),
       });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ error: 'Lỗi không xác định' }));
         throw new Error(err.message || err.error || 'Xuất BBBG thất bại');
       }
+
+      const contentType = resp.headers.get('Content-Type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await resp.json();
+        if (data.savedToDrive) {
+          addToast('success', 'Đã lưu biên bản bàn giao vào Drive / Đầu ra');
+          setBbbgOpen(false);
+          return;
+        }
+        throw new Error(data.message || data.error || 'Xuất BBBG thất bại');
+      }
+
+      const driveWarningRaw = resp.headers.get('X-Drive-Warning');
+      const driveWarning = driveWarningRaw ? decodeURIComponent(driveWarningRaw) : '';
       const blob = await resp.blob();
       const cd = resp.headers.get('Content-Disposition') || '';
       const match = cd.match(/filename="([^"]+)"/);
@@ -361,12 +198,27 @@ export default function PhieuGiaoHangDetail() {
       a.click();
       URL.revokeObjectURL(url);
       addToast('success', 'Xuất biên bản bàn giao thành công');
+      if (driveWarning) addToast('error', driveWarning);
       setBbbgOpen(false);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Không thể xuất biên bản bàn giao';
       addToast('error', message);
     } finally {
       setExportingBbbg(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!phieuGiao) return;
+    setDeleting(true);
+    try {
+      await phieuGiaoHangApi.delete(phieuGiao.id);
+      addToast('success', 'Đã xóa phiếu giao hàng');
+      navigate('/phieu-giao-hang');
+    } catch (err: unknown) {
+      addToast('error', err instanceof Error ? err.message : 'Không thể xóa phiếu giao hàng');
+      setDeleting(false);
+      setShowDelete(false);
     }
   }
 
@@ -435,6 +287,20 @@ export default function PhieuGiaoHangDetail() {
     );
   }
 
+  if (editing) {
+    return (
+      <PhieuGiaoHangForm
+        mode="edit"
+        editId={phieuGiao.id}
+        onCancel={() => setEditing(false)}
+        onDeleted={() => navigate('/phieu-giao-hang')}
+        onSuccess={() => {
+          setEditing(false);
+          fetchPhieuGiao();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -457,8 +323,14 @@ export default function PhieuGiaoHangDetail() {
           >
             <FileSpreadsheet className="w-4 h-4" /> Xuất BBBG
           </button>
-          <button onClick={openEditModal} className="btn-primary flex items-center gap-2">
+          <button onClick={() => setEditing(true)} className="btn-primary flex items-center gap-2">
             <Pencil className="w-4 h-4" /> Chỉnh sửa
+          </button>
+          <button
+            onClick={() => setShowDelete(true)}
+            className="btn-secondary text-red-600 hover:bg-red-50 flex items-center gap-2"
+          >
+            <Trash2 className="w-4 h-4" /> Xóa
           </button>
         </div>
       </div>
@@ -516,13 +388,14 @@ export default function PhieuGiaoHangDetail() {
               <table className="w-full">
                 <thead>
                   <tr>
-                    <th className="table-header w-64 max-w-xs">Tên sản phẩm</th>
+                    <th className="table-header w-24">Mã VT</th>
+                    <th className="table-header w-52 max-w-xs">Tên SP (CSDL)</th>
+                    <th className="table-header w-64 max-w-xs">Tên SP theo HĐ</th>
                     <th className="table-header w-16">Đơn vị</th>
                     <th className="table-header w-20 text-right">SL giao</th>
                     <th className="table-header w-32 text-right">Giá bán chưa VAT</th>
-                    <th className="table-header w-16 text-right">Thuế (%)</th>
                     <th className="table-header w-32 text-right">Thành tiền chưa VAT</th>
-                    <th className="table-header w-28 text-right">VAT</th>
+                    <th className="table-header w-16 text-right">VAT</th>
                     <th className="table-header">Ghi chú</th>
                   </tr>
                 </thead>
@@ -530,9 +403,14 @@ export default function PhieuGiaoHangDetail() {
                   {chiTiet.map((ct) => {
                     const giaChuaVat = donGiaChuaVat(ct);
                     const thanhTien = calcThanhTienBan(Number(ct.so_luong_giao), giaChuaVat);
-                    const vat = calcVAT(thanhTien, Number(ct.thue_suat) || 10);
                     return (
                       <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="table-cell text-slate-600 whitespace-nowrap">
+                          {(ct as { ma_vat_tu?: string }).ma_vat_tu || '—'}
+                        </td>
+                        <td className="table-cell text-gray-700 break-words whitespace-normal">
+                          {(ct as { ten_theo_vat_tu?: string }).ten_theo_vat_tu || '—'}
+                        </td>
                         <td className="table-cell font-medium text-gray-900 break-words whitespace-normal">
                           {ct.ten_san_pham || '—'}
                         </td>
@@ -541,13 +419,10 @@ export default function PhieuGiaoHangDetail() {
                         <td className="table-cell text-right whitespace-nowrap text-gray-700">
                           {giaChuaVat > 0 ? formatVND(giaChuaVat) : '—'}
                         </td>
-                        <td className="table-cell text-right">{formatPercent(ct.thue_suat)}</td>
                         <td className="table-cell text-right font-semibold text-gray-900 whitespace-nowrap">
                           {thanhTien > 0 ? formatVND(thanhTien) : '—'}
                         </td>
-                        <td className="table-cell text-right text-gray-500 whitespace-nowrap">
-                          {vat > 0 ? formatVND(vat) : '—'}
-                        </td>
+                        <td className="table-cell text-right">{formatPercent(ct.thue_suat)}</td>
                         <td className="table-cell text-gray-500">{ct.ghi_chu || '—'}</td>
                       </tr>
                     );
@@ -666,157 +541,7 @@ export default function PhieuGiaoHangDetail() {
         </div>
       </div>
 
-      {/* Edit Modal */}
-      <Modal
-        open={editModalOpen}
-        onOpenChange={setEditModalOpen}
-        title="Chỉnh sửa phiếu giao hàng"
-        footer={
-          <>
-            <button className="btn-secondary" onClick={() => setEditModalOpen(false)} disabled={saving}>Hủy</button>
-            <button className="btn-primary" onClick={handleEditSave} disabled={saving}>
-              {saving ? 'Đang lưu...' : 'Lưu'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Ngày giao <span className="text-red-500">*</span></label>
-              <input type="date" value={editForm.ngay_giao}
-                onChange={(e) => setEditForm((f) => ({ ...f, ngay_giao: e.target.value }))}
-                className="input-field w-full" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Khách hàng</label>
-              <select value={editForm.khach_hang_id}
-                onChange={(e) => setEditForm((f) => ({ ...f, khach_hang_id: e.target.value, hop_dong_id: '' }))}
-                className="select-field w-full">
-                <option value="">-- Chọn khách hàng --</option>
-                {khachHangList.map((kh) => <option key={kh.id} value={kh.id}>{kh.ten_cong_ty}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Hợp đồng <span className="text-red-500">*</span>
-              </label>
-              <select value={editForm.hop_dong_id}
-                onChange={(e) => setEditForm((f) => ({ ...f, hop_dong_id: e.target.value }))}
-                className="select-field w-full" disabled={!editForm.khach_hang_id}>
-                <option value="">-- Chọn hợp đồng --</option>
-                {filteredHopDongList.map((hd) => (
-                  <option key={hd.id} value={hd.id}>{hd.so_hop_dong}{hd.ten_du_an ? ` - ${hd.ten_du_an}` : ''}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Nội dung</label>
-              <input type="text" value={editForm.noi_dung}
-                onChange={(e) => setEditForm((f) => ({ ...f, noi_dung: e.target.value }))}
-                className="input-field w-full" placeholder="Mô tả nội dung..." />
-            </div>
-          </div>
-
-          {/* Line items */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Chi tiết sản phẩm (từ hợp đồng)</label>
-
-            {loadingHD && (
-              <p className="text-xs text-gray-400 animate-pulse mb-2">Đang tải thông tin hợp đồng...</p>
-            )}
-
-            <div className="overflow-x-auto rounded-lg border border-gray-200">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Tên sản phẩm</th>
-                    <th className="px-2 py-2 text-center text-xs font-semibold text-gray-500 w-16">ĐV</th>
-                    <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">Đơn giá</th>
-                    <th className="px-2 py-2 text-right text-xs font-semibold text-orange-500 w-20">Đã giao khác</th>
-                    <th className="px-2 py-2 text-right text-xs font-semibold text-green-600 w-20">Còn lại</th>
-                    <th className="px-2 py-2 text-right text-xs font-semibold text-blue-600 w-24">SL giao</th>
-                    <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500">Ghi chú</th>
-                    <th className="px-2 py-2 w-8"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-50">
-                  {editForm.line_items.map((item, index) => {
-                    const hasHD = item.so_luong_hop_dong != null;
-                    const conLai = hasHD ? Math.max(0, (item.so_luong_hop_dong || 0) - (item.da_giao_khac || 0)) : null;
-                    return (
-                      <tr key={item.key} className="hover:bg-gray-50 group">
-                        <td className="px-3 py-1.5">
-                          {hasHD ? (
-                            <span className="text-sm text-gray-900">{item.ten_san_pham}</span>
-                          ) : (
-                            <input type="text" value={item.ten_san_pham}
-                              onChange={(e) => updateLineItem(index, 'ten_san_pham', e.target.value)}
-                              className="w-full px-2 py-1 text-sm border border-gray-200 rounded focus:border-blue-400 focus:outline-none"
-                              placeholder="Tên sản phẩm" />
-                          )}
-                        </td>
-                        <td className="px-2 py-1.5 text-center">
-                          {hasHD ? (
-                            <span className="text-sm text-gray-500">{item.don_vi}</span>
-                          ) : (
-                            <input type="text" value={item.don_vi}
-                              onChange={(e) => updateLineItem(index, 'don_vi', e.target.value)}
-                              className="w-full px-1 py-1 text-sm text-center border border-gray-200 rounded focus:border-blue-400 focus:outline-none"
-                              placeholder="ĐV" />
-                          )}
-                        </td>
-                        <td className="px-2 py-1.5 text-right text-sm text-gray-600 whitespace-nowrap">
-                          {item.gia_hop_dong ? formatVND(item.gia_hop_dong) : '—'}
-                        </td>
-                        <td className="px-2 py-1.5 text-right text-sm">
-                          {hasHD ? (
-                            <span className={item.da_giao_khac ? 'text-orange-500 font-medium' : 'text-gray-300'}>
-                              {formatNumber(item.da_giao_khac || 0, 2)}
-                            </span>
-                          ) : '—'}
-                        </td>
-                        <td className="px-2 py-1.5 text-right text-sm">
-                          {conLai != null ? (
-                            <span className={`font-semibold ${conLai === 0 ? 'text-gray-400' : 'text-green-600'}`}>
-                              {formatNumber(conLai, 2)}
-                            </span>
-                          ) : '—'}
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <NumInput value={item.so_luong_giao}
-                            onChange={(v) => updateLineItem(index, 'so_luong_giao', v)}
-                            className="w-full px-2 py-1 text-sm text-right border border-blue-300 bg-blue-50 text-blue-800 rounded focus:outline-none focus:border-blue-500"
-                            min={0} />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <input type="text" value={item.ghi_chu}
-                            onChange={(e) => updateLineItem(index, 'ghi_chu', e.target.value)}
-                            className="w-full px-2 py-1 text-sm border border-gray-200 rounded focus:border-blue-400 focus:outline-none"
-                            placeholder="Ghi chú..." />
-                        </td>
-                        <td className="px-2 py-1.5">
-                          {editForm.line_items.length > 1 && (
-                            <button type="button" onClick={() => removeLineItem(index)}
-                              className="p-1 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors opacity-0 group-hover:opacity-100">
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-        </div>
-      </Modal>
-
+      {/* BBBG Modal */}
       <Modal
         open={bbbgOpen}
         onOpenChange={(o) => { if (!exportingBbbg) setBbbgOpen(o); }}
@@ -878,7 +603,7 @@ export default function PhieuGiaoHangDetail() {
                 className="input-field w-full"
                 value={bbbgForm.nguoi_nhan}
                 onChange={(e) => setBbbgForm((f) => ({ ...f, nguoi_nhan: e.target.value }))}
-                placeholder="Để trống nếu ký tay"
+                placeholder="Để trống — khách tự điền"
               />
             </div>
             <div>
@@ -887,11 +612,22 @@ export default function PhieuGiaoHangDetail() {
                 className="input-field w-full"
                 value={bbbgForm.chuc_vu_nhan}
                 onChange={(e) => setBbbgForm((f) => ({ ...f, chuc_vu_nhan: e.target.value }))}
+                placeholder="Để trống — khách tự điền"
               />
             </div>
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={showDelete}
+        onOpenChange={setShowDelete}
+        title="Xóa phiếu giao hàng"
+        description={`Xóa phiếu ${phieuGiao.so_phieu}? Số lượng đã giao trên hợp đồng sẽ được tính lại.`}
+        onConfirm={handleDelete}
+        confirmText={deleting ? 'Đang xóa...' : 'Xóa'}
+        variant="danger"
+      />
     </div>
   );
 }

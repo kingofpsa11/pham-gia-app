@@ -7,9 +7,11 @@ interface ModalProps {
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  /** Extra classes for the dialog panel (e.g. max-w-4xl for wide forms). */
+  panelClassName?: string;
 }
 
-export default function Modal({ open, onOpenChange, title, children, footer }: ModalProps) {
+export default function Modal({ open, onOpenChange, title, children, footer, panelClassName }: ModalProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -36,7 +38,7 @@ export default function Modal({ open, onOpenChange, title, children, footer }: M
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div
         ref={overlayRef}
         className="absolute inset-0 bg-black/50 transition-opacity duration-200"
@@ -44,13 +46,13 @@ export default function Modal({ open, onOpenChange, title, children, footer }: M
         aria-hidden="true"
       />
       <div
-        className="relative bg-white rounded-xl shadow-xl w-full max-w-lg transform transition-all duration-200 animate-modal-in"
+        className={`relative bg-white rounded-t-2xl sm:rounded-xl shadow-xl w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col transform transition-all duration-200 animate-modal-in ${panelClassName || 'max-w-lg'}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <h2 id="modal-title" className="text-lg font-semibold text-gray-900">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-gray-200 shrink-0">
+          <h2 id="modal-title" className="text-base sm:text-lg font-semibold text-gray-900 pr-2">
             {title}
           </h2>
           <button
@@ -62,10 +64,10 @@ export default function Modal({ open, onOpenChange, title, children, footer }: M
           </button>
         </div>
 
-        <div className="px-6 py-4">{children}</div>
+        <div className="px-4 sm:px-6 py-4 overflow-y-auto min-h-0 flex-1 overscroll-contain">{children}</div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-200">
+          <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 sm:gap-3 px-4 sm:px-6 py-3 sm:py-4 border-t border-gray-200 shrink-0 safe-area-pb">
             {footer}
           </div>
         )}

@@ -30,8 +30,9 @@ export default function DataTable<T extends Record<string, unknown>>({
   }
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
-      <table className="w-full">
+    <div className="table-scroll">
+      <p className="table-scroll-hint">Vuốt ngang để xem thêm cột</p>
+      <table className="w-full min-w-[640px]">
         <thead>
           <tr>
             {columns.map((col) => (

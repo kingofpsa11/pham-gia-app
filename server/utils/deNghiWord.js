@@ -50,6 +50,19 @@ function capitalizeBangChu(s) {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+/** Viết hoa chữ cái đầu mỗi từ (vd. CÔNG TY PIDI → Công Ty Pidi). */
+function toTitleCaseVi(s) {
+  return String(s || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const lower = w.toLocaleLowerCase('vi');
+      return lower.charAt(0).toLocaleUpperCase('vi') + lower.slice(1);
+    })
+    .join(' ');
+}
+
 /**
  * @param {number} hopDongId
  * @param {'tam_ung'|'thanh_toan'} loai
@@ -86,8 +99,6 @@ export async function generateDeNghiDocx(hopDongId, loai, opts = {}) {
     [hopDongId],
   );
 
-  const cheDoVC = Number(hd.che_do_van_chuyen ?? 0);
-  const phiVC = Number(hd.phi_van_chuyen || 0);
   const calcItems = items.map((r) => ({
     so_luong: r.so_luong,
     gia_ban_thuc_te: Number(r.gia_hop_dong) || 0,
@@ -95,8 +106,7 @@ export async function generateDeNghiDocx(hopDongId, loai, opts = {}) {
   }));
   const tongTruocVAT = calcTongTruocVAT(calcItems);
   const tongVAT = calcTongVAT(calcItems);
-  const phiRieng = cheDoVC === 0 ? phiVC : 0;
-  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, phiRieng);
+  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, 0);
   const giaTriTamUng = Number(hd.gia_tri_tam_ung) || 0;
   const giaTriConLai = Math.max(0, tongThanhToan - giaTriTamUng);
 
@@ -128,7 +138,7 @@ export async function generateDeNghiDocx(hopDongId, loai, opts = {}) {
     ngay: parts.ngay,
     thang: parts.thang,
     nam: parts.nam,
-    ten_cong_ty: hd.ten_cong_ty || '',
+    ten_cong_ty: toTitleCaseVi(hd.ten_cong_ty || ''),
     ngay_hop_dong: fmtDate(hd.ngay_hop_dong),
     so_tien: fmtNum(soTien),
     so_tien_bang_chu: capitalizeBangChu(soBangChu(soTien)),
@@ -153,8 +163,12 @@ export async function generateDeNghiDocx(hopDongId, loai, opts = {}) {
     compression: 'DEFLATE',
   });
 
-  const safeHd = (hd.so_hop_dong || `HD-${hopDongId}`)
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const safeHd = String(hd.so_hop_dong || `HD-${hopDongId}`)
+    .normalize('NFC')
+    .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '') || `HD-${hopDongId}`;
   const prefix = loai === 'tam_ung' ? 'De_nghi_tam_ung' : 'De_nghi_thanh_toan';
   return { buffer, fileName: `${prefix}_${safeHd}.docx`, meta: data };
 }

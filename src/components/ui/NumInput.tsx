@@ -8,6 +8,7 @@ interface NumInputProps {
   step?: number;
   isInteger?: boolean;
   format?: 'money' | 'number';
+  disabled?: boolean;
 }
 
 function formatDisplay(value: number, format: 'money' | 'number', isInteger: boolean): string {
@@ -26,6 +27,7 @@ export default function NumInput({
   step,
   isInteger = false,
   format = 'number',
+  disabled = false,
 }: NumInputProps) {
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
@@ -73,7 +75,8 @@ export default function NumInput({
       onBlur={handleBlur}
       min={min}
       step={step}
-      className={className}
+      disabled={disabled}
+      className={`${className}${disabled ? ' opacity-60 cursor-not-allowed bg-gray-50' : ''}`}
     />
   );
 }

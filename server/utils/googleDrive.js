@@ -26,10 +26,55 @@ export function buildGoogleAuthUrl(state) {
     response_type: 'code',
     scope: SCOPES,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: 'consent select_account',
+    include_granted_scopes: 'false',
     state,
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
+}
+
+export function parseDriveScopes(scopeStr) {
+  return String(scopeStr || '').split(/[\s,]+/).filter(Boolean);
+}
+
+export function hasFullDriveScope(scopes) {
+  return (Array.isArray(scopes) ? scopes : parseDriveScopes(scopes))
+    .includes('https://www.googleapis.com/auth/drive');
+}
+
+/** Inspect granted OAuth scopes. Never log the token. */
+export async function inspectAccessToken(accessToken) {
+  if (!accessToken) return null;
+  try {
+    const resp = await fetch(
+      `https://www.googleapis.com/oauth2/v3/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { scopes: [], hasFullDrive: false, error: data.error || `HTTP ${resp.status}` };
+    const scopes = parseDriveScopes(data.scope);
+    return {
+      scopes,
+      hasFullDrive: hasFullDriveScope(scopes),
+      hasDriveFile: scopes.includes('https://www.googleapis.com/auth/drive.file'),
+      email: data.email || '',
+    };
+  } catch (err) {
+    return { scopes: [], hasFullDrive: false, error: err.message };
+  }
+}
+
+export async function revokeGoogleToken(token) {
+  const value = String(token || '').trim();
+  if (!value) return;
+  try {
+    await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: value }),
+    });
+  } catch {
+    // ignore — local token row is still deleted
+  }
 }
 
 async function exchangeCodeForTokens(code, redirectUri = googleRedirectUri()) {
@@ -58,9 +103,42 @@ async function refreshGoogleToken(refreshToken) {
       grant_type: 'refresh_token',
     }),
   });
-  const data = await resp.json();
-  if (!data.access_token) return null;
+  const data = await resp.json().catch(() => ({}));
+  if (!data.access_token) {
+    console.warn('Google token refresh failed:', data.error || resp.status, data.error_description || '');
+    return null;
+  }
   return data;
+}
+
+function parseTokenExpiry(value) {
+  if (!value) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
+  const s = String(value).trim();
+  if (!s) return null;
+  const naive = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (naive && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) {
+    const parsed = new Date(`${naive[1]}T${naive[2]}Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function isInvalidDriveAuth(err) {
+  const status = Number(err?.status) || 0;
+  const msg = String(err?.message || err || '');
+  return status === 401
+    || /invalid authentication|invalid credentials|unauthenticated|invalid token|authError/i.test(msg);
+}
+
+export function driveAuthExpiredMessage() {
+  return 'Phiên Google Drive đã hết hạn. Vào Cài đặt → Google Drive, ngắt kết nối rồi kết nối lại.';
+}
+
+function expirySqlFromSeconds(expiresIn) {
+  const expiry = new Date(Date.now() + (Number(expiresIn) || 3600) * 1000);
+  return expiry.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 async function fetchGoogleEmail(accessToken) {
@@ -105,51 +183,57 @@ export async function getDriveTokenRow(userId) {
 }
 
 export async function deleteDriveTokens(userId) {
+  const row = await getDriveTokenRow(userId);
+  await revokeGoogleToken(row?.refresh_token || row?.access_token);
   await query('DELETE FROM google_drive_tokens WHERE user_id = ?', [userId]);
 }
 
-export async function getValidAccessToken(userId) {
+export async function getValidAccessToken(userId, { forceRefresh = false } = {}) {
   const row = await getDriveTokenRow(userId);
-  if (!row?.access_token) return null;
+  if (!row?.access_token && !row?.refresh_token) return null;
 
-  let accessToken = row.access_token;
-  const expiry = row.token_expiry ? new Date(row.token_expiry) : null;
-  const needsRefresh = !expiry || expiry.getTime() - Date.now() < 60_000;
+  let accessToken = row.access_token || '';
+  const expiry = parseTokenExpiry(row.token_expiry);
+  const expired = !expiry || expiry.getTime() - Date.now() < 60_000;
+  const needsRefresh = forceRefresh || expired;
 
   if (needsRefresh && row.refresh_token) {
     const refreshed = await refreshGoogleToken(row.refresh_token);
     if (refreshed?.access_token) {
       accessToken = refreshed.access_token;
-      const newExpiry = new Date(Date.now() + (refreshed.expires_in || 3600) * 1000);
-      const expirySql = newExpiry.toISOString().slice(0, 19).replace('T', ' ');
       await query(
         `UPDATE google_drive_tokens
          SET access_token = ?, token_expiry = ?, updated_at = CURRENT_TIMESTAMP
          WHERE user_id = ?`,
-        [accessToken, expirySql, userId],
+        [accessToken, expirySqlFromSeconds(refreshed.expires_in), userId],
       );
+      return accessToken;
     }
+    if (forceRefresh || expired) return null;
   }
 
+  if (!accessToken || (expired && !row.refresh_token)) return null;
   return accessToken;
 }
 
-export async function uploadBufferToDrive(accessToken, fileName, buffer) {
-  const metadata = {
-    name: fileName,
-    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  };
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+export async function uploadBufferToDriveFolder(accessToken, fileName, buffer, options = {}) {
+  const mimeType = options.mimeType || 'application/octet-stream';
+  const metadata = { name: fileName, mimeType };
+  if (options.parentId) metadata.parents = [options.parentId];
   const boundary = '-------phamgia_boundary';
   const metaJson = JSON.stringify(metadata);
   const prefix = Buffer.from(
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metaJson}\r\n--${boundary}\r\nContent-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n`,
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metaJson}\r\n--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`,
     'utf8',
   );
   const suffix = Buffer.from(`\r\n--${boundary}--`, 'utf8');
   const body = Buffer.concat([prefix, buffer, suffix]);
 
   const uploadResp = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,mimeType,webViewLink,webContentLink',
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,mimeType,webViewLink,webContentLink',
     {
       method: 'POST',
       headers: {
@@ -164,6 +248,9 @@ export async function uploadBufferToDrive(accessToken, fileName, buffer) {
   if (!uploadResp.ok) {
     const errText = await uploadResp.text().catch(() => '');
     console.error('Drive upload failed:', uploadResp.status, errText);
+    const err = new Error(errText || `Drive HTTP ${uploadResp.status}`);
+    err.status = uploadResp.status;
+    if (uploadResp.status === 401) throw err;
     return null;
   }
 
@@ -172,6 +259,24 @@ export async function uploadBufferToDrive(accessToken, fileName, buffer) {
     console.warn('Drive converted xlsx to Google Sheets:', data.id);
   }
   return data;
+}
+
+export async function uploadBufferToDrive(accessToken, fileName, buffer) {
+  return uploadBufferToDriveFolder(accessToken, fileName, buffer, { mimeType: XLSX_MIME });
+}
+
+export async function uploadDocxToDriveFolder(accessToken, fileName, buffer, parentId) {
+  return uploadBufferToDriveFolder(accessToken, fileName, buffer, {
+    mimeType: DOCX_MIME,
+    parentId,
+  });
+}
+
+export async function uploadXlsxToDriveFolder(accessToken, fileName, buffer, parentId) {
+  return uploadBufferToDriveFolder(accessToken, fileName, buffer, {
+    mimeType: XLSX_MIME,
+    parentId,
+  });
 }
 
 export async function completeOAuth(code, redirectUri) {
@@ -217,14 +322,7 @@ function driveEscape(value) {
   return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-export async function driveApi(accessToken, path, { method = 'GET', query: qs, body, apiVersion = 'v3' } = {}) {
-  const version = apiVersion === 'v2' ? 'v2' : 'v3';
-  const url = new URL(`https://www.googleapis.com/drive/${version}/${path.replace(/^\//, '')}`);
-  if (qs) {
-    for (const [k, v] of Object.entries(qs)) {
-      if (v != null && v !== '') url.searchParams.set(k, String(v));
-    }
-  }
+async function driveFetch(accessToken, url, { method = 'GET', body } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   let resp;
@@ -265,6 +363,65 @@ export async function driveApi(accessToken, path, { method = 'GET', query: qs, b
   return data;
 }
 
+function withDriveQuery(base, path, qs) {
+  const url = new URL(`${base}${String(path || '').replace(/^\//, '')}`);
+  if (qs) {
+    for (const [k, v] of Object.entries(qs)) {
+      if (v != null && v !== '') url.searchParams.set(k, String(v));
+    }
+  }
+  return url;
+}
+
+export async function driveApi(accessToken, path, { method = 'GET', query: qs, body } = {}) {
+  return driveFetch(accessToken, withDriveQuery('https://www.googleapis.com/drive/v3/', path, qs), { method, body });
+}
+
+async function driveApiV2(accessToken, path, { method = 'GET', query: qs, body } = {}) {
+  return driveFetch(accessToken, withDriveQuery('https://www.googleapis.com/drive/v2/', path, qs), { method, body });
+}
+
+function mapV2File(item) {
+  if (!item?.id) return null;
+  const parents = (item.parents || [])
+    .map((p) => (typeof p === 'string' ? p : p?.id))
+    .filter(Boolean);
+  return {
+    id: item.id,
+    name: item.title || item.name,
+    mimeType: item.mimeType,
+    parents,
+    trashed: item.labels?.trashed === true || item.trashed === true,
+    createdTime: item.createdDate || item.createdTime,
+    webViewLink: item.alternateLink || item.webViewLink,
+    shortcutDetails: item.shortcutDetails,
+  };
+}
+
+/** Drive v3 files.list often ignores `q`; v2 listing still honors parent filters. */
+export async function listChildrenV2(accessToken, parentId, maxFiles = 50) {
+  const parent = parentId || 'root';
+  const items = [];
+  let pageToken = '';
+  const limit = Math.max(1, Number(maxFiles) || 50);
+  do {
+    const data = await driveApiV2(accessToken, 'files', {
+      qs: {
+        q: `'${driveEscape(parent)}' in parents and trashed=false`,
+        maxResults: String(Math.max(1, Math.min(100, limit - items.length))),
+        fields: 'nextPageToken,items(id,title,mimeType,parents(id),labels(trashed),createdDate,alternateLink)',
+        ...(pageToken ? { pageToken } : {}),
+      },
+    });
+    for (const raw of data.items || []) {
+      const file = mapV2File(raw);
+      if (file?.id && file.trashed !== true) items.push(file);
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken && items.length < limit);
+  return items;
+}
+
 export async function getDriveFile(accessToken, fileId, fields = 'id,name,mimeType,webViewLink,trashed,parents,createdTime,shortcutDetails') {
   if (!fileId) return null;
   try {
@@ -275,17 +432,63 @@ export async function getDriveFile(accessToken, fileId, fields = 'id,name,mimeTy
   }
 }
 
-async function listDriveFiles(accessToken, q, pageSize = 50, maxFiles = 50) {
+async function getFilesByIds(accessToken, ids) {
+  const out = [];
+  const chunkSize = 6;
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const files = await Promise.all(chunk.map((id) => getDriveFile(accessToken, id).catch(() => null)));
+    for (const file of files) {
+      if (file?.id && file.trashed !== true) out.push(file);
+    }
+  }
+  return out;
+}
+
+/**
+ * Drive v2 children.list — actual children of a folder ID.
+ * v3 files.list often ignores `q` and returns unrelated recent files.
+ */
+export async function listChildrenEndpoint(accessToken, parentId, maxFiles = 50) {
+  let parent = parentId || 'root';
+  if (parent === 'root') {
+    const root = await getDriveFile(accessToken, 'root', 'id,name');
+    if (root?.id) parent = root.id;
+  }
+  const ids = [];
+  let pageToken = '';
+  const limit = Math.max(1, Number(maxFiles) || 50);
+  do {
+    const data = await driveApiV2(accessToken, `files/${parent}/children`, {
+      qs: {
+        maxResults: String(Math.max(1, Math.min(100, limit - ids.length))),
+        fields: 'nextPageToken,items(id)',
+        ...(pageToken ? { pageToken } : {}),
+      },
+    });
+    for (const item of data.items || []) {
+      if (item?.id) ids.push(item.id);
+    }
+    pageToken = data.nextPageToken || '';
+  } while (pageToken && ids.length < limit);
+  return getFilesByIds(accessToken, ids);
+}
+
+async function listDriveFiles(accessToken, q, pageSize = 50, maxFiles = 50, extraQs = {}) {
   const files = [];
   let pageToken = '';
   const limit = Math.max(1, Number(maxFiles) || 50);
+  const { supportsAllDrives = 'true', ...rest } = extraQs;
   do {
     const data = await driveApi(accessToken, 'files', {
       qs: {
         q,
         pageSize: String(Math.max(1, Math.min(pageSize, limit - files.length))),
         fields: 'nextPageToken,files(id,name,parents,mimeType,trashed,shortcutDetails,webViewLink,createdTime)',
-        supportsAllDrives: 'true',
+        ...rest,
+        ...(supportsAllDrives && supportsAllDrives !== 'false'
+          ? { supportsAllDrives: String(supportsAllDrives) }
+          : {}),
         ...(pageToken ? { pageToken } : {}),
       },
     });
@@ -293,6 +496,34 @@ async function listDriveFiles(accessToken, q, pageSize = 50, maxFiles = 50) {
     pageToken = data.nextPageToken || '';
   } while (pageToken && files.length < limit);
   return files;
+}
+
+const MY_DRIVE_LIST_QS = {
+  corpora: 'user',
+  spaces: 'drive',
+  orderBy: 'folder,name',
+  supportsAllDrives: 'false',
+};
+
+export async function listMyDriveItems(accessToken, maxFiles = 200) {
+  try {
+    return await listDriveFiles(
+      accessToken,
+      `'root' in parents and trashed=false`,
+      100,
+      maxFiles,
+      MY_DRIVE_LIST_QS,
+    );
+  } catch (err) {
+    console.warn('listMyDriveItems fallback:', err.message || err);
+    return listDriveFiles(
+      accessToken,
+      `'root' in parents and trashed=false`,
+      100,
+      maxFiles,
+      { corpora: 'user', spaces: 'drive', supportsAllDrives: 'false' },
+    );
+  }
 }
 
 function uniqueById(files) {
@@ -356,17 +587,43 @@ export async function resolveToFolder(accessToken, fileOrId) {
 
 export async function listDirectItems(accessToken, parentId, maxFiles = 25, { strict = true } = {}) {
   const parent = parentId || 'root';
-  const files = await listDriveFiles(
-    accessToken,
-    `'${driveEscape(parent)}' in parents and trashed=false`,
-    maxFiles,
-    maxFiles,
-  );
+  const isRoot = parent === 'root';
+  const limit = isRoot ? Math.max(Number(maxFiles) || 25, 100) : maxFiles;
+
+  try {
+    const children = await listChildrenEndpoint(accessToken, parent, limit);
+    return children;
+  } catch (err) {
+    console.warn('listChildrenEndpoint:', parent, err.message || err);
+  }
+
+  let files = [];
+  try {
+    files = await listDriveFiles(
+      accessToken,
+      `'${driveEscape(parent)}' in parents and trashed=false`,
+      isRoot ? 100 : maxFiles,
+      limit,
+      isRoot ? MY_DRIVE_LIST_QS : {},
+    );
+  } catch (err) {
+    console.warn('listDirectItems v3:', err.message || err);
+  }
   const withParent = files.filter((f) => (f.parents || []).includes(parent));
-  if (withParent.length) return withParent;
-  if (!strict) return files;
-  if (!files.length || looksLikeGlobalFolderDump(files)) return [];
-  if (files.length <= 20) return files;
+  const v3Trusted = withParent.length
+    ? withParent
+    : (!looksLikeGlobalFolderDump(files) && files.length && files.length <= 25 ? files : []);
+  if (v3Trusted.length) return v3Trusted;
+
+  try {
+    const v2 = await listChildrenV2(accessToken, parent, limit);
+    if (v2.length && !looksLikeGlobalFolderDump(v2)) return v2;
+    if (v2.length) return v2;
+  } catch (err) {
+    console.warn('listChildrenV2:', err.message || err);
+  }
+
+  if (!strict && files.length && !looksLikeGlobalFolderDump(files)) return files;
   return [];
 }
 
@@ -374,27 +631,26 @@ export async function findFoldersByNames(accessToken, names) {
   const wanted = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))];
   if (!wanted.length) return [];
   const matches = [];
+  const queries = [];
   for (const name of wanted) {
-    let files = await listDriveFiles(
-      accessToken,
-      `name='${driveEscape(name)}' and trashed=false`,
-      50,
-      50,
-    );
-    if (!files.some((f) => wanted.some((n) => driveNamesEqual(f.name, n)))) {
-      files = await listDriveFiles(
-        accessToken,
-        `name contains '${driveEscape(name)}' and trashed=false`,
-        50,
-        50,
-      );
-    }
-    for (const f of files) {
-      if (!wanted.some((n) => driveNamesEqual(f.name, n))) continue;
+    const escaped = driveEscape(name);
+    queries.push(`name='${escaped}' and trashed=false`);
+    queries.push(`name='${escaped}' and mimeType='${FOLDER_MIME}' and trashed=false`);
+    queries.push(`name contains '${escaped}' and trashed=false`);
+  }
+  for (const q of queries) {
+    const files = await listDriveFiles(accessToken, q, 50, 50, {
+      corpora: 'user',
+      spaces: 'drive',
+    });
+    const hit = files.filter((f) => wanted.some((n) => driveNamesEqual(f.name, n)));
+    if (!hit.length) continue;
+    for (const f of hit) {
       const resolved = await resolveToFolder(accessToken, f.id || f);
       if (resolved) matches.push(resolved);
       else if (f.id) matches.push(f);
     }
+    if (matches.length) break;
   }
   return uniqueById(matches);
 }
@@ -405,18 +661,8 @@ export async function findFolderByNames(accessToken, names) {
 }
 
 export async function listChildFolders(accessToken, parentId) {
-  const parent = parentId || 'root';
-  const files = await searchDriveFolders(
-    accessToken,
-    `'${driveEscape(parent)}' in parents and mimeType='${FOLDER_MIME}' and trashed=false`,
-    50,
-    50,
-  );
-  const withParent = files.filter((f) => (f.parents || []).includes(parent));
-  if (withParent.length) return withParent;
-  if (!files.length || looksLikeGlobalFolderDump(files)) return [];
-  if (queryLooksHonored(files)) return files;
-  return [];
+  const items = await listDirectItems(accessToken, parentId, 80);
+  return items.filter((f) => isDriveFolder(f));
 }
 
 function foldersNamed(files, want) {
@@ -445,15 +691,14 @@ export async function moveToParent(accessToken, fileId, parentId) {
   if (!fileId || !parentId || parentId === 'root') {
     return getDriveFile(accessToken, fileId);
   }
+  const current = await getDriveFile(accessToken, fileId);
+  const prev = (current?.parents || []).filter((p) => p !== parentId);
   try {
-    const current = await getDriveFile(accessToken, fileId, 'id,name,mimeType,parents,webViewLink,trashed');
-    const oldParents = current?.parents || [];
-    const removeParents = oldParents.filter((p) => p !== parentId);
     return await driveApi(accessToken, `files/${fileId}`, {
       method: 'PATCH',
       qs: {
         addParents: parentId,
-        ...(removeParents.length ? { removeParents: removeParents.join(',') } : {}),
+        ...(prev.length ? { removeParents: prev.join(',') } : {}),
         supportsAllDrives: 'true',
         fields: 'id,name,mimeType,parents,webViewLink,trashed,createdTime',
       },
@@ -468,6 +713,10 @@ export async function findChildFolder(accessToken, parentId, name) {
   const want = String(name || '').trim();
   if (!want || !parentId) return null;
 
+  const direct = await listDirectItems(accessToken, parentId, 50);
+  const local = foldersNamed(direct, want);
+  if (local.length) return sortOldestFirst(local)[0];
+
   const queried = await listDriveFiles(
     accessToken,
     `'${driveEscape(parentId)}' in parents and name='${driveEscape(want)}' and mimeType='${FOLDER_MIME}' and trashed=false`,
@@ -478,11 +727,6 @@ export async function findChildFolder(accessToken, parentId, name) {
   const underParent = named.filter((f) => (f.parents || []).includes(parentId));
   if (underParent.length) return sortOldestFirst(underParent)[0];
   if (named.length && queryLooksHonored(queried, want)) return sortOldestFirst(named)[0];
-
-  if (/^\d{4}$/.test(want)) {
-    const all = await findAllFoldersNamed(accessToken, want, 100);
-    if (all.length) return sortOldestFirst(all)[0];
-  }
   return null;
 }
 
@@ -506,8 +750,14 @@ export async function createDriveFolder(accessToken, name, parentId) {
     err.status = 500;
     throw err;
   }
-  if (!parent) return created;
-  return enforceFolderParent(accessToken, created, parent);
+  if (parent && parent !== 'root') {
+    const parents = created.parents || [];
+    if (!parents.length || !parents.includes(parent)) {
+      const moved = await moveToParent(accessToken, created.id, parent);
+      if (isDriveFolder(moved)) return moved;
+    }
+  }
+  return created;
 }
 
 /** Chia sẻ folder cho email khác (Drive 404 nếu mở bằng tài khoản không có quyền). */
@@ -565,101 +815,85 @@ export async function ensureChildFolder(accessToken, parentId, name, { fallbackR
   if (isDriveFolder(existing) && driveNamesEqual(existing.name, name)) {
     return { ...existing, created: false };
   }
-  if (/^\d{4}$/.test(String(name || '').trim())) {
-    const named = await findAllFoldersNamed(accessToken, name, 50);
-    if (named.length) {
-      const under = named.filter((f) => (f.parents || []).includes(parent));
-      const pick = (under[0] || sortOldestFirst(named)[0]);
-      if (pick) return { ...pick, created: false };
-    }
-  }
   const created = await createDriveFolder(accessToken, name, parent);
   return { ...created, created: true };
 }
 
-function fromV2File(file) {
-  if (!file?.id) return file;
-  const parents = Array.isArray(file.parents)
-    ? file.parents.map((p) => (typeof p === 'string' ? p : p?.id)).filter(Boolean)
-    : [];
-  return {
-    ...file,
-    name: file.name || file.title,
-    webViewLink: file.webViewLink || file.alternateLink,
-    parents: parents.length ? parents : file.parents,
-  };
-}
-
-export async function listChildIdsV2(accessToken, folderId) {
-  if (!folderId) return [];
-  const data = await driveApi(accessToken, `files/${folderId}/children`, {
-    apiVersion: 'v2',
-    qs: { maxResults: '200' },
+/** Sao chép một file Drive sang thư mục đích (không đệ quy). */
+export async function copyDriveFile(accessToken, fileId, { name, parents } = {}) {
+  return driveApi(accessToken, `files/${fileId}/copy`, {
+    method: 'POST',
+    qs: {
+      fields: 'id,name,mimeType,parents,webViewLink',
+      supportsAllDrives: 'true',
+    },
+    body: {
+      ...(name ? { name } : {}),
+      ...(parents?.length ? { parents } : {}),
+    },
   });
-  return [...new Set((data?.items || []).map((item) => item?.id).filter(Boolean))];
 }
 
-export async function listChildrenV2(accessToken, folderId) {
-  const ids = await listChildIdsV2(accessToken, folderId);
-  const out = [];
-  for (const id of ids) {
-    const file = await getDriveFile(accessToken, id);
-    if (file && file.trashed !== true) out.push(fromV2File(file));
+/**
+ * Sao chép toàn bộ nội dung thư mục nguồn → đích (file + thư mục con).
+ * Thư mục cùng tên được gộp; file cùng tên trong cùng cấp được bỏ qua.
+ */
+export async function copyDriveFolderContents(
+  accessToken,
+  sourceFolderId,
+  destFolderId,
+  { depth = 0, maxDepth = 8 } = {},
+) {
+  if (!sourceFolderId || !destFolderId || sourceFolderId === destFolderId) {
+    return { copied: 0, folders: 0 };
   }
-  return out;
-}
+  if (depth > maxDepth) return { copied: 0, folders: 0 };
 
-export async function insertChildV2(accessToken, parentId, childId) {
-  if (!parentId || !childId) return false;
-  try {
-    await driveApi(accessToken, `files/${parentId}/children`, {
-      method: 'POST',
-      apiVersion: 'v2',
-      body: { id: childId },
-    });
-    return true;
-  } catch (err) {
-    const msg = String(err?.message || '');
-    if (err?.status === 409 || /already/i.test(msg)) return true;
-    console.warn('insertChildV2:', err.message || err);
-    return false;
-  }
-}
+  const items = await listDirectItems(accessToken, sourceFolderId, 200);
+  const destItems = await listDirectItems(accessToken, destFolderId, 200);
+  const destNameKeys = new Set(
+    (destItems || [])
+      .filter((f) => !isDriveFolder(f))
+      .map((f) => String(f.name || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
 
-export async function enforceFolderParent(accessToken, folder, parentId) {
-  if (!folder?.id || !parentId) return folder;
-  await insertChildV2(accessToken, parentId, folder.id);
-  const moved = await moveToParent(accessToken, folder.id, parentId);
-  return isDriveFolder(moved) ? moved : folder;
-}
+  let copied = 0;
+  let folders = 0;
 
-export async function createChildFolder(accessToken, name, parentId) {
-  const parentFile = parentId && parentId !== 'root'
-    ? await resolveToFolder(accessToken, parentId)
-    : null;
-  const parent = parentFile?.id || parentId || undefined;
+  for (const item of items || []) {
+    if (!item?.id) continue;
+    if (isDriveFolder(item)) {
+      try {
+        const child = await ensureChildFolder(accessToken, destFolderId, item.name, {
+          fallbackRoot: false,
+        });
+        folders += 1;
+        const nested = await copyDriveFolderContents(accessToken, item.id, child.id, {
+          depth: depth + 1,
+          maxDepth,
+        });
+        copied += nested.copied;
+        folders += nested.folders;
+      } catch (err) {
+        console.warn('copyDriveFolderContents folder:', item.name, err.message || err);
+      }
+      continue;
+    }
 
-  let created = null;
-  try {
-    const raw = await driveApi(accessToken, 'files', {
-      method: 'POST',
-      apiVersion: 'v2',
-      qs: { supportsAllDrives: 'true' },
-      body: {
-        title: name,
-        mimeType: FOLDER_MIME,
-        parents: parent ? [{ id: parent }] : undefined,
-      },
-    });
-    created = fromV2File(raw);
-    if (created && !created.mimeType) created.mimeType = FOLDER_MIME;
-  } catch (err) {
-    console.warn('createChildFolder v2:', err.message || err);
+    const key = String(item.name || '').trim().toLowerCase();
+    if (key && destNameKeys.has(key)) continue;
+    try {
+      await copyDriveFile(accessToken, item.id, {
+        name: item.name,
+        parents: [destFolderId],
+      });
+      copied += 1;
+      if (key) destNameKeys.add(key);
+    } catch (err) {
+      console.warn('copyDriveFile failed:', item.name, err.message || err);
+    }
   }
 
-  if (!isDriveFolder(created)) {
-    created = await createDriveFolder(accessToken, name, parent);
-  }
-  if (!isDriveFolder(created) || !parent) return created;
-  return enforceFolderParent(accessToken, created, parent);
+  return { copied, folders };
 }

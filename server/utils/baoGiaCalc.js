@@ -31,7 +31,7 @@ export function applyVanChuyenToChiTiet(items, cheDoVanChuyen, phiVanChuyen) {
 
     return {
       ...r,
-      chi_phi_van_chuyen_phan_bo: Number(r.chi_phi_van_chuyen_phan_bo) || 0,
+      chi_phi_van_chuyen_phan_bo: 0,
       gia_ban_thuc_te: giaChua,
     };
   });
@@ -69,14 +69,12 @@ export function calcTongThanhToanBaoGia(chiTiet, cheDoVanChuyen, phiVanChuyen) {
   }));
   const tongTruocVAT = calcTongTruocVAT(calcItems);
   const tongVAT = calcTongVAT(calcItems);
-  const phiRieng = cheDo === 0 ? phi : 0;
-  return calcTongThanhToan(tongTruocVAT, tongVAT, phiRieng);
+  // Mode 0 = không VC, 1 = đã phân bổ vào đơn giá, 2 = hỗ trợ — không cộng phí VC riêng.
+  return calcTongThanhToan(tongTruocVAT, tongVAT, 0);
 }
 
-/** Tổng thanh toán HĐ: tiền hàng theo giá HĐ + VAT + phí VC (chế độ riêng). */
-export function calcTongThanhToanHopDong(chiTiet, cheDoVanChuyen, phiVanChuyen) {
-  const cheDo = Number(cheDoVanChuyen ?? 0);
-  const phi = Number(phiVanChuyen) || 0;
+/** Tổng thanh toán HĐ: tiền hàng theo giá HĐ + VAT (không cộng phí VC riêng). */
+export function calcTongThanhToanHopDong(chiTiet, _cheDoVanChuyen, _phiVanChuyen) {
   const calcItems = (chiTiet || []).map((r) => ({
     so_luong: r.so_luong,
     gia_ban_thuc_te: Number(r.gia_hop_dong) || 0,
@@ -84,6 +82,5 @@ export function calcTongThanhToanHopDong(chiTiet, cheDoVanChuyen, phiVanChuyen) 
   }));
   const tongTruocVAT = calcTongTruocVAT(calcItems);
   const tongVAT = calcTongVAT(calcItems);
-  const phiRieng = cheDo === 0 ? phi : 0;
-  return calcTongThanhToan(tongTruocVAT, tongVAT, phiRieng);
+  return calcTongThanhToan(tongTruocVAT, tongVAT, 0);
 }

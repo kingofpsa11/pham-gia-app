@@ -1,9 +1,14 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { hopDongApi, khachHangApi, baoGiaApi } from '../../lib/api';
+import { useState, useEffect, useRef, useCallback, useMemo, type DragEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { hopDongApi, khachHangApi, baoGiaApi, nhaCungCapApi, vatTuApi } from '../../lib/api';
+import { apiFetch } from '../../lib/apiFetch';
+import { foldSearchText, textMatchesQuery } from '../../lib/searchText';
 import { useToastStore } from '../../store/toast';
 import {
   formatVND,
   generateSoHopDong,
+  applyNextSoHopDong,
+  parseSttTuSoHopDong,
   calcGiaBanGoiY,
   calcThanhTienBan,
   calcVAT,
@@ -26,24 +31,30 @@ import {
   buildTenFolderHopDong,
   driveFolderUrl,
 } from '../../lib/utils';
-import { Save, Plus, Trash2, ClipboardList, ClipboardPaste, FileSpreadsheet, RefreshCw, Search, X, ExternalLink } from 'lucide-react';
+import { Save, ClipboardList, ClipboardPaste, FileSpreadsheet, RefreshCw, Search, X, ExternalLink, Layers, Trash2, Plus } from 'lucide-react';
 import ChiTietSttCell from '../../components/shared/ChiTietSttCell';
+import ChiTietRowActions from '../../components/shared/ChiTietRowActions';
 import LoiNhuanGopSummary from '../../components/shared/LoiNhuanGopSummary';
 import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
+import VatTuFilterField from '../../components/shared/VatTuFilterField';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
+import Modal from '../../components/ui/Modal';
 import {
   EntityFormMetaSection,
   EntityFormMetaRow,
   EntityFormField,
 } from '../../components/shared/EntityFormMeta';
-import type { KhachHang, HopDong, HopDongChiTiet, BaoGia } from '../../types';
+import type { KhachHang, HopDong, HopDongChiTiet, HopDongChiTietThanhPhan, BaoGia, NhaCungCap, VatTu } from '../../types';
+import { reorderChiTietByTempId } from '../../lib/chiTietReorder';
 
 interface ChiTietRow extends HopDongChiTiet {
   tempId: string;
   isNew: boolean;
   deleted?: boolean;
   gia_ban_chua_van_chuyen?: number;
+  thanh_phan?: HopDongChiTietThanhPhan[];
+  showBom?: boolean;
 }
 
 interface HopDongFormProps {
@@ -68,10 +79,19 @@ const toChiTietRow = (ct: HopDongChiTiet): ChiTietRow => {
   const giaChua = Number((ct as ChiTietRow).gia_ban_chua_van_chuyen) || Number(ct.gia_ban_thuc_te) || 0;
   return {
     ...ct,
+    vat_tu_id: ct.vat_tu_id ? Number(ct.vat_tu_id) : null,
+    ma_vat_tu: ct.ma_vat_tu || null,
+    ten_theo_vat_tu: ct.ten_theo_vat_tu || '',
     gia_ban_chua_van_chuyen: giaChua,
     gia_ban_thuc_te: giaChua,
     tempId: ct.id ? `existing-${ct.id}` : crypto.randomUUID(),
     isNew: !ct.id,
+    thanh_phan: (ct.thanh_phan || []).map((tp) => ({
+      ...tp,
+      vat_tu_id: Number(tp.vat_tu_id),
+      so_luong_dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
+    })),
+    showBom: false,
   };
 };
 
@@ -86,6 +106,9 @@ function buildChiTietRowFromBaoGia(ct: any): ChiTietRow {
     tempId: crypto.randomUUID(),
     isNew: true,
     ten_san_pham: ct.ten_san_pham || '',
+    vat_tu_id: ct.vat_tu_id ? Number(ct.vat_tu_id) : null,
+    ma_vat_tu: ct.ma_vat_tu || null,
+    ten_theo_vat_tu: ct.ten_theo_vat_tu || ct.ten_san_pham || '',
     don_vi: ct.don_vi || '',
     so_luong: soLuong,
     don_gia_von: gv,
@@ -95,6 +118,9 @@ function buildChiTietRowFromBaoGia(ct: any): ChiTietRow {
     thue_suat: Number(ct.thue_suat) || 10,
     chenh_lech_phan_tram: 0,
     gia_hop_dong: giaBanBg,
+    nha_cung_cap_id: null,
+    thanh_phan: [],
+    showBom: false,
   };
 }
 
@@ -129,27 +155,6 @@ function mapRowsKeepGiaHdSyncChenh(
   });
 }
 
-/** Tính lại giá HĐ từ CL% + giá bán. `onlyTempId` = chỉ dòng đó; dòng khác giữ giá HĐ. */
-function mapRowsRecalcGiaHd(
-  rows: ChiTietRow[],
-  cheDo: number,
-  phi: number,
-  onlyTempId?: string
-): ChiTietRow[] {
-  const active = rows.filter((r) => !r.deleted);
-  return rows.map((row) => {
-    if (row.deleted) return row;
-    const giaBanCoVc = getGiaBanCoVcForRow(row, active, cheDo, phi);
-    if (onlyTempId && row.tempId !== onlyTempId) {
-      return { ...row, chenh_lech_phan_tram: chenhFromGiaHd(giaHdHienThi(row), giaBanCoVc) };
-    }
-    return {
-      ...row,
-      gia_hop_dong: giaHopDongFromBanVaChenh(giaBanCoVc, Number(row.chenh_lech_phan_tram) || 0),
-    };
-  });
-}
-
 function rowsForVanChuyen(rows: ChiTietRow[]): ChiTietRow[] {
   return rows.map((r) => ({
     ...r,
@@ -167,36 +172,6 @@ function getGiaBanCoVcForRow(
     (x) => x.tempId === row.tempId
   );
   return vcRow?.gia_ban_thuc_te ?? (Number(row.gia_ban_chua_van_chuyen) || 0);
-}
-
-/** Từ giá bán đã gồm VC (chế độ phân bổ) suy ra giá chưa VC. */
-function giaChuaTuGiaBanCoVc(
-  targetBanCoVc: number,
-  row: ChiTietRow,
-  activeRows: ChiTietRow[],
-  cheDo: number,
-  phi: number
-): number {
-  const target = roundGia1K(Math.max(0, Number(targetBanCoVc) || 0));
-  if (cheDo !== 1 || phi <= 0) return target;
-
-  let giaChua = target;
-  for (let i = 0; i < 5; i++) {
-    const rows = activeRows.map((r) => {
-      const base =
-        r.tempId === row.tempId
-          ? giaChua
-          : Number(r.gia_ban_chua_van_chuyen ?? r.gia_ban_thuc_te) || 0;
-      return { ...r, gia_ban_chua_van_chuyen: base, gia_ban_thuc_te: base };
-    });
-    const vcRow = applyVanChuyenToChiTiet(rows, cheDo, phi).find((x) => x.tempId === row.tempId);
-    if (!vcRow) break;
-    const vcDon = Number(vcRow.chi_phi_van_chuyen_phan_bo) || 0;
-    const next = roundGia1K(Math.max(0, target - vcDon));
-    if (next === giaChua) break;
-    giaChua = next;
-  }
-  return giaChua;
 }
 
 function getGiaBanChoTinhLai(
@@ -236,6 +211,8 @@ const emptyChiTiet = (): ChiTietRow => ({
   tempId: crypto.randomUUID(),
   isNew: true,
   ten_san_pham: '',
+  vat_tu_id: null,
+  ten_theo_vat_tu: '',
   don_vi: '',
   so_luong: 1,
   don_gia_von: 0,
@@ -245,9 +222,125 @@ const emptyChiTiet = (): ChiTietRow => ({
   thue_suat: 10,
   chenh_lech_phan_tram: 0,
   gia_hop_dong: 0,
+  nha_cung_cap_id: null,
+  thanh_phan: [],
+  showBom: false,
 });
 
-const inputCls = 'w-full px-2 py-1 text-sm border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
+const inputCls = 'w-full px-1 py-0.5 text-[13px] border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
+
+
+function NhaCungCapPicker({
+  valueId,
+  valueName,
+  options,
+  onPick,
+}: {
+  valueId?: number | null;
+  valueName?: string | null;
+  options: NhaCungCap[];
+  onPick: (id: number | null, name: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState(valueName || '');
+  const [box, setBox] = useState<{ top: number; left: number; width: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const dropRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) setQuery(valueName || '');
+  }, [valueName, valueId, open]);
+
+  function place() {
+    const el = inputRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setBox({ top: r.bottom + 4, left: r.left, width: Math.max(r.width, 240) });
+  }
+
+  const matches = useMemo(() => {
+    const q = query.trim();
+    const selected = foldSearchText(valueName || '');
+    const list = !q || foldSearchText(q) === selected
+      ? options
+      : options.filter((ncc) => textMatchesQuery(ncc.ten_nha_cung_cap || '', q));
+    return list.slice(0, 40);
+  }, [options, query, valueName]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDoc(e: MouseEvent) {
+      const t = e.target as Node;
+      if (inputRef.current?.contains(t) || dropRef.current?.contains(t)) return;
+      setOpen(false);
+    }
+    function onMove() { place(); }
+    document.addEventListener('mousedown', onDoc);
+    window.addEventListener('scroll', onMove, true);
+    window.addEventListener('resize', onMove);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      window.removeEventListener('scroll', onMove, true);
+      window.removeEventListener('resize', onMove);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative">
+      <Search className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
+      <input
+        ref={inputRef}
+        type="text"
+        value={open ? query : (valueName || '')}
+        placeholder="Tìm NCC..."
+        onFocus={() => { setQuery(valueName || ''); setOpen(true); place(); }}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+          place();
+          if (!e.target.value.trim()) onPick(null, null);
+        }}
+        className={`${inputCls} pl-5 pr-5 text-xs ${valueId ? 'bg-white' : ''}`}
+      />
+      {(open ? query : valueName) && (
+        <button
+          type="button"
+          className="absolute right-1 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => { onPick(null, null); setQuery(''); setOpen(true); place(); inputRef.current?.focus(); }}
+        >
+          <X className="w-3 h-3" />
+        </button>
+      )}
+      {open && box && createPortal(
+        <div
+          ref={dropRef}
+          className="fixed z-[80] bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto"
+          style={{ top: box.top, left: box.left, width: box.width }}
+        >
+          {matches.length === 0 ? (
+            <div className="px-3 py-2 text-xs text-gray-400">Không thấy nhà cung cấp</div>
+          ) : matches.map((ncc) => (
+            <button
+              key={ncc.id}
+              type="button"
+              className="w-full text-left px-3 py-1.5 text-xs hover:bg-blue-50 text-gray-800"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onPick(ncc.id, ncc.ten_nha_cung_cap);
+                setQuery(ncc.ten_nha_cung_cap);
+                setOpen(false);
+              }}
+            >
+              {ncc.ten_nha_cung_cap}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
 
 export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, onSaved, onCancel }: HopDongFormProps) {
   const addToast = useToastStore((s) => s.addToast);
@@ -274,6 +367,12 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   const skipTamUngRecalcRef = useRef(false);
   /** Bỏ qua 1 lần tính lại giá HĐ khi load form (giữ đơn giá đã lưu). */
   const skipGiaHdFromVcRef = useRef(false);
+  /** Chế độ/phí VC lần trước — dùng để cộng/trừ VC vào giá HĐ khi đổi. */
+  const prevVcRef = useRef<{ cheDo: number; phi: number; ready: boolean }>({
+    cheDo: 0,
+    phi: 0,
+    ready: false,
+  });
 
   // KH search dropdown
   const [khSearch, setKhSearch] = useState('');
@@ -288,12 +387,34 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   const [excelText, setExcelText] = useState('');
   const excelTextareaRef = useRef<HTMLTextAreaElement>(null);
   const phiVCNum = Number(phiVanChuyen) || 0;
+  const [dragTempId, setDragTempId] = useState<string | null>(null);
+  const [dragOverTempId, setDragOverTempId] = useState<string | null>(null);
+  const [nhaCungCapList, setNhaCungCapList] = useState<NhaCungCap[]>([]);
+  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+  /** VT còn tồn hoặc còn SL HĐ mua chưa xuất HĐ — chọn BOM */
+  /** Modal BOM theo dòng sản phẩm — chỉnh trên bản nháp, Lưu mới ghi vào HĐ */
+  const [bomModalTempId, setBomModalTempId] = useState<string | null>(null);
+  const [bomDraft, setBomDraft] = useState<HopDongChiTietThanhPhan[]>([]);
 
   // Inherit from bao gia modal
   const [showInheritModal, setShowInheritModal] = useState(false);
   const [inheritKhachHangFilter, setInheritKhachHangFilter] = useState('');
   const [inheritBaoGiaList, setInheritBaoGiaList] = useState<(BaoGia & { ten_cong_ty?: string })[]>([]);
   const [inheritLoading, setInheritLoading] = useState(false);
+
+  useEffect(() => {
+    nhaCungCapApi.list({ limit: 1000 })
+      .then(({ data }) => {
+        const list = ((data as NhaCungCap[]) || []).slice().sort((a, b) =>
+          (a.ten_nha_cung_cap || '').localeCompare(b.ten_nha_cung_cap || '', 'vi'),
+        );
+        setNhaCungCapList(list);
+      })
+      .catch(() => setNhaCungCapList([]));
+    vatTuApi.list({ limit: 5000 })
+      .then(({ data }) => setVatTuList((data as VatTu[]) || []))
+      .catch(() => setVatTuList([]));
+  }, []);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -335,6 +456,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       setKhachHangName(fromBaoGia.ten_cong_ty);
       setKhSearch(fromBaoGia.ten_cong_ty);
       setTenDuAn(fromBaoGia.ten_du_an);
+      skipGiaHdFromVcRef.current = true;
       setCheDoVanChuyen(fromBaoGia.che_do_van_chuyen);
       setPhiVanChuyen(Number(fromBaoGia.phi_van_chuyen) || 0);
       const rows: ChiTietRow[] = (fromBaoGia.chi_tiet || []).map(buildChiTietRowFromBaoGia);
@@ -348,15 +470,20 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
     if (mode !== 'create' || !isValidVNDate(ngayHopDong)) return;
     const nam = namTuNgay(ngayHopDong);
     const current = soHopDongRef.current.trim();
-    const stillAuto = !current || /^\d+\/H[ĐD]MB\/\d{4}\/PG-?$/.test(current);
+    // Vẫn tự lấy STT tiếp theo khi đã sửa đuôi (PIDI, dự án...); chỉ bỏ qua nếu không có số đầu.
+    const stillAuto = !current || parseSttTuSoHopDong(current) != null;
     if (!stillAuto) return;
     let cancelled = false;
     hopDongApi.soTiepTheo(nam)
       .then((res) => {
-        if (!cancelled) setSoHopDong(res.data?.so || generateSoHopDong(nam));
+        if (cancelled) return;
+        const nextSo = res.data?.so || generateSoHopDong(nam);
+        setSoHopDong(applyNextSoHopDong(current, nextSo, nam));
       })
       .catch(() => {
-        if (!cancelled) setSoHopDong(generateSoHopDong(nam));
+        if (!cancelled) {
+          setSoHopDong(applyNextSoHopDong(current, generateSoHopDong(nam), nam));
+        }
       });
     return () => { cancelled = true; };
   }, [mode, ngayHopDong]);
@@ -372,10 +499,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   }, [tenFolderGoiY, idFolder]);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    fetch('/api/google-drive/status', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
+    apiFetch('/api/google-drive/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.connected && data.google_email) setDriveEmail(data.google_email);
@@ -441,8 +565,16 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       const rows: ChiTietRow[] = (bgFull.chi_tiet || []).map(buildChiTietRowFromBaoGia);
 
       if (rows.length > 0) {
-        setChiTiet(rows);
-        // Pre-fill customer from bao gia
+        setChiTiet((prev) => {
+          const hadItems = prev.some((r) => !r.deleted && !isChiTietRowTrong(r.ten_san_pham));
+          // Giữ dòng hiện có, bỏ dòng trống; thêm sản phẩm từ báo giá (không thay mới)
+          const kept = prev.filter((r) => r.deleted || !isChiTietRowTrong(r.ten_san_pham));
+          const merged = [...kept, ...rows];
+          const cheDo = hadItems ? cheDoVanChuyen : (bgFull.che_do_van_chuyen ?? cheDoVanChuyen);
+          const phi = hadItems ? phiVCNum : (Number(bgFull.phi_van_chuyen) || phiVCNum);
+          return mapRowsKeepGiaHdSyncChenh(merged, cheDo, phi);
+        });
+        // Chỉ điền KH / dự án nếu đang trống
         if (!khachHangId && bgFull.khach_hang_id) {
           setKhachHangId(String(bgFull.khach_hang_id));
           const khName = bgFull.ten_cong_ty || bg.ten_cong_ty || '';
@@ -450,9 +582,14 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           setKhSearch(khName);
         }
         if (!tenDuAn && bgFull.ten_du_an) setTenDuAn(bgFull.ten_du_an);
-        setCheDoVanChuyen(bgFull.che_do_van_chuyen ?? 0);
-        setPhiVanChuyen(Number(bgFull.phi_van_chuyen) || 0);
-        addToast('success', `Đã kế thừa ${rows.length} sản phẩm từ báo giá ${bg.so_bao_gia}`);
+        // Chỉ áp dụng VC từ báo giá khi HĐ chưa có dòng sản phẩm
+        const hadItems = chiTiet.some((r) => !r.deleted && !isChiTietRowTrong(r.ten_san_pham));
+        if (!hadItems) {
+          skipGiaHdFromVcRef.current = true;
+          setCheDoVanChuyen(bgFull.che_do_van_chuyen ?? 0);
+          setPhiVanChuyen(Number(bgFull.phi_van_chuyen) || 0);
+        }
+        addToast('success', `Đã thêm ${rows.length} sản phẩm từ báo giá ${bg.so_bao_gia}`);
       } else {
         addToast('warning', 'Báo giá này không có sản phẩm');
       }
@@ -469,6 +606,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       if (idx < 0) return prev;
       const next = [...prev];
       next.splice(idx, 0, newRow);
+      // Thêm dòng trống: giữ nguyên giá HĐ các dòng còn lại
       return mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
     });
   }
@@ -476,11 +614,17 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   function insertRowAfter(afterTempId: string | null) {
     const newRow = emptyChiTiet();
     setChiTiet((prev) => {
-      if (afterTempId === null) return mapRowsKeepGiaHdSyncChenh([newRow, ...prev], cheDoVanChuyen, phiVCNum);
-      const idx = prev.findIndex((r) => r.tempId === afterTempId);
-      if (idx < 0) return mapRowsKeepGiaHdSyncChenh([...prev, newRow], cheDoVanChuyen, phiVCNum);
-      const next = [...prev];
-      next.splice(idx + 1, 0, newRow);
+      let next: ChiTietRow[];
+      if (afterTempId === null) next = [newRow, ...prev];
+      else {
+        const idx = prev.findIndex((r) => r.tempId === afterTempId);
+        if (idx < 0) next = [...prev, newRow];
+        else {
+          next = [...prev];
+          next.splice(idx + 1, 0, newRow);
+        }
+      }
+      // Thêm dòng trống: giữ nguyên giá HĐ các dòng còn lại
       return mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
     });
   }
@@ -506,6 +650,8 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         tempId: crypto.randomUUID(),
         isNew: true,
         ten_san_pham: tenSanPham,
+        vat_tu_id: null,
+        ten_theo_vat_tu: '',
         don_vi: donVi,
         so_luong: soLuong,
         don_gia_von: donGiaVon,
@@ -515,6 +661,9 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         thue_suat: 10,
         chenh_lech_phan_tram: 0,
         gia_hop_dong: giaBan,
+        nha_cung_cap_id: null,
+        thanh_phan: [],
+        showBom: false,
       });
     }
     if (rows.length === 0) {
@@ -528,6 +677,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       const withLai = merged.map((row) =>
         row.deleted ? row : syncLaiTuGiaBan(row, active, cheDoVanChuyen, phiVCNum)
       );
+      // Giữ nguyên giá HĐ các dòng cũ; dòng mới đã có gia_hop_dong = giá bán
       return mapRowsKeepGiaHdSyncChenh(withLai, cheDoVanChuyen, phiVCNum);
     });
     setShowExcelPaste(false);
@@ -546,13 +696,194 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       } else {
         next = prev.filter((r) => r.tempId !== tempId);
       }
+      // Xóa dòng: không phân bổ lại VC vào giá HĐ — giữ nguyên đơn giá đã nhập
       return mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
     });
   }
 
+  function moveChiTietRow(tempId: string, direction: -1 | 1) {
+    setChiTiet((prev) => {
+      const activeIds = prev.filter((r) => !r.deleted).map((r) => r.tempId);
+      const activeIdx = activeIds.indexOf(tempId);
+      const swapIdx = activeIdx + direction;
+      if (activeIdx < 0 || swapIdx < 0 || swapIdx >= activeIds.length) return prev;
+      const next = reorderChiTietByTempId(prev, tempId, activeIds[swapIdx]);
+      return mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
+    });
+  }
+
+  function handleChiTietDragStart(tempId: string, e: DragEvent) {
+    setDragTempId(tempId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', tempId);
+  }
+
+  function handleChiTietDragOver(tempId: string, e: DragEvent) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverTempId !== tempId) setDragOverTempId(tempId);
+  }
+
+  function handleChiTietDrop(tempId: string, e: DragEvent) {
+    e.preventDefault();
+    const fromId = e.dataTransfer.getData('text/plain') || dragTempId;
+    if (fromId) {
+      setChiTiet((prev) =>
+        mapRowsKeepGiaHdSyncChenh(
+          reorderChiTietByTempId(prev, fromId, tempId),
+          cheDoVanChuyen,
+          phiVCNum,
+        ),
+      );
+    }
+    setDragTempId(null);
+    setDragOverTempId(null);
+  }
+
+  function handleChiTietDragEnd() {
+    setDragTempId(null);
+    setDragOverTempId(null);
+  }
+
+  function openBomModal(tempId: string) {
+    const row = chiTiet.find((r) => r.tempId === tempId && !r.deleted);
+    const autoNote = 'Tự gắn từ tên SP HĐ bán';
+    const productVtId = Number(row?.vat_tu_id) || 0;
+    const productName = (row?.ten_san_pham || '').trim().toLowerCase();
+    const productMa = (row?.ma_vat_tu || maVatTuOfRow(row || {}) || '').trim().toLowerCase();
+
+    // Bỏ dòng tự gắn (cùng mã/tên SP) — form mở trống trừ BOM đã nhập tay
+    const lines = (row?.thanh_phan || [])
+      .map((tp) => {
+        const note = String(tp.ghi_chu || '').trim();
+        return {
+          vat_tu_id: Number(tp.vat_tu_id) || 0,
+          so_luong_dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
+          ghi_chu: !note || note === autoNote ? '' : note,
+        };
+      })
+      .filter((tp) => {
+        if (!tp.vat_tu_id) return false;
+        if (productVtId && tp.vat_tu_id === productVtId) return false;
+        const vt = vatTuList.find((v) => Number(v.id) === tp.vat_tu_id);
+        if (!vt) return true;
+        const ten = (vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || '').trim().toLowerCase();
+        const ma = (vt.ma_vat_tu || '').trim().toLowerCase();
+        if (productName && ten === productName) return false;
+        if (productMa && ma === productMa) return false;
+        return true;
+      });
+
+    setBomDraft(
+      lines.length > 0
+        ? lines
+        : [{ vat_tu_id: 0, so_luong_dinh_muc: 1, ghi_chu: '' }],
+    );
+    setBomModalTempId(tempId);
+  }
+
+  function closeBomModal() {
+    setBomModalTempId(null);
+    setBomDraft([]);
+  }
+
+  function addBomDraftLine() {
+    setBomDraft((prev) => [
+      ...prev,
+      { vat_tu_id: 0, so_luong_dinh_muc: 1, ghi_chu: '' },
+    ]);
+  }
+
+  function updateBomDraft(
+    idx: number,
+    field: 'vat_tu_id' | 'so_luong_dinh_muc' | 'ghi_chu',
+    value: string | number,
+  ) {
+    setBomDraft((prev) =>
+      prev.map((tp, i) => {
+        if (i !== idx) return tp;
+        const cur = { ...tp };
+        if (field === 'vat_tu_id') cur.vat_tu_id = Number(value) || 0;
+        else if (field === 'so_luong_dinh_muc') cur.so_luong_dinh_muc = Number(value) || 0;
+        else cur.ghi_chu = String(value);
+        return cur;
+      }),
+    );
+  }
+
+  function removeBomDraftLine(idx: number) {
+    setBomDraft((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function clearBomDraft() {
+    setBomDraft([{ vat_tu_id: 0, so_luong_dinh_muc: 1, ghi_chu: '' }]);
+  }
+
+  function saveBomModal() {
+    if (!bomModalTempId) return;
+    const incomplete = bomDraft.some(
+      (tp) => Number(tp.vat_tu_id) > 0 && !(Number(tp.so_luong_dinh_muc) > 0),
+    );
+    if (incomplete) {
+      addToast('warning', 'Mỗi vật tư đã chọn cần định mức > 0');
+      return;
+    }
+    const cleaned = bomDraft
+      .filter((tp) => Number(tp.vat_tu_id) > 0 && Number(tp.so_luong_dinh_muc) > 0)
+      .map((tp) => ({
+        vat_tu_id: Number(tp.vat_tu_id),
+        so_luong_dinh_muc: Number(tp.so_luong_dinh_muc),
+        ghi_chu: String(tp.ghi_chu || '').trim(),
+      }));
+    setChiTiet((prev) =>
+      prev.map((r) =>
+        r.tempId === bomModalTempId ? { ...r, thanh_phan: cleaned } : r,
+      ),
+    );
+    addToast(
+      'success',
+      cleaned.length
+        ? `Đã lưu BOM (${cleaned.length} vật tư) — nhớ Lưu hợp đồng để ghi DB`
+        : 'Đã xóa BOM của sản phẩm — nhớ Lưu hợp đồng để ghi DB',
+    );
+    closeBomModal();
+  }
+
+  function hopDongVatTuPickText(vt: VatTu) {
+    return vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || '';
+  }
+
+  function maVatTuOfRow(row: { vat_tu_id?: number | null; ma_vat_tu?: string | null }) {
+    if (row.ma_vat_tu) return row.ma_vat_tu;
+    if (!row.vat_tu_id) return '';
+    return vatTuList.find((v) => Number(v.id) === Number(row.vat_tu_id))?.ma_vat_tu || '';
+  }
+
+  function applyVatTuPick(tempId: string, picked?: VatTu | null) {
+    setChiTiet((prev) =>
+      prev.map((row) => {
+        if (row.tempId !== tempId) return row;
+        if (!picked) {
+          return { ...row, vat_tu_id: null, ma_vat_tu: null, ten_theo_vat_tu: '' };
+        }
+        const tenVt = hopDongVatTuPickText(picked);
+        const tenHdTrong = !(row.ten_san_pham || '').trim();
+        return {
+          ...row,
+          vat_tu_id: Number(picked.id) || null,
+          ma_vat_tu: picked.ma_vat_tu || null,
+          ten_theo_vat_tu: tenVt,
+          // Tên trên HĐ còn trống → điền giống tên sản phẩm vừa chọn
+          ten_san_pham: tenHdTrong ? tenVt : row.ten_san_pham,
+          don_vi: (row.don_vi || '').trim() ? row.don_vi : picked.don_vi_tinh || '',
+        };
+      }),
+    );
+  }
+
   function updateChiTiet(
     tempId: string,
-    field: keyof ChiTietRow | 'gia_ban_co_vc',
+    field: keyof ChiTietRow,
     value: string | number
   ) {
     setChiTiet((prev) => {
@@ -560,40 +891,24 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       const next = prev.map((row) => {
         if (row.tempId !== tempId) return row;
 
-        let updated: ChiTietRow =
-          field === 'gia_ban_co_vc' ? { ...row } : { ...row, [field]: value };
+        let updated: ChiTietRow = { ...row, [field]: value };
 
-        if (field === 'don_gia_von' || field === 'lai_suat_phan_tram') {
-          const gv =
-            field === 'don_gia_von' ? Number(value) : Number(updated.don_gia_von) || 0;
-          const lai =
-            field === 'lai_suat_phan_tram' ? Number(value) : Number(updated.lai_suat_phan_tram) || 0;
-          updated.don_gia_von = gv;
-          updated.lai_suat_phan_tram = lai;
-          const giaChua = roundGia1K(calcGiaBanGoiY(gv, lai));
-          updated.gia_ban_chua_van_chuyen = giaChua;
-          updated.gia_ban_thuc_te = giaChua;
+        if (field === 'don_gia_von') {
+          updated.don_gia_von = Number(value) || 0;
+        }
+        if (field === 'nha_cung_cap_id') {
+          const n = Number(value);
+          updated.nha_cung_cap_id = n > 0 ? n : null;
+          updated.ten_nha_cung_cap = nhaCungCapList.find((ncc) => ncc.id === n)?.ten_nha_cung_cap || null;
         }
 
-        if (field === 'gia_ban_co_vc') {
-          const banCoVc = Math.max(0, Number(value) || 0);
-          if (banCoVc === 0) {
-            updated.gia_ban_chua_van_chuyen = 0;
-            updated.gia_ban_thuc_te = 0;
-            updated.lai_suat_phan_tram = 0;
-          } else {
-            const giaChua = giaChuaTuGiaBanCoVc(
-              banCoVc,
-              updated,
-              active,
-              cheDoVanChuyen,
-              phiVCNum
-            );
-            updated.gia_ban_chua_van_chuyen = giaChua;
-            updated.gia_ban_thuc_te = giaChua;
-            const activeWith = active.map((r) => (r.tempId === tempId ? updated : r));
-            updated = syncLaiTuGiaBan(updated, activeWith, cheDoVanChuyen, phiVCNum);
-          }
+        if (field === 'lai_suat_phan_tram') {
+          updated.lai_suat_phan_tram = Number(value) || 0;
+          const giaMoi = roundGia1K(
+            calcGiaBanGoiY(Number(updated.don_gia_von) || 0, Number(updated.lai_suat_phan_tram) || 0)
+          );
+          updated.gia_ban_chua_van_chuyen = giaMoi;
+          updated.gia_ban_thuc_te = giaMoi;
         }
 
         if (field === 'gia_ban_thuc_te' || field === 'gia_ban_chua_van_chuyen') {
@@ -604,41 +919,84 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           updated = syncLaiTuGiaBan(updated, activeWith, cheDoVanChuyen, phiVCNum);
         }
 
+        if (field === 'chenh_lech_phan_tram') {
+          const chenh = Number(value) || 0;
+          updated.chenh_lech_phan_tram = chenh;
+          const activeWith = active.map((r) => (r.tempId === tempId ? updated : r));
+          const giaBanCoVc = getGiaBanCoVcForRow(updated, activeWith, cheDoVanChuyen, phiVCNum);
+          updated.gia_hop_dong = giaHopDongFromBanVaChenh(giaBanCoVc, chenh);
+        }
+
         if (field === 'so_luong') {
           updated.so_luong = Number(value) || 1;
         }
 
         if (field === 'gia_hop_dong') {
-          updated.gia_hop_dong = Number(value);
-        }
-
-        if (field === 'chenh_lech_phan_tram') {
-          updated.chenh_lech_phan_tram = Number(value) || 0;
+          updated.gia_hop_dong = Number(value) || 0;
         }
 
         return updated;
       });
 
-      const recalcHdFields: Array<typeof field> = [
-        'don_gia_von',
-        'lai_suat_phan_tram',
-        'gia_ban_co_vc',
-        'gia_ban_thuc_te',
-        'gia_ban_chua_van_chuyen',
-        'chenh_lech_phan_tram',
-      ];
-      if (recalcHdFields.includes(field)) {
-        return mapRowsRecalcGiaHd(next, cheDoVanChuyen, phiVCNum, tempId);
-      }
-      if (field === 'so_luong' || field === 'gia_hop_dong') {
-        return mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
-      }
-      return next;
+      // Giá HĐ chỉ đổi khi sửa CL% (ở trên) hoặc nút Phân bổ lại VC — không tự chỉnh khi SL/giá bán/lãi.
+      const synced = mapRowsKeepGiaHdSyncChenh(next, cheDoVanChuyen, phiVCNum);
+
+      const activeKept = synced.filter((r) => !r.deleted);
+      // Giữ lãi / CL người dùng vừa nhập — không ghi đè bằng syncLai.
+      if (field === 'lai_suat_phan_tram' || field === 'chenh_lech_phan_tram') return synced;
+      return synced.map((row) => (
+        row.deleted ? row : syncLaiTuGiaBan(row, activeKept, cheDoVanChuyen, phiVCNum)
+      ));
     });
   }
 
-  // Đổi phí VC / chế độ VC → tính lại giá bán phân bổ và giá HĐ
+  /**
+   * Phân bổ lại phí VC vào giá HĐ theo tỷ lệ hiện tại (sau thêm/bớt SP).
+   * Đặt giá HĐ = giá bán gồm VC; CL% = 0.
+   */
+  function handlePhanBoLaiVanChuyen() {
+    if (Number(cheDoVanChuyen) !== 1 || !(phiVCNum > 0)) {
+      addToast('warning', 'Chỉ dùng khi chế độ VC là «Phân bổ vào giá bán» và có phí vận chuyển');
+      return;
+    }
+    setChiTiet((prev) => {
+      const active = prev.filter((r) => !r.deleted);
+      if (!active.length) return prev;
+      const withVc = applyVanChuyenToChiTiet(rowsForVanChuyen(active), cheDoVanChuyen, phiVCNum);
+      const banMap = new Map(withVc.map((r) => [r.tempId, Number(r.gia_ban_thuc_te) || 0]));
+      const next = prev.map((row) => {
+        if (row.deleted) return row;
+        const giaBanCoVc = banMap.get(row.tempId) ?? (Number(row.gia_ban_chua_van_chuyen) || 0);
+        return {
+          ...row,
+          gia_hop_dong: giaBanCoVc,
+          chenh_lech_phan_tram: 0,
+        };
+      });
+      return next.map((row) => (
+        row.deleted ? row : syncLaiTuGiaBan(row, active, cheDoVanChuyen, phiVCNum)
+      ));
+    });
+    addToast('success', 'Đã phân bổ lại chi phí vận chuyển vào giá hợp đồng');
+  }
+
+  function handleCheDoVanChuyenChange(next: number) {
+    setCheDoVanChuyen(next);
+    if (next === 0) setPhiVanChuyen(0);
+    // Không tự chỉnh giá HĐ — chỉ cập nhật CL% qua useEffect
+  }
+
+  function handlePhiVanChuyenChange(nextPhi: number) {
+    setPhiVanChuyen(nextPhi);
+    // Không tự chỉnh giá HĐ — chỉ cập nhật CL% qua useEffect
+  }
+
+  // Load form / kế thừa: chỉ sync lãi + CL%, không đụng giá HĐ (handler đã xử lý khi user đổi VC).
   useEffect(() => {
+    const isFirst = !prevVcRef.current.ready;
+    const skip = skipGiaHdFromVcRef.current;
+    if (skip) skipGiaHdFromVcRef.current = false;
+
     setChiTiet((prev) => {
       const active = prev.filter((r) => !r.deleted);
       if (active.length === 0) return prev;
@@ -647,12 +1005,12 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         const activeWith = active.map((r) => (r.tempId === row.tempId ? row : r));
         return syncLaiTuGiaBan(row, activeWith, cheDoVanChuyen, phiVCNum);
       });
-      if (skipGiaHdFromVcRef.current) {
-        skipGiaHdFromVcRef.current = false;
-        return withLai;
-      }
-      return mapRowsRecalcGiaHd(withLai, cheDoVanChuyen, phiVCNum);
+      return mapRowsKeepGiaHdSyncChenh(withLai, cheDoVanChuyen, phiVCNum);
     });
+
+    if (isFirst || skip) {
+      prevVcRef.current = { cheDo: cheDoVanChuyen, phi: phiVCNum, ready: true };
+    }
   }, [cheDoVanChuyen, phiVCNum]);
 
   const activeChiTiet = useMemo(() => chiTiet.filter((r) => !r.deleted), [chiTiet]);
@@ -684,17 +1042,21 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
 
   const tongTruocVAT = calcTongTruocVAT(calcItemsHD);
   const tongVAT = calcTongVAT(calcItemsHD);
-  const phiVCRieng = cheDoVanChuyen === 0 ? phiVCNum : 0;
-  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, phiVCRieng);
+  const tongThanhToan = calcTongThanhToan(tongTruocVAT, tongVAT, 0);
 
-  // Khi tổng thanh toán đổi → tính lại giá trị tạm ứng theo tỷ lệ hiện tại
+  // Create: tự tính tạm ứng theo tỷ lệ khi tổng TT đổi.
+  // Edit: giữ giá trị đã lưu; chỉ tính lại khi đổi tỷ lệ (handleTyLeTamUngChange).
   useEffect(() => {
+    if (mode === 'edit') {
+      skipTamUngRecalcRef.current = false;
+      return;
+    }
     if (skipTamUngRecalcRef.current) {
       skipTamUngRecalcRef.current = false;
       return;
     }
     setGiaTriTamUng(Math.round((tongThanhToan * tyLeTamUng) / 100));
-  }, [tongThanhToan]); // eslint-disable-line react-hooks/exhaustive-deps -- chỉ theo tổng TT; % đổi qua handler
+  }, [tongThanhToan, mode]); // eslint-disable-line react-hooks/exhaustive-deps -- % đổi qua handler
 
   function handleTyLeTamUngChange(val: number) {
     const next = Number.isFinite(val) ? val : 0;
@@ -705,9 +1067,6 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   function handleGiaTriTamUngChange(val: number) {
     const next = Number.isFinite(val) ? Math.round(val) : 0;
     setGiaTriTamUng(next);
-    if (tongThanhToan > 0) {
-      setTyLeTamUng(Math.round((next / tongThanhToan) * 10000) / 100);
-    }
   }
 
   const tongGiaVonThuan = activeChiTiet.reduce(
@@ -739,8 +1098,11 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       const result = await hopDongApi.taoFolder(hopDongId, {
         ten_folder_du_an: tenFolder.trim() || undefined,
       });
-      if (result.data?.ten_folder_du_an) setTenFolder(result.data.ten_folder_du_an);
-      if (result.data?.id_folder_du_an) setIdFolder(result.data.id_folder_du_an);
+      const folderId = result.data?.id_folder_du_an || result.drive?.id_folder || '';
+      if (result.data?.ten_folder_du_an || result.drive?.ten_folder) {
+        setTenFolder(result.data?.ten_folder_du_an || result.drive?.ten_folder || tenFolder);
+      }
+      if (folderId) setIdFolder(folderId);
       if (result.drive?.google_email) setDriveEmail(result.drive.google_email);
       if (result.drive_warning && !result.drive?.id_folder) {
         addToast('error', result.drive_warning);
@@ -806,19 +1168,38 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         ty_le_tam_ung: tyLeTamUng,
         gia_tri_tam_ung: giaTriTamUng,
         ten_folder_du_an: tenFolder.trim() || null,
+        id_folder_du_an: idFolder || null,
+        ...(mode === 'create' && fromBaoGia?.bao_gia_id
+          ? { bao_gia_id: Number(fromBaoGia.bao_gia_id) }
+          : {}),
         chi_tiet: validChiTiet.map((r) => {
           const vcRow = withVCForSave.find((x) => x.tempId === r.tempId);
           const giaChua = Number(vcRow?.gia_ban_chua_van_chuyen ?? r.gia_ban_chua_van_chuyen ?? r.gia_ban_thuc_te) || 0;
+          const giaHd = giaHdHienThi(r);
+          const giaBanHienThi = Number(vcRow?.gia_ban_thuc_te) || giaChua;
           return {
+            id: r.id || undefined,
             ten_san_pham: (r.ten_san_pham || '').trim(),
+            vat_tu_id: Number(r.vat_tu_id) > 0 ? Number(r.vat_tu_id) : null,
+            ten_theo_vat_tu: String(r.ten_theo_vat_tu || '').trim() || null,
             don_vi: (r.don_vi || '').trim(),
             so_luong: r.so_luong,
             don_gia_von: r.don_gia_von,
-            lai_suat_phan_tram: r.lai_suat_phan_tram ?? 0,
+            lai_suat_phan_tram: Number(r.don_gia_von) > 0
+              ? calcLaiPhanTramTuGiaBan(giaChua, Number(r.don_gia_von) || 0)
+              : 0,
             gia_ban_thuc_te: giaChua,
             thue_suat: r.thue_suat,
-            chenh_lech_phan_tram: r.chenh_lech_phan_tram || 0,
-            gia_hop_dong: giaHdHienThi(r),
+            chenh_lech_phan_tram: chenhFromGiaHd(giaHd, giaBanHienThi),
+            gia_hop_dong: giaHd,
+            nha_cung_cap_id: Number(r.nha_cung_cap_id) > 0 ? Number(r.nha_cung_cap_id) : null,
+            thanh_phan: (r.thanh_phan || [])
+              .filter((tp) => Number(tp.vat_tu_id) > 0 && Number(tp.so_luong_dinh_muc) > 0)
+              .map((tp) => ({
+                vat_tu_id: Number(tp.vat_tu_id),
+                so_luong_dinh_muc: Number(tp.so_luong_dinh_muc),
+                ghi_chu: tp.ghi_chu || '',
+              })),
           };
         }),
       };
@@ -860,6 +1241,11 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
     }
   }
 
+  const bomModalRow = bomModalTempId
+    ? chiTiet.find((r) => r.tempId === bomModalTempId && !r.deleted) || null
+    : null;
+  const bomModalValidCount = bomDraft.filter((tp) => Number(tp.vat_tu_id) > 0).length;
+
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
       <EntityFormMetaSection>
@@ -886,6 +1272,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                 className="input-field text-sm w-full"
               >
                 <option value="Hieu luc">{trangThaiHopDongLabel('Hieu luc')}</option>
+                <option value="Hoan thanh">{trangThaiHopDongLabel('Hoan thanh')}</option>
                 <option value="Thanh ly">{trangThaiHopDongLabel('Thanh ly')}</option>
                 <option value="Huy">{trangThaiHopDongLabel('Huy')}</option>
               </select>
@@ -991,7 +1378,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                 className="input-field text-sm flex-1 min-w-0"
                 placeholder={tenFolderGoiY || 'Tên folder...'}
               />
-              {idFolder ? (
+              {idFolder && !creatingFolder ? (
                 <a
                   href={driveFolderUrl(idFolder, driveEmail)}
                   target="_blank"
@@ -1021,10 +1408,10 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           <EntityFormField label="Chế độ vận chuyển" className="sm:col-span-1 lg:col-span-2">
             <select
               value={cheDoVanChuyen}
-              onChange={(e) => setCheDoVanChuyen(Number(e.target.value))}
+              onChange={(e) => handleCheDoVanChuyenChange(Number(e.target.value))}
               className="select-field text-sm w-full"
             >
-              <option value={0}>Riêng</option>
+              <option value={0}>Không vận chuyển</option>
               <option value={1}>Phân bổ vào giá bán</option>
               <option value={2}>Hỗ trợ</option>
             </select>
@@ -1033,11 +1420,12 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           <EntityFormField label="Phí vận chuyển (giá vốn)" className="sm:col-span-1 lg:col-span-2">
             <NumInput
               value={phiVanChuyen}
-              onChange={setPhiVanChuyen}
+              onChange={handlePhiVanChuyenChange}
               className="input-field text-sm text-right w-full"
               min={0}
               isInteger
               format="money"
+              disabled={cheDoVanChuyen === 0}
             />
           </EntityFormField>
         </EntityFormMetaRow>
@@ -1046,8 +1434,30 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
       {/* Chi tiet table */}
       <div className="p-4">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-          <span className="text-xs font-bold text-gray-600 uppercase tracking-widest">Chi tiết sản phẩm hợp đồng</span>
+          <div>
+            <span className="text-xs font-bold text-gray-600 uppercase tracking-widest">
+              Chi tiết sản phẩm hợp đồng
+            </span>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              Chọn <strong>tên sản phẩm</strong> từ danh mục; nếu{' '}
+              <strong>tên trên hợp đồng</strong> đang trống sẽ tự điền giống tên sản phẩm.
+            </p>
+          </div>
           <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={handlePhanBoLaiVanChuyen}
+              disabled={Number(cheDoVanChuyen) !== 1 || !(phiVCNum > 0) || activeChiTiet.length === 0}
+              title={
+                Number(cheDoVanChuyen) !== 1 || !(phiVCNum > 0)
+                  ? 'Chỉ dùng khi VC phân bổ vào giá bán và có phí VC'
+                  : 'Gán lại giá HĐ = giá bán gồm VC theo tỷ lệ phân bổ hiện tại'
+              }
+              className="flex items-center gap-2 px-3 py-2 bg-orange-600 text-white rounded-lg text-xs font-bold hover:bg-orange-700 transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              PHÂN BỔ LẠI VC
+            </button>
             <button
               type="button"
               onClick={() => setShowExcelPaste(true)}
@@ -1104,107 +1514,199 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           </div>
         )}
 
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full text-sm">
+        <div className="rounded-lg border border-gray-200 overflow-hidden">
+          <table className="chi-tiet-compact">
+            <colgroup>
+              <col className="w-[3.25rem]" />
+              <col className="w-[4%]" />
+              <col />
+              <col />
+              <col className="w-[3%]" />
+              <col className="w-[3.5%]" />
+              <col className="w-[6%]" />
+              <col className="w-[3.5%]" />
+              <col className="w-[6%]" />
+              <col className="w-[5%]" />
+              <col className="w-[6%]" />
+              <col className="w-[3.5%]" />
+              <col className="w-[6%]" />
+              <col className="w-[6.5%]" />
+              <col className="w-[3.25%]" />
+              <col className="w-[3.5rem]" />
+            </colgroup>
             <thead>
               <tr className="bg-gray-50 border-b border-gray-200">
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-slate-600 w-[3.75rem]">STT</th>
-                <th className="px-2 py-2.5 text-left text-xs font-bold text-gray-600">TÊN SẢN PHẨM</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-16">ĐV</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-16">SL</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-28">GIÁ VỐN</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-green-700 w-16">LÃI(%)</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-28">GIÁ BÁN</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-16">CL(%)</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-blue-700 w-28">GIÁ HĐ (1K)</th>
-                <th className="px-2 py-2.5 text-right text-xs font-bold text-gray-600 w-28">THÀNH TIỀN</th>
-                <th className="px-2 py-2.5 text-center text-xs font-bold text-gray-600 w-20">VAT</th>
-                <th className="w-16"></th>
+                <th className="text-center text-slate-600">STT</th>
+                <th className="text-left text-gray-600">Mã</th>
+                <th className="text-left text-gray-600">Tên SP (CSDL)</th>
+                <th className="text-left text-gray-600">Tên trên HĐ</th>
+                <th className="text-center text-gray-600">ĐV</th>
+                <th className="text-right text-gray-600">SL</th>
+                <th className="text-right text-gray-600">Giá vốn</th>
+                <th className="text-right text-green-700">Lãi%</th>
+                <th className="text-right text-gray-600">GB chưa VC</th>
+                <th className="text-right text-orange-600">VC PB</th>
+                <th className="text-right text-blue-700">GB gồm VC</th>
+                <th className="text-right text-gray-600">CL%</th>
+                <th className="text-right text-blue-700">Giá HĐ</th>
+                <th className="text-right text-gray-600">Thành tiền</th>
+                <th className="text-right text-gray-600">VAT</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
               {activeChiTiet.map((row, idx) => {
                 const vcRow = withVCItems.find((x) => x.tempId === row.tempId);
-                const giaBanCoVc = vcRow?.gia_ban_thuc_te ?? (Number(row.gia_ban_chua_van_chuyen) || 0);
+                const giaChua = Number(row.gia_ban_chua_van_chuyen ?? row.gia_ban_thuc_te) || 0;
+                const vcPhanBo = Number(vcRow?.chi_phi_van_chuyen_phan_bo) || 0;
+                const giaBanCoVc = vcRow?.gia_ban_thuc_te ?? giaChua;
                 const giaHD = giaHdHienThi(row);
                 const thanhTien = calcThanhTienBan(row.so_luong, giaHD);
-                return (
-                  <tr key={row.tempId} className="group border-b border-gray-100 hover:bg-blue-50/30 transition-colors">
+                return [
+                  <tr
+                    key={row.tempId}
+                    onDragOver={(e) => handleChiTietDragOver(row.tempId, e)}
+                    onDrop={(e) => handleChiTietDrop(row.tempId, e)}
+                    className={`group border-b border-gray-100 hover:bg-blue-50/30 transition-colors ${
+                      dragTempId === row.tempId ? 'opacity-50 bg-blue-50' : ''
+                    } ${
+                      dragOverTempId === row.tempId && dragTempId !== row.tempId
+                        ? 'border-t-2 border-t-blue-500'
+                        : ''
+                    }`}
+                  >
                     <ChiTietSttCell
                       index={idx + 1}
                       onInsertBefore={() => insertRowBefore(row.tempId)}
                       onInsertAfter={() => insertRowAfter(row.tempId)}
+                      dragHandleProps={{
+                        draggable: true,
+                        onDragStart: (e) => handleChiTietDragStart(row.tempId, e),
+                        onDragEnd: handleChiTietDragEnd,
+                      }}
                     />
-                    <td className="px-2 py-1">
-                      <input type="text" value={row.ten_san_pham}
-                        onChange={(e) => updateChiTiet(row.tempId, 'ten_san_pham', e.target.value)}
-                        className={inputCls} placeholder="Tên sản phẩm..." />
+                    <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px]">
+                      {maVatTuOfRow(row) || '—'}
                     </td>
-                    <td className="px-1 py-1">
+                    <td className="chi-tiet-name">
+                      <VatTuFilterField
+                        value={row.vat_tu_id ? String(row.vat_tu_id) : ''}
+                        onChange={(_id, picked) => applyVatTuPick(row.tempId, picked)}
+                        options={vatTuList}
+                        allowFreeText
+                        textValue={row.ten_theo_vat_tu || ''}
+                        onTextChange={(text) =>
+                          setChiTiet((prev) =>
+                            prev.map((r) =>
+                              r.tempId === row.tempId ? { ...r, ten_theo_vat_tu: text } : r,
+                            ),
+                          )
+                        }
+                        getPickText={hopDongVatTuPickText}
+                        placeholder="Tìm tên/mã VT..."
+                        hideTonKho
+                        className="w-full"
+                      />
+                    </td>
+                    <td className="chi-tiet-name">
+                      <textarea
+                        value={row.ten_san_pham}
+                        rows={Math.min(4, Math.max(1, Math.ceil((row.ten_san_pham || '').length / 28)))}
+                        onChange={(e) => updateChiTiet(row.tempId, 'ten_san_pham', e.target.value)}
+                        className={`${inputCls} resize-none whitespace-pre-wrap break-words leading-snug`}
+                        placeholder="Tên trên HĐ..."
+                      />
+                    </td>
+                    <td>
                       <input type="text" value={row.don_vi}
                         onChange={(e) => updateChiTiet(row.tempId, 'don_vi', e.target.value)}
                         className={`${inputCls} text-center`} placeholder="ĐV" />
                     </td>
-                    <td className="px-1 py-1">
+                    <td className="num-col">
                       <NumInput value={row.so_luong} onChange={(v) => updateChiTiet(row.tempId, 'so_luong', v)}
-                        className={`${inputCls} text-center`} min={1} isInteger format="number" />
+                        className={`${inputCls} text-right tabular-nums`} min={1} isInteger format="number" />
                     </td>
-                    <td className="px-1 py-1">
+                    <td className="num-col">
                       <NumInput value={row.don_gia_von} onChange={(v) => updateChiTiet(row.tempId, 'don_gia_von', v)}
-                        className={`${inputCls} text-right text-blue-700`} min={0} isInteger format="money" />
+                        className={`${inputCls} text-right tabular-nums text-blue-700`} min={0} isInteger format="money" />
                     </td>
-                    <td className="px-1 py-1">
-                      <NumInput value={row.lai_suat_phan_tram ?? 0} onChange={(v) => updateChiTiet(row.tempId, 'lai_suat_phan_tram', v)}
-                        className={`${inputCls} text-right text-green-700 font-medium`} min={0} isInteger format="number" />
-                    </td>
-                    <td className="px-1 py-1">
+                    <td className="num-col">
                       <NumInput
-                        value={giaBanCoVc}
-                        onChange={(v) => updateChiTiet(row.tempId, 'gia_ban_co_vc', v)}
-                        className={`${inputCls} text-right text-gray-700`}
+                        value={row.lai_suat_phan_tram ?? 0}
+                        onChange={(v) => updateChiTiet(row.tempId, 'lai_suat_phan_tram', v)}
+                        className={`${inputCls} text-right tabular-nums text-green-700 font-medium`}
+                        min={0}
+                        format="number"
+                      />
+                    </td>
+                    <td className="num-col">
+                      <NumInput
+                        value={giaChua}
+                        onChange={(v) => updateChiTiet(row.tempId, 'gia_ban_chua_van_chuyen', v)}
+                        className={`${inputCls} text-right tabular-nums text-gray-700`}
                         min={0}
                         isInteger
                         format="money"
                       />
-                      {cheDoVanChuyen === 1 &&
-                        giaBanCoVc !== (row.gia_ban_chua_van_chuyen ?? 0) && (
-                          <div className="text-[10px] text-orange-500 leading-none text-right pr-1">
-                            gốc: {formatVND(row.gia_ban_chua_van_chuyen ?? 0)}
-                          </div>
-                        )}
                     </td>
-                    <td className="px-1 py-1">
-                      <NumInput value={row.chenh_lech_phan_tram || 0} onChange={(v) => updateChiTiet(row.tempId, 'chenh_lech_phan_tram', v)}
-                        className={`${inputCls} text-right text-orange-600 font-medium`} min={-100} isInteger format="number" />
+                    <td className="num-col text-orange-600">
+                      {cheDoVanChuyen === 1 && vcPhanBo > 0 ? formatVND(vcPhanBo) : '—'}
                     </td>
-                    <td className="px-1 py-1">
+                    <td className="num-col font-semibold text-blue-700">
+                      {giaBanCoVc > 0 ? formatVND(giaBanCoVc) : <span className="text-gray-400">0</span>}
+                    </td>
+                    <td className="num-col">
+                      <NumInput
+                        value={chenhFromGiaHd(giaHD, giaBanCoVc)}
+                        onChange={(v) => updateChiTiet(row.tempId, 'chenh_lech_phan_tram', v)}
+                        className={`${inputCls} text-right tabular-nums text-orange-600 font-medium`}
+                        min={-9999}
+                        step={0.01}
+                        format="number"
+                      />
+                    </td>
+                    <td className="num-col">
                       <NumInput value={giaHD} onChange={(v) => updateChiTiet(row.tempId, 'gia_hop_dong', v)}
-                        className={`${inputCls} text-right text-blue-700 font-semibold`} min={0} isInteger format="money" />
+                        className={`${inputCls} text-right tabular-nums text-blue-700 font-semibold`} min={0} isInteger format="money" />
                     </td>
-                    <td className="px-2 py-1 text-right text-sm font-semibold text-gray-800 whitespace-nowrap">
+                    <td className="num-col font-semibold text-gray-800">
                       {thanhTien > 0 ? formatVND(thanhTien) : <span className="text-gray-400">0</span>}
                     </td>
-                    <td className="px-1 py-1">
+                    <td className="num-col">
                       <select value={row.thue_suat}
                         onChange={(e) => updateChiTiet(row.tempId, 'thue_suat', Number(e.target.value))}
-                        className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white">
+                        className="w-full px-0.5 py-0.5 text-[13px] text-right tabular-nums border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white">
                         <option value={0}>0%</option>
                         <option value={8}>8%</option>
                         <option value={10}>10%</option>
                       </select>
                     </td>
-                    <td className="px-1 py-1 text-center">
-                      <button
-                        onClick={() => removeChiTietRow(row.tempId)}
-                        disabled={activeChiTiet.length <= 1}
-                        className="p-1 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
-                        title="Xóa dòng"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <td className="text-center align-middle">
+                      <div className="flex items-center justify-center gap-px">
+                        <button
+                          type="button"
+                          title="Thành phần vật tư (BOM)"
+                          onClick={() => openBomModal(row.tempId)}
+                          className={`p-0.5 rounded transition-colors ${
+                            (row.thanh_phan || []).some((tp) => Number(tp.vat_tu_id) > 0)
+                              ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                              : 'text-gray-300 hover:text-amber-600 hover:bg-amber-50'
+                          }`}
+                        >
+                          <Layers className="w-3 h-3" />
+                        </button>
+                        <ChiTietRowActions
+                          canMoveUp={idx > 0}
+                          canMoveDown={idx < activeChiTiet.length - 1}
+                          canRemove={activeChiTiet.length > 1}
+                          onMoveUp={() => moveChiTietRow(row.tempId, -1)}
+                          onMoveDown={() => moveChiTietRow(row.tempId, 1)}
+                          onRemove={() => removeChiTietRow(row.tempId)}
+                        />
+                      </div>
                     </td>
-                  </tr>
-                );
+                  </tr>,
+                ];
               })}
             </tbody>
           </table>
@@ -1252,7 +1754,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             </div>
             <div className="border-t border-dashed border-gray-200 pt-3 mt-3 space-y-2">
               <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Tạm ứng</p>
-              <p className="text-[11px] text-gray-400">Mặc định 30% tổng thanh toán (đã gồm thuế). Có thể sửa tỷ lệ hoặc số tiền.</p>
+              <p className="text-[11px] text-gray-400">Mặc định 30% tổng thanh toán (đã gồm thuế). Đổi tỷ lệ sẽ tính lại số tiền; sửa số tiền thì lưu đúng giá trị đó.</p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Tỷ lệ tạm ứng (%)</label>
@@ -1298,6 +1800,129 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         </button>
       </div>
 
+      <Modal
+        open={!!bomModalRow}
+        onOpenChange={(open) => {
+          if (!open) closeBomModal();
+        }}
+        title={
+          bomModalRow
+            ? `BOM — ${bomModalRow.ten_san_pham?.trim() || 'Sản phẩm'}`
+            : 'Thành phần vật tư (BOM)'
+        }
+        panelClassName="max-w-4xl w-[96vw]"
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={closeBomModal}>
+              Hủy
+            </button>
+            <button
+              type="button"
+              className="btn-danger inline-flex items-center gap-1.5"
+              onClick={clearBomDraft}
+              disabled={bomDraft.length === 0}
+              title="Xóa hết dòng BOM trong modal"
+            >
+              <Trash2 className="w-4 h-4" />
+              Xóa BOM
+            </button>
+            <button
+              type="button"
+              className="btn-primary inline-flex items-center gap-1.5"
+              onClick={saveBomModal}
+            >
+              <Save className="w-4 h-4" />
+              Lưu BOM
+            </button>
+          </>
+        }
+      >
+        {bomModalRow ? (
+          <div className="space-y-3">
+            <p className="text-xs text-gray-500">
+              Định mức × 1 sản phẩm · Sửa / xóa dòng rồi bấm <strong>Lưu BOM</strong>. Tìm theo
+              mã/tên trong toàn bộ danh mục vật tư.
+              {bomModalValidCount > 0 ? ` Đang chọn ${bomModalValidCount} vật tư.` : ''}
+            </p>
+            <div className="space-y-2">
+              <div className="grid grid-cols-12 gap-2 text-[11px] font-semibold text-gray-500 uppercase px-1">
+                <div className="col-span-2">Mã vật tư</div>
+                <div className="col-span-5">Tên vật tư</div>
+                <div className="col-span-2 text-right">Định mức</div>
+                <div className="col-span-2">Ghi chú</div>
+                <div className="col-span-1 text-center">Xóa</div>
+              </div>
+              {bomDraft.map((tp, tpIdx) => {
+                return (
+                  <div
+                    key={`bom-draft-${tpIdx}`}
+                    className="grid grid-cols-12 gap-2 items-start"
+                  >
+                    <div className="col-span-2 min-w-0">
+                      <VatTuFilterField
+                        value={tp.vat_tu_id ? String(tp.vat_tu_id) : ''}
+                        onChange={(id) => updateBomDraft(tpIdx, 'vat_tu_id', id)}
+                        options={vatTuList}
+                        getPickText={(vt) => vt.ma_vat_tu || ''}
+                        placeholder="Gõ mã VT..."
+                        className="w-full"
+                        hideTonKho
+                      />
+                    </div>
+                    <div className="col-span-5 min-w-0">
+                      <VatTuFilterField
+                        value={tp.vat_tu_id ? String(tp.vat_tu_id) : ''}
+                        onChange={(id) => updateBomDraft(tpIdx, 'vat_tu_id', id)}
+                        options={vatTuList}
+                        getPickText={hopDongVatTuPickText}
+                        placeholder="Gõ tên hoặc mã (không cần tồn kho)..."
+                        className="w-full"
+                        hideTonKho
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <NumInput
+                        value={tp.so_luong_dinh_muc}
+                        onChange={(v) => updateBomDraft(tpIdx, 'so_luong_dinh_muc', v)}
+                        className="w-full px-2 py-1.5 text-sm text-right border border-gray-200 rounded"
+                        min={0}
+                        format="number"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <input
+                        className="w-full px-2 py-1.5 text-sm border border-gray-200 rounded"
+                        placeholder="Ghi chú"
+                        value={tp.ghi_chu || ''}
+                        onChange={(e) => updateBomDraft(tpIdx, 'ghi_chu', e.target.value)}
+                      />
+                    </div>
+                    <div className="col-span-1 flex justify-center pt-1">
+                      <button
+                        type="button"
+                        className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                        onClick={() => removeBomDraftLine(tpIdx)}
+                        title="Xóa dòng"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                className="w-full mt-1 py-2 text-sm font-medium text-blue-600 border border-dashed border-blue-300 rounded-lg hover:bg-blue-50 transition-colors inline-flex items-center justify-center gap-1.5"
+                onClick={addBomDraftLine}
+              >
+                <Plus className="w-4 h-4" />
+                Thêm dòng
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
       {/* Inherit from BaoGia Modal */}
       {showInheritModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
@@ -1305,7 +1930,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <div>
                 <h3 className="text-base font-bold text-gray-900">Kế thừa từ Báo giá</h3>
-                <p className="text-xs text-gray-500 mt-0.5">Chọn một báo giá để nhập sản phẩm vào hợp đồng</p>
+                <p className="text-xs text-gray-500 mt-0.5">Thêm sản phẩm từ báo giá vào hợp đồng (giữ nguyên các dòng hiện có)</p>
               </div>
               <button
                 onClick={() => setShowInheritModal(false)}

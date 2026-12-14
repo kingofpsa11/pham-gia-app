@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { query, queryOne } from '../db.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { findUserTable, getUserColumns, pickColumn } from '../utils/userTable.js';
+import { hashPassword, verifyPassword } from '../utils/password.js';
 
 const router = Router();
 
@@ -68,7 +68,10 @@ router.post('/users', requireAdmin, async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({ error: 'Email và mật khẩu là bắt buộc' });
     }
-    const hash = await bcrypt.hash(password, 10);
+    if (String(password).length < 6) {
+      return res.status(400).json({ error: 'Mật khẩu phải có ít nhất 6 ký tự' });
+    }
+    const hash = await hashPassword(password);
     const id = randomUUID();
     const fields = [`\`${meta.idCol}\``, `\`${meta.emailCol}\``, `\`${meta.passwordCol}\``];
     const vals = [id, email, hash];
@@ -84,7 +87,7 @@ router.post('/users', requireAdmin, async (req, res) => {
       return res.status(409).json({ error: 'Email đã tồn tại' });
     }
     console.error('POST /api/users error:', err.message);
-    return res.status(500).json({ error: 'Không thể tạo người dùng', message: err.message });
+    return res.status(500).json({ error: 'Không thể tạo người dùng' });
   }
 });
 
@@ -140,12 +143,9 @@ router.put('/users/me/password', requireAuth, async (req, res) => {
       [req.user.id],
     );
     if (!row) return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
-    const stored = row.pw;
-    const ok = typeof stored === 'string' && stored.startsWith('$2')
-      ? await bcrypt.compare(currentPassword || '', stored)
-      : stored === currentPassword;
+    const { ok } = await verifyPassword(currentPassword || '', row.pw);
     if (!ok) return res.status(401).json({ error: 'Mật khẩu hiện tại không đúng' });
-    const hash = await bcrypt.hash(newPassword, 10);
+    const hash = await hashPassword(newPassword);
     const sets = [`\`${meta.passwordCol}\` = ?`];
     const vals = [hash];
     if (meta.updatedCol) { sets.push(`\`${meta.updatedCol}\` = NOW(3)`); }
@@ -157,7 +157,7 @@ router.put('/users/me/password', requireAuth, async (req, res) => {
     return res.json({ success: true });
   } catch (err) {
     console.error('PUT /api/users/me/password error:', err.message);
-    return res.status(500).json({ error: 'Không thể đổi mật khẩu', message: err.message });
+    return res.status(500).json({ error: 'Không thể đổi mật khẩu' });
   }
 });
 

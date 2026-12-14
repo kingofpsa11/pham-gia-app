@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { dbErrorResponse } from '../utils/errors.js';
 import { calcTongThanhToanHopDong } from '../utils/baoGiaCalc.js';
+import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
 import {
   padSoPhuLuc,
   withTx,
@@ -186,6 +187,7 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
       return phuLucId;
     });
 
+    await syncHopDongTrangThaiGiaoHang(hopDongId);
     const row = await queryOne('SELECT * FROM phu_luc_hop_dong WHERE id = ?', [created]);
     const chiTiet = await query(
       'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
@@ -202,9 +204,144 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
   }
 });
 
+router.put('/phu-luc-hop-dong/:id', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const body = req.body || {};
+    await withTx(async (conn) => {
+      const pl = await qOne(conn, 'SELECT * FROM phu_luc_hop_dong WHERE id = ?', [id]);
+      if (!pl) {
+        const err = new Error('Không tìm thấy phụ lục');
+        err.status = 404;
+        throw err;
+      }
+      const existing = await q(
+        conn,
+        'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
+        [id],
+      );
+      const byId = new Map(existing.map((r) => [Number(r.id), r]));
+      const incoming = Array.isArray(body.chi_tiet) ? body.chi_tiet : [];
+      if (incoming.length === 0) {
+        const err = new Error('Thiếu chi tiết phụ lục');
+        err.status = 400;
+        throw err;
+      }
+
+      for (const raw of incoming) {
+        const cur = byId.get(Number(raw.id));
+        if (!cur) {
+          const err = new Error('Có dòng chi tiết không thuộc phụ lục này');
+          err.status = 400;
+          throw err;
+        }
+        const ten = String(raw.ten_san_pham ?? cur.ten_san_pham ?? '').trim();
+        if (!ten) {
+          const err = new Error('Tên sản phẩm không được để trống');
+          err.status = 400;
+          throw err;
+        }
+        const next = {
+          ten_san_pham: ten,
+          don_vi: String(raw.don_vi ?? cur.don_vi ?? ''),
+          don_gia_von: Number(raw.don_gia_von ?? cur.don_gia_von) || 0,
+          gia_ban_thuc_te: Number(raw.gia_ban_thuc_te ?? raw.gia_hop_dong ?? cur.gia_ban_thuc_te) || 0,
+          thue_suat: Number(raw.thue_suat ?? cur.thue_suat) || 0,
+          chenh_lech_phan_tram: Number(raw.chenh_lech_phan_tram ?? cur.chenh_lech_phan_tram) || 0,
+          gia_hop_dong: Number(raw.gia_hop_dong ?? cur.gia_hop_dong) || 0,
+        };
+        await q(
+          conn,
+          `UPDATE phu_luc_hop_dong_chi_tiet
+             SET ten_san_pham=?, don_vi=?, don_gia_von=?, gia_ban_thuc_te=?,
+                 thue_suat=?, chenh_lech_phan_tram=?, gia_hop_dong=?
+           WHERE id=?`,
+          [
+            next.ten_san_pham,
+            next.don_vi,
+            next.don_gia_von,
+            next.gia_ban_thuc_te,
+            next.thue_suat,
+            next.chenh_lech_phan_tram,
+            next.gia_hop_dong,
+            cur.id,
+          ],
+        );
+        Object.assign(cur, next);
+        if (cur.hop_dong_chi_tiet_id) {
+          await q(
+            conn,
+            `UPDATE hop_dong_chi_tiet
+               SET ten_san_pham=?, don_vi=?, don_gia_von=?, gia_ban_thuc_te=?,
+                   thue_suat=?, chenh_lech_phan_tram=?, gia_hop_dong=?
+             WHERE id=?`,
+            [
+              next.ten_san_pham,
+              next.don_vi,
+              next.don_gia_von,
+              next.gia_ban_thuc_te,
+              next.thue_suat,
+              next.chenh_lech_phan_tram,
+              next.gia_hop_dong,
+              cur.hop_dong_chi_tiet_id,
+            ],
+          );
+        }
+      }
+
+      const newGiaTri = calcGiaTriPhuLuc(existing);
+      const delta = newGiaTri - (Number(pl.gia_tri_phu_luc) || 0);
+      const giaTriHdSau = (Number(pl.gia_tri_hd_truoc) || 0) + newGiaTri;
+      await q(
+        conn,
+        `UPDATE phu_luc_hop_dong
+           SET ngay_ky=?, ly_do=?, ghi_chu=?, gia_tri_phu_luc=?, gia_tri_hd_sau=?
+         WHERE id=?`,
+        [
+          body.ngay_ky !== undefined ? (body.ngay_ky || null) : pl.ngay_ky,
+          body.ly_do !== undefined ? String(body.ly_do || '') : pl.ly_do,
+          body.ghi_chu !== undefined ? String(body.ghi_chu || '') : pl.ghi_chu,
+          newGiaTri,
+          giaTriHdSau,
+          id,
+        ],
+      );
+      if (Math.abs(delta) > 0.5) {
+        await q(
+          conn,
+          `UPDATE phu_luc_hop_dong
+             SET gia_tri_hd_truoc = gia_tri_hd_truoc + ?,
+                 gia_tri_hd_sau = gia_tri_hd_sau + ?
+           WHERE hop_dong_id = ? AND id > ?`,
+          [delta, delta, pl.hop_dong_id, id],
+        );
+      }
+    });
+
+    const row = await queryOne(
+      `SELECT pl.*, hd.so_hop_dong, hd.ten_du_an, hd.ngay_hop_dong, kh.ten_cong_ty
+       FROM phu_luc_hop_dong pl
+       JOIN hop_dong hd ON hd.id = pl.hop_dong_id
+       LEFT JOIN khach_hang kh ON kh.id = hd.khach_hang_id
+       WHERE pl.id = ?`,
+      [id],
+    );
+    const chiTiet = await query(
+      'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
+      [id],
+    );
+    return res.json({ data: shapePhuLuc(row, chiTiet) });
+  } catch (err) {
+    if (err.status === 404) return res.status(404).json({ error: err.message });
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    return dbErrorResponse(res, err, 'Không thể cập nhật phụ lục hợp đồng');
+  }
+});
+
 router.delete('/phu-luc-hop-dong/:id', async (req, res) => {
   try {
     const id = Number(req.params.id);
+    let hopDongId = null;
     await withTx(async (conn) => {
       const pl = await qOne(conn, 'SELECT * FROM phu_luc_hop_dong WHERE id = ?', [id]);
       if (!pl) {
@@ -260,7 +397,9 @@ router.delete('/phu-luc-hop-dong/:id', async (req, res) => {
 
       await q(conn, 'DELETE FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ?', [id]);
       await q(conn, 'DELETE FROM phu_luc_hop_dong WHERE id = ?', [id]);
+      hopDongId = pl.hop_dong_id;
     });
+    await syncHopDongTrangThaiGiaoHang(hopDongId);
     return res.json({ success: true });
   } catch (err) {
     if (err.status === 404) return res.status(404).json({ error: err.message });

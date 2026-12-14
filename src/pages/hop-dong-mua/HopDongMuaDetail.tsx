@@ -1,24 +1,33 @@
 import { useState, useEffect } from 'react';
 import { hopDongMuaApi, dongTienMoiApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { formatVND, formatDate, formatNumber, formatPercent } from '../../lib/utils';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import HopDongMuaForm from './HopDongMuaForm';
-import { ArrowLeft, Pencil, X, Banknote, CreditCard } from 'lucide-react';
+import { ArrowLeft, Pencil, X, Banknote, CreditCard, PackagePlus } from 'lucide-react';
 
 export default function HopDongMuaDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const addToast = useToastStore((s) => s.addToast);
 
   const [hdm, setHdm] = useState<any | null>(null);
   const [chiTiet, setChiTiet] = useState<any[]>([]);
+  const [phieuNhapList, setPhieuNhapList] = useState<any[]>([]);
   const [dongTienList, setDongTienList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isEditing, setIsEditing] = useState(false);
+  const [isEditing, setIsEditing] = useState(() => searchParams.get('edit') === '1');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get('edit') === '1') {
+      setIsEditing(true);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     if (id) fetchData();
@@ -42,6 +51,7 @@ export default function HopDongMuaDetail() {
 
       setHdm(hdmData);
       setChiTiet(hdmData.chi_tiet || []);
+      setPhieuNhapList(hdmData.phieu_nhap_lien_quan || []);
       setDongTienList(dtRes.data || []);
     } catch {
       addToast('error', 'Không thể tải thông tin hợp đồng mua');
@@ -57,8 +67,8 @@ export default function HopDongMuaDetail() {
       await hopDongMuaApi.delete(hdm.id);
       addToast('success', 'Xóa hợp đồng mua thành công');
       navigate('/hop-dong-mua');
-    } catch {
-      addToast('error', 'Không thể xóa hợp đồng mua');
+    } catch (err) {
+      addToast('error', err instanceof Error ? err.message : 'Không thể xóa hợp đồng mua');
     } finally {
       setDeleting(false);
       setShowDeleteConfirm(false);
@@ -80,7 +90,13 @@ export default function HopDongMuaDetail() {
 
   // Totals
   const tongTruocVAT = chiTiet.reduce((s: number, ct: any) => s + (ct.so_luong || 0) * (ct.don_gia || 0), 0);
-  const tongVAT = chiTiet.reduce((s: number, ct: any) => s + (ct.so_luong || 0) * (ct.don_gia || 0) * ((ct.thue_suat || 0) / 100), 0);
+  const vat8 = chiTiet
+    .filter((ct: any) => Number(ct.thue_suat) === 8)
+    .reduce((s: number, ct: any) => s + (ct.so_luong || 0) * (ct.don_gia || 0) * 0.08, 0);
+  const vat10 = chiTiet
+    .filter((ct: any) => Number(ct.thue_suat) === 10)
+    .reduce((s: number, ct: any) => s + (ct.so_luong || 0) * (ct.don_gia || 0) * 0.1, 0);
+  const tongVAT = vat8 + vat10;
   const tongThanhToan = tongTruocVAT + tongVAT;
   const tongDaThanhToan = dongTienList.reduce((s: number, dt: any) => s + (dt.so_tien || 0), 0);
   const conLai = tongThanhToan - tongDaThanhToan;
@@ -161,6 +177,10 @@ export default function HopDongMuaDetail() {
               <p className="text-sm font-semibold text-gray-900">{hdm.so_hop_dong}</p>
             </div>
             <div>
+              <p className="text-xs font-medium text-gray-500">Tên dự án</p>
+              <p className="text-sm font-semibold text-gray-900">{hdm.ten_du_an || '—'}</p>
+            </div>
+            <div>
               <p className="text-xs font-medium text-gray-500">Ngày ký</p>
               <p className="text-sm font-semibold text-gray-900">{formatDate(hdm.ngay_ky)}</p>
             </div>
@@ -187,27 +207,59 @@ export default function HopDongMuaDetail() {
           {chiTiet.length === 0 ? (
             <p className="px-6 py-4 text-sm text-gray-500">Chưa có sản phẩm nào</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
+            <div className="overflow-hidden">
+              <table className="chi-tiet-compact chi-tiet-spaced">
+                <colgroup>
+                  <col className="w-[5%]" />
+                  <col />
+                  <col />
+                  <col className="w-[4%]" />
+                  <col className="w-[5%]" />
+                  <col className="w-[5%]" />
+                  <col className="w-[5%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[4%]" />
+                </colgroup>
                 <thead>
-                  <tr>
-                    <th className="table-header">Tên sản phẩm</th>
-                    <th className="table-header">Đơn vị</th>
-                    <th className="table-header text-right">Số lượng</th>
-                    <th className="table-header text-right">Đơn giá</th>
-                    <th className="table-header text-right">Thuế (%)</th>
-                    <th className="table-header text-right">Thành tiền</th>
+                  <tr className="bg-gray-50 border-b border-gray-200">
+                    <th className="text-left text-gray-600">Mã</th>
+                    <th className="text-left text-gray-600">Tên trên CSDL</th>
+                    <th className="text-left text-gray-600">Tên theo HĐ</th>
+                    <th className="text-center text-gray-600">ĐV</th>
+                    <th className="text-right text-gray-600">SL</th>
+                    <th className="text-right text-gray-600">Đã nhập</th>
+                    <th className="text-right text-gray-600">Còn</th>
+                    <th className="text-right text-gray-600">Đơn giá</th>
+                    <th className="text-right text-gray-600">Thành tiền</th>
+                    <th className="text-center text-gray-600">VAT</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-200">
+                <tbody>
                   {chiTiet.map((ct: any) => (
-                    <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="table-cell font-medium text-gray-900">{ct.ten_san_pham}</td>
-                      <td className="table-cell text-gray-500">{ct.don_vi || '--'}</td>
-                      <td className="table-cell text-right">{formatNumber(ct.so_luong)}</td>
-                      <td className="table-cell text-right whitespace-nowrap">{formatVND(ct.don_gia)}</td>
-                      <td className="table-cell text-right">{formatPercent(ct.thue_suat)}</td>
-                      <td className="table-cell text-right whitespace-nowrap font-semibold text-gray-900">{formatVND(ct.thanh_tien)}</td>
+                    <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                      <td className="align-middle font-medium text-slate-600 whitespace-nowrap">
+                        {ct.ma_vat_tu || <span className="text-gray-400">—</span>}
+                      </td>
+                      <td className="chi-tiet-name text-gray-700">
+                        {ct.vat_tu_ten || ct.ten_vat_tu || <span className="text-gray-400">—</span>}
+                      </td>
+                      <td className="chi-tiet-name font-medium text-gray-900">{ct.ten_san_pham}</td>
+                      <td className="text-center text-gray-500">{ct.don_vi || '—'}</td>
+                      <td className="num-col">{formatNumber(ct.so_luong)}</td>
+                      <td className="num-col text-green-700 font-medium">
+                        {formatNumber(ct.so_luong_da_nhap || 0)}
+                      </td>
+                      <td className={`num-col font-medium ${
+                        (ct.so_luong_con_lai ?? ct.so_luong) > 0 ? 'text-amber-600' : 'text-green-600'
+                      }`}>
+                        {formatNumber(ct.so_luong_con_lai ?? ct.so_luong)}
+                      </td>
+                      <td className="num-col">{formatVND(ct.don_gia)}</td>
+                      <td className="num-col font-semibold text-gray-900">
+                        {formatVND((Number(ct.so_luong) || 0) * (Number(ct.don_gia) || 0))}
+                      </td>
+                      <td className="num-col text-center">{formatPercent(ct.thue_suat)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -217,7 +269,7 @@ export default function HopDongMuaDetail() {
         </div>
       </div>
 
-      {/* Summary */}
+      {/* Summary — ngay dưới bảng chi tiết */}
       <div className="card">
         <div className="card-header">
           <h2 className="text-lg font-semibold text-gray-900">Tổng cộng</h2>
@@ -229,8 +281,12 @@ export default function HopDongMuaDetail() {
               <span className="font-medium text-gray-900">{formatVND(tongTruocVAT)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">Thuế VAT:</span>
-              <span className="font-medium text-gray-900">{formatVND(tongVAT)}</span>
+              <span className="text-red-500">Thuế VAT 8%:</span>
+              <span className="text-red-500">{formatVND(vat8)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-red-500">Thuế VAT 10%:</span>
+              <span className="text-red-500">{formatVND(vat10)}</span>
             </div>
             <div className="border-t border-gray-200 pt-2 flex justify-between items-center">
               <span className="font-bold text-gray-800">Tổng thanh toán:</span>
@@ -247,6 +303,63 @@ export default function HopDongMuaDetail() {
               </span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Phiếu nhập liên quan */}
+      <div className="card">
+        <div className="card-header flex items-center justify-between gap-2">
+          <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+            <PackagePlus className="w-5 h-5 text-primary-600" />
+            Phiếu nhập liên quan
+          </h2>
+          <Link
+            to={
+              phieuNhapList.length === 1
+                ? `/phieu-nhap-hang?xem=${phieuNhapList[0].id}`
+                : phieuNhapList.length > 1
+                  ? `/phieu-nhap-hang?hop_dong_mua_id=${id}`
+                  : '/phieu-nhap-hang'
+            }
+            className="text-sm text-blue-600 hover:underline"
+          >
+            Tới phiếu nhập hàng
+          </Link>
+        </div>
+        <div className="card-body p-0">
+          {phieuNhapList.length === 0 ? (
+            <p className="px-6 py-4 text-sm text-gray-500">
+              Chưa có phiếu nhập gắn với hợp đồng này. Tạo phiếu nhập để tăng tồn kho.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr>
+                    <th className="table-header">Số phiếu</th>
+                    <th className="table-header">Ngày nhập</th>
+                    <th className="table-header">NCC</th>
+                    <th className="table-header">Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {phieuNhapList.map((p: any) => (
+                    <tr
+                      key={p.id}
+                      className="hover:bg-blue-50/60 cursor-pointer transition-colors"
+                      onClick={() => navigate(`/phieu-nhap-hang?xem=${p.id}`)}
+                      title="Xem phiếu nhập"
+                    >
+                      <td className="table-cell font-medium text-blue-700">{p.so_phieu}</td>
+                      <td className="table-cell">{formatDate(p.ngay_nhap)}</td>
+                      <td className="table-cell">{p.ten_nha_cung_cap || '—'}</td>
+                      <td className="table-cell text-gray-500">{p.ghi_chu || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
 
