@@ -1,14 +1,24 @@
-import { useState, useEffect, useCallback } from 'react';
-import { congNoApi, dongTienApi, taiKhoanApi, hopDongApi, phieuGiaoHangApi } from '../../lib/api';
+import { useState, useEffect, useCallback, Fragment } from 'react';
+import { congNoApi, dongTienMoiApi, taiKhoanTienApi, hopDongApi, phieuGiaoHangApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
-import { formatVND, formatDate, formatNumber, getTodayInputValue } from '../../lib/utils';
+import { formatVND, formatDate, formatDateTime, formatNumber, getTodayInputValue } from '../../lib/utils';
+import { textMatchesQuery } from '../../lib/searchText';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
 import EmptyState from '../../components/ui/EmptyState';
-import { Receipt, ArrowUpRight, ChevronDown, ChevronRight, Users } from 'lucide-react';
-import type { TaiKhoan, HopDong, PhieuGiaoHang, DongTien } from '../../types';
+import { Receipt, ArrowUpRight, ChevronDown, ChevronRight, Users, FileText } from 'lucide-react';
+import type { TaiKhoanTien, HopDong, PhieuGiaoHang, DongTienMoi } from '../../types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+
+interface HopDongDebt {
+  hop_dong_id: number | null;
+  so_hop_dong: string;
+  ten_du_an: string;
+  tong_gia_tri_ghi_no: number;
+  tong_da_thanh_toan: number;
+  con_phai_thu: number;
+}
 
 interface CustomerDebt {
   khach_hang_id: number;
@@ -16,21 +26,22 @@ interface CustomerDebt {
   tong_gia_tri_ghi_no: number;
   tong_da_thanh_toan: number;
   con_phai_thu: number;
+  hop_dong?: HopDongDebt[];
 }
 
 interface PaymentFormValues {
-  ngay_gio_giao_dich: string;
-  tai_khoan_id: string;
-  ghi_no: string;
+  ngay_giao_dich: string;
+  tai_khoan_tien_id: string;
+  so_tien: string;
   khach_hang_id: string;
   hop_dong_id: string;
   mo_ta_giao_dich: string;
 }
 
 const emptyPaymentForm: PaymentFormValues = {
-  ngay_gio_giao_dich: getTodayInputValue(),
-  tai_khoan_id: '',
-  ghi_no: '',
+  ngay_giao_dich: getTodayInputValue(),
+  tai_khoan_tien_id: '',
+  so_tien: '',
   khach_hang_id: '',
   hop_dong_id: '',
   mo_ta_giao_dich: '',
@@ -59,7 +70,7 @@ export default function CongNoPage() {
   // Expanded row
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [phieuGiaoHangDetails, setPhieuGiaoHangDetails] = useState<PhieuGiaoHang[]>([]);
-  const [dongTienDetails, setDongTienDetails] = useState<DongTien[]>([]);
+  const [dongTienDetails, setDongTienDetails] = useState<DongTienMoi[]>([]);
   const [loadingDetails, setLoadingDetails] = useState(false);
 
   // Payment modal
@@ -68,12 +79,12 @@ export default function CongNoPage() {
   const [saving, setSaving] = useState(false);
 
   // Lookup lists
-  const [taiKhoanList, setTaiKhoanList] = useState<TaiKhoan[]>([]);
+  const [taiKhoanList, setTaiKhoanList] = useState<TaiKhoanTien[]>([]);
   const [hopDongList, setHopDongList] = useState<HopDong[]>([]);
 
   // ─── Load lookup data ──────────────────────────────────────────────────────
   useEffect(() => {
-    taiKhoanApi.list().then(({ data }) => { setTaiKhoanList(data as TaiKhoan[]); });
+    taiKhoanTienApi.list().then(({ data }) => { setTaiKhoanList(data as TaiKhoanTien[]); });
     hopDongApi.list({ limit: 1000 }).then(({ data }) => { setHopDongList(data as HopDong[]); });
   }, []);
 
@@ -100,15 +111,14 @@ export default function CongNoPage() {
 
   // ─── Filtered list ─────────────────────────────────────────────────────────
   const filteredDebts = customerDebts.filter((d) => {
-    // Search filter
     if (search.trim()) {
-      const term = search.trim().toLowerCase();
-      const matchName = d.ten_cong_ty.toLowerCase().includes(term);
-      const matchCompany = d.ten_cong_ty.toLowerCase().includes(term);
-      if (!matchName && !matchCompany) return false;
+      const matchKh = textMatchesQuery(d.ten_cong_ty, search);
+      const matchHd = (d.hop_dong || []).some(
+        (hd) => textMatchesQuery(hd.so_hop_dong, search) || textMatchesQuery(hd.ten_du_an, search),
+      );
+      if (!matchKh && !matchHd) return false;
     }
 
-    // Filter mode
     if (filterMode === 'debt' && d.con_phai_thu <= 0) return false;
     if (filterMode === 'paid' && d.con_phai_thu > 0) return false;
 
@@ -132,11 +142,11 @@ export default function CongNoPage() {
     try {
       const [phieuRes, dongTienRes] = await Promise.all([
         phieuGiaoHangApi.list({ khach_hang_id: String(khachHangId), limit: 500 }),
-        dongTienApi.list({ khach_hang_id: String(khachHangId), limit: 500 }),
+        dongTienMoiApi.list({ khach_hang_id: String(khachHangId), loai_giao_dich: 'thu', limit: 500 }),
       ]);
 
       setPhieuGiaoHangDetails((phieuRes.data as PhieuGiaoHang[]) || []);
-      setDongTienDetails((dongTienRes.data as DongTien[]) || []);
+      setDongTienDetails((dongTienRes.data as DongTienMoi[]) || []);
     } catch (err) {
       console.error('Lỗi tải chi tiết công nợ:', err);
       addToast('error', 'Không thể tải chi tiết công nợ');
@@ -146,15 +156,15 @@ export default function CongNoPage() {
   }
 
   // ─── Payment modal ─────────────────────────────────────────────────────────
-  function openPaymentModal(khachHangId?: number) {
+  function openPaymentModal(khachHangId?: number, hopDongId?: number | null) {
     setPaymentForm({
       ...emptyPaymentForm,
       khach_hang_id: khachHangId ? String(khachHangId) : '',
+      hop_dong_id: hopDongId ? String(hopDongId) : '',
     });
     setModalOpen(true);
   }
 
-  // Filter hop_dong by selected khach_hang
   const filteredHopDong = paymentForm.khach_hang_id
     ? hopDongList.filter((hd) => hd.khach_hang_id === Number(paymentForm.khach_hang_id))
     : hopDongList;
@@ -164,11 +174,11 @@ export default function CongNoPage() {
       addToast('warning', 'Vui lòng chọn khách hàng');
       return;
     }
-    if (!paymentForm.tai_khoan_id) {
+    if (!paymentForm.tai_khoan_tien_id) {
       addToast('warning', 'Vui lòng chọn tài khoản');
       return;
     }
-    if (!paymentForm.ghi_no || Number(paymentForm.ghi_no) <= 0) {
+    if (!paymentForm.so_tien || Number(paymentForm.so_tien) <= 0) {
       addToast('warning', 'Vui lòng nhập số tiền thu');
       return;
     }
@@ -179,39 +189,37 @@ export default function CongNoPage() {
 
     setSaving(true);
     try {
-      const taiKhoanId = Number(paymentForm.tai_khoan_id);
-
-      // Calculate so_du
-      const { data: latest } = await dongTienApi.list({ tai_khoan_id: String(taiKhoanId), limit: 1 });
-
-      let currentSoDu = 0;
-      if (latest && latest.length > 0 && latest[0].so_du != null) {
-        currentSoDu = latest[0].so_du;
-      } else {
-        const { data: allRows } = await dongTienApi.list({ tai_khoan_id: String(taiKhoanId), limit: 500 });
-        if (allRows) {
-          currentSoDu = allRows.reduce((acc, r) => acc + (r.ghi_no || 0) - (r.ghi_co || 0), 0);
-        }
-      }
-
-      const soDuMoi = currentSoDu + Number(paymentForm.ghi_no);
-
-      const payload = {
-        ngay_gio_giao_dich: paymentForm.ngay_gio_giao_dich,
-        tai_khoan_id: taiKhoanId,
-        mo_ta_giao_dich: paymentForm.mo_ta_giao_dich.trim(),
-        ghi_no: Number(paymentForm.ghi_no),
-        ghi_co: 0,
-        so_du: soDuMoi,
+      await dongTienMoiApi.create({
+        ngay_giao_dich: paymentForm.ngay_giao_dich,
+        loai_giao_dich: 'thu',
+        tai_khoan_tien_id: Number(paymentForm.tai_khoan_tien_id),
+        so_tien: Number(paymentForm.so_tien),
         khach_hang_id: Number(paymentForm.khach_hang_id),
         hop_dong_id: paymentForm.hop_dong_id ? Number(paymentForm.hop_dong_id) : null,
-      };
-
-      await dongTienApi.create(payload);
+        mo_ta_giao_dich: paymentForm.mo_ta_giao_dich.trim(),
+        trang_thai: 'hoan_thanh',
+        nguon_du_lieu: 'cong_no',
+      });
 
       addToast('success', 'Ghi nhận thanh toán thành công');
       setModalOpen(false);
+      const khId = Number(paymentForm.khach_hang_id);
       fetchData();
+      if (expandedId === khId) {
+        setLoadingDetails(true);
+        try {
+          const [phieuRes, dongTienRes] = await Promise.all([
+            phieuGiaoHangApi.list({ khach_hang_id: String(khId), limit: 500 }),
+            dongTienMoiApi.list({ khach_hang_id: String(khId), loai_giao_dich: 'thu', limit: 500 }),
+          ]);
+          setPhieuGiaoHangDetails((phieuRes.data as PhieuGiaoHang[]) || []);
+          setDongTienDetails((dongTienRes.data as DongTienMoi[]) || []);
+        } catch {
+          /* ignore refresh error */
+        } finally {
+          setLoadingDetails(false);
+        }
+      }
     } catch (err) {
       console.error('Lỗi ghi thanh toán:', err);
       addToast('error', 'Không thể ghi nhận thanh toán');
@@ -227,7 +235,7 @@ export default function CongNoPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Công nợ phải thu</h1>
-          <p className="mt-1 text-sm text-gray-500">Quản lý công nợ khách hàng</p>
+          <p className="mt-1 text-sm text-gray-500">Thống kê công nợ theo khách hàng và từng hợp đồng bán</p>
         </div>
         <button className="btn-primary flex items-center gap-2" onClick={() => openPaymentModal()}>
           <ArrowUpRight className="w-4 h-4" />
@@ -279,7 +287,7 @@ export default function CongNoPage() {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Tìm theo tên khách hàng, công ty..."
+          placeholder="Tìm theo khách hàng, số hợp đồng, dự án..."
         />
 
         <div className="flex items-center gap-2">
@@ -314,8 +322,8 @@ export default function CongNoPage() {
               <thead>
                 <tr>
                   <th className="table-header w-10"></th>
-                  <th className="table-header">Tên khách hàng</th>
-                  <th className="table-header">Tên công ty</th>
+                  <th className="table-header">Khách hàng</th>
+                  <th className="table-header text-right">Số HĐ</th>
                   <th className="table-header text-right">Tổng giá trị ghi nợ</th>
                   <th className="table-header text-right">Đã thanh toán</th>
                   <th className="table-header text-right">Còn phải thu</th>
@@ -334,9 +342,8 @@ export default function CongNoPage() {
                   </tr>
                 ) : (
                   filteredDebts.map((debt) => (
-                    <>
+                    <Fragment key={debt.khach_hang_id}>
                       <tr
-                        key={debt.khach_hang_id}
                         className="hover:bg-gray-50 transition-colors cursor-pointer"
                         onClick={() => handleExpand(debt.khach_hang_id)}
                       >
@@ -348,9 +355,13 @@ export default function CongNoPage() {
                           )}
                         </td>
                         <td className="table-cell">
-                          <span className="font-medium text-gray-900">{debt.ten_cong_ty}</span>
+                          <span className="font-medium text-gray-900">
+                            {debt.ten_cong_ty || `Khách hàng #${debt.khach_hang_id}`}
+                          </span>
                         </td>
-                        <td className="table-cell text-gray-700">{debt.ten_cong_ty || '--'}</td>
+                        <td className="table-cell text-right text-gray-600">
+                          {formatNumber((debt.hop_dong || []).length)}
+                        </td>
                         <td className="table-cell text-right whitespace-nowrap font-medium text-gray-900">
                           {formatVND(debt.tong_gia_tri_ghi_no)}
                         </td>
@@ -358,7 +369,7 @@ export default function CongNoPage() {
                           {formatVND(debt.tong_da_thanh_toan)}
                         </td>
                         <td className="table-cell text-right whitespace-nowrap">
-                          <span className={`font-semibold ${debt.con_phai_thu > 0 ? 'text-red-600' : 'text-gray-400'}`}>
+                          <span className={`font-semibold ${debt.con_phai_thu > 0 ? 'text-red-600' : debt.con_phai_thu < 0 ? 'text-blue-600' : 'text-gray-400'}`}>
                             {formatVND(debt.con_phai_thu)}
                           </span>
                         </td>
@@ -375,11 +386,72 @@ export default function CongNoPage() {
                         </td>
                       </tr>
 
-                      {/* ─── Expanded Details ────────────────────────────────── */}
                       {expandedId === debt.khach_hang_id && (
-                        <tr key={`${debt.khach_hang_id}-detail`}>
+                        <tr>
                           <td colSpan={7} className="px-4 py-0">
-                            <div className="bg-gray-50 rounded-lg p-4 my-2">
+                            <div className="bg-gray-50 rounded-lg p-4 my-2 space-y-5">
+                              {/* Thống kê theo hợp đồng bán */}
+                              <div>
+                                <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-1.5">
+                                  <FileText className="w-4 h-4 text-primary-500" />
+                                  Công nợ theo hợp đồng bán
+                                </h4>
+                                {(debt.hop_dong || []).length === 0 ? (
+                                  <p className="text-sm text-gray-400 italic">Chưa có hợp đồng liên quan</p>
+                                ) : (
+                                  <div className="overflow-x-auto rounded border border-gray-200">
+                                    <table className="w-full text-sm">
+                                      <thead>
+                                        <tr className="bg-white">
+                                          <th className="px-3 py-2 text-left font-medium text-gray-600">Số hợp đồng</th>
+                                          <th className="px-3 py-2 text-left font-medium text-gray-600">Dự án</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Ghi nợ (đã giao)</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Đã thanh toán</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Còn phải thu</th>
+                                          <th className="px-3 py-2 w-20"></th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-gray-100">
+                                        {(debt.hop_dong || []).map((hd) => (
+                                          <tr key={`${debt.khach_hang_id}-${hd.hop_dong_id ?? 'none'}`} className="bg-white">
+                                            <td className="px-3 py-1.5 font-medium text-gray-900 whitespace-nowrap">
+                                              {hd.so_hop_dong}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-gray-600 max-w-[220px] truncate">
+                                              {hd.ten_du_an || '--'}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right text-gray-900 whitespace-nowrap">
+                                              {formatVND(hd.tong_gia_tri_ghi_no)}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right text-green-600 whitespace-nowrap">
+                                              {formatVND(hd.tong_da_thanh_toan)}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                              <span className={`font-semibold ${hd.con_phai_thu > 0 ? 'text-red-600' : hd.con_phai_thu < 0 ? 'text-blue-600' : 'text-gray-400'}`}>
+                                                {formatVND(hd.con_phai_thu)}
+                                              </span>
+                                            </td>
+                                            <td className="px-3 py-1.5">
+                                              {hd.hop_dong_id ? (
+                                                <button
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openPaymentModal(debt.khach_hang_id, hd.hop_dong_id);
+                                                  }}
+                                                  className="px-2 py-0.5 rounded text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100"
+                                                >
+                                                  Ghi thu
+                                                </button>
+                                              ) : null}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </div>
+
                               {loadingDetails ? (
                                 <div className="flex items-center justify-center py-4">
                                   <div className="w-6 h-6 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
@@ -416,6 +488,21 @@ export default function CongNoPage() {
                                               </tr>
                                             ))}
                                           </tbody>
+                                          <tfoot>
+                                            <tr className="bg-amber-50">
+                                              <td colSpan={2} className="px-3 py-2 text-right font-semibold text-gray-700">
+                                                Tổng giá trị hàng đã giao
+                                              </td>
+                                              <td className="px-3 py-2 text-right font-bold text-amber-800">
+                                                {formatVND(
+                                                  phieuGiaoHangDetails.reduce(
+                                                    (sum, pgh) => sum + (Number(pgh.gia_tri_ghi_no) || 0),
+                                                    0,
+                                                  ),
+                                                )}
+                                              </td>
+                                            </tr>
+                                          </tfoot>
                                         </table>
                                       </div>
                                     )}
@@ -436,16 +523,16 @@ export default function CongNoPage() {
                                             <tr className="bg-white">
                                               <th className="px-3 py-2 text-left font-medium text-gray-600">Ngày thực hiện</th>
                                               <th className="px-3 py-2 text-left font-medium text-gray-600">Mô tả</th>
-                                              <th className="px-3 py-2 text-right font-medium text-gray-600">Ghi nợ</th>
+                                              <th className="px-3 py-2 text-right font-medium text-gray-600">Số tiền</th>
                                             </tr>
                                           </thead>
                                           <tbody className="divide-y divide-gray-100">
                                             {dongTienDetails.map((dt) => (
                                               <tr key={dt.id} className="bg-white">
-                                                <td className="px-3 py-1.5 text-gray-600">{formatDate(dt.ngay_gio_giao_dich)}</td>
-                                                <td className="px-3 py-1.5 text-gray-900 max-w-[200px] truncate">{dt.mo_ta_giao_dich}</td>
+                                                <td className="px-3 py-1.5 text-gray-600 whitespace-nowrap">{formatDateTime(dt.ngay_giao_dich)}</td>
+                                                <td className="px-3 py-1.5 text-gray-900 max-w-[200px] truncate">{dt.mo_ta_giao_dich || '--'}</td>
                                                 <td className="px-3 py-1.5 text-right font-medium text-green-600">
-                                                  {formatVND(dt.ghi_no)}
+                                                  {formatVND(dt.so_tien)}
                                                 </td>
                                               </tr>
                                             ))}
@@ -460,7 +547,7 @@ export default function CongNoPage() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))
                 )}
               </tbody>
@@ -499,8 +586,8 @@ export default function CongNoPage() {
             </label>
             <input
               type="date"
-              value={paymentForm.ngay_gio_giao_dich}
-              onChange={(e) => setPaymentForm((f) => ({ ...f, ngay_gio_giao_dich: e.target.value }))}
+              value={paymentForm.ngay_giao_dich}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, ngay_giao_dich: e.target.value }))}
               className="input-field w-full"
             />
           </div>
@@ -516,7 +603,9 @@ export default function CongNoPage() {
             >
               <option value="">-- Chọn khách hàng --</option>
               {customerDebts.map((kh) => (
-                <option key={kh.khach_hang_id} value={kh.khach_hang_id}>{kh.ten_cong_ty}</option>
+                <option key={kh.khach_hang_id} value={kh.khach_hang_id}>
+                  {kh.ten_cong_ty || `Khách hàng #${kh.khach_hang_id}`}
+                </option>
               ))}
             </select>
           </div>
@@ -542,8 +631,8 @@ export default function CongNoPage() {
               Tài khoản <span className="text-red-500">*</span>
             </label>
             <select
-              value={paymentForm.tai_khoan_id}
-              onChange={(e) => setPaymentForm((f) => ({ ...f, tai_khoan_id: e.target.value }))}
+              value={paymentForm.tai_khoan_tien_id}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, tai_khoan_tien_id: e.target.value }))}
               className="select-field w-full"
             >
               <option value="">-- Chọn tài khoản --</option>
@@ -572,8 +661,8 @@ export default function CongNoPage() {
             </label>
             <input
               type="number"
-              value={paymentForm.ghi_no}
-              onChange={(e) => setPaymentForm((f) => ({ ...f, ghi_no: e.target.value }))}
+              value={paymentForm.so_tien}
+              onChange={(e) => setPaymentForm((f) => ({ ...f, so_tien: e.target.value }))}
               className="input-field w-full"
               min={0}
               placeholder="0"
