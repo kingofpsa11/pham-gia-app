@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Fragment } from 'react';
 import { congNoApi, dongTienMoiApi, taiKhoanTienApi, hopDongApi, phieuGiaoHangApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { formatVND, formatDate, formatDateTime, formatNumber, getTodayInputValue } from '../../lib/utils';
@@ -6,10 +6,19 @@ import { textMatchesQuery } from '../../lib/searchText';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
 import EmptyState from '../../components/ui/EmptyState';
-import { Receipt, ArrowUpRight, ChevronDown, ChevronRight, Users } from 'lucide-react';
+import { Receipt, ArrowUpRight, ChevronDown, ChevronRight, Users, FileText } from 'lucide-react';
 import type { TaiKhoanTien, HopDong, PhieuGiaoHang, DongTienMoi } from '../../types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
+
+interface HopDongDebt {
+  hop_dong_id: number | null;
+  so_hop_dong: string;
+  ten_du_an: string;
+  tong_gia_tri_ghi_no: number;
+  tong_da_thanh_toan: number;
+  con_phai_thu: number;
+}
 
 interface CustomerDebt {
   khach_hang_id: number;
@@ -17,6 +26,7 @@ interface CustomerDebt {
   tong_gia_tri_ghi_no: number;
   tong_da_thanh_toan: number;
   con_phai_thu: number;
+  hop_dong?: HopDongDebt[];
 }
 
 interface PaymentFormValues {
@@ -101,10 +111,14 @@ export default function CongNoPage() {
 
   // ─── Filtered list ─────────────────────────────────────────────────────────
   const filteredDebts = customerDebts.filter((d) => {
-    // Search filter
-    if (search.trim() && !textMatchesQuery(d.ten_cong_ty, search)) return false;
+    if (search.trim()) {
+      const matchKh = textMatchesQuery(d.ten_cong_ty, search);
+      const matchHd = (d.hop_dong || []).some(
+        (hd) => textMatchesQuery(hd.so_hop_dong, search) || textMatchesQuery(hd.ten_du_an, search),
+      );
+      if (!matchKh && !matchHd) return false;
+    }
 
-    // Filter mode
     if (filterMode === 'debt' && d.con_phai_thu <= 0) return false;
     if (filterMode === 'paid' && d.con_phai_thu > 0) return false;
 
@@ -142,15 +156,15 @@ export default function CongNoPage() {
   }
 
   // ─── Payment modal ─────────────────────────────────────────────────────────
-  function openPaymentModal(khachHangId?: number) {
+  function openPaymentModal(khachHangId?: number, hopDongId?: number | null) {
     setPaymentForm({
       ...emptyPaymentForm,
       khach_hang_id: khachHangId ? String(khachHangId) : '',
+      hop_dong_id: hopDongId ? String(hopDongId) : '',
     });
     setModalOpen(true);
   }
 
-  // Filter hop_dong by selected khach_hang
   const filteredHopDong = paymentForm.khach_hang_id
     ? hopDongList.filter((hd) => hd.khach_hang_id === Number(paymentForm.khach_hang_id))
     : hopDongList;
@@ -221,7 +235,7 @@ export default function CongNoPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Công nợ phải thu</h1>
-          <p className="mt-1 text-sm text-gray-500">Quản lý công nợ khách hàng</p>
+          <p className="mt-1 text-sm text-gray-500">Thống kê công nợ theo khách hàng và từng hợp đồng bán</p>
         </div>
         <button className="btn-primary flex items-center gap-2" onClick={() => openPaymentModal()}>
           <ArrowUpRight className="w-4 h-4" />
@@ -273,7 +287,7 @@ export default function CongNoPage() {
         <SearchInput
           value={search}
           onChange={setSearch}
-          placeholder="Tìm theo tên khách hàng, công ty..."
+          placeholder="Tìm theo khách hàng, số hợp đồng, dự án..."
         />
 
         <div className="flex items-center gap-2">
@@ -308,8 +322,8 @@ export default function CongNoPage() {
               <thead>
                 <tr>
                   <th className="table-header w-10"></th>
-                  <th className="table-header">Tên khách hàng</th>
-                  <th className="table-header">Tên công ty</th>
+                  <th className="table-header">Khách hàng</th>
+                  <th className="table-header text-right">Số HĐ</th>
                   <th className="table-header text-right">Tổng giá trị ghi nợ</th>
                   <th className="table-header text-right">Đã thanh toán</th>
                   <th className="table-header text-right">Còn phải thu</th>
@@ -328,9 +342,8 @@ export default function CongNoPage() {
                   </tr>
                 ) : (
                   filteredDebts.map((debt) => (
-                    <>
+                    <Fragment key={debt.khach_hang_id}>
                       <tr
-                        key={debt.khach_hang_id}
                         className="hover:bg-gray-50 transition-colors cursor-pointer"
                         onClick={() => handleExpand(debt.khach_hang_id)}
                       >
@@ -342,9 +355,13 @@ export default function CongNoPage() {
                           )}
                         </td>
                         <td className="table-cell">
-                          <span className="font-medium text-gray-900">{debt.ten_cong_ty}</span>
+                          <span className="font-medium text-gray-900">
+                            {debt.ten_cong_ty || `Khách hàng #${debt.khach_hang_id}`}
+                          </span>
                         </td>
-                        <td className="table-cell text-gray-700">{debt.ten_cong_ty || '--'}</td>
+                        <td className="table-cell text-right text-gray-600">
+                          {formatNumber((debt.hop_dong || []).length)}
+                        </td>
                         <td className="table-cell text-right whitespace-nowrap font-medium text-gray-900">
                           {formatVND(debt.tong_gia_tri_ghi_no)}
                         </td>
@@ -352,7 +369,7 @@ export default function CongNoPage() {
                           {formatVND(debt.tong_da_thanh_toan)}
                         </td>
                         <td className="table-cell text-right whitespace-nowrap">
-                          <span className={`font-semibold ${debt.con_phai_thu > 0 ? 'text-red-600' : 'text-gray-400'}`}>
+                          <span className={`font-semibold ${debt.con_phai_thu > 0 ? 'text-red-600' : debt.con_phai_thu < 0 ? 'text-blue-600' : 'text-gray-400'}`}>
                             {formatVND(debt.con_phai_thu)}
                           </span>
                         </td>
@@ -369,11 +386,72 @@ export default function CongNoPage() {
                         </td>
                       </tr>
 
-                      {/* ─── Expanded Details ────────────────────────────────── */}
                       {expandedId === debt.khach_hang_id && (
-                        <tr key={`${debt.khach_hang_id}-detail`}>
+                        <tr>
                           <td colSpan={7} className="px-4 py-0">
-                            <div className="bg-gray-50 rounded-lg p-4 my-2">
+                            <div className="bg-gray-50 rounded-lg p-4 my-2 space-y-5">
+                              {/* Thống kê theo hợp đồng bán */}
+                              <div>
+                                <h4 className="text-sm font-semibold text-gray-700 mb-2 flex items-center gap-1.5">
+                                  <FileText className="w-4 h-4 text-primary-500" />
+                                  Công nợ theo hợp đồng bán
+                                </h4>
+                                {(debt.hop_dong || []).length === 0 ? (
+                                  <p className="text-sm text-gray-400 italic">Chưa có hợp đồng liên quan</p>
+                                ) : (
+                                  <div className="overflow-x-auto rounded border border-gray-200">
+                                    <table className="w-full text-sm">
+                                      <thead>
+                                        <tr className="bg-white">
+                                          <th className="px-3 py-2 text-left font-medium text-gray-600">Số hợp đồng</th>
+                                          <th className="px-3 py-2 text-left font-medium text-gray-600">Dự án</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Ghi nợ (đã giao)</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Đã thanh toán</th>
+                                          <th className="px-3 py-2 text-right font-medium text-gray-600">Còn phải thu</th>
+                                          <th className="px-3 py-2 w-20"></th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-gray-100">
+                                        {(debt.hop_dong || []).map((hd) => (
+                                          <tr key={`${debt.khach_hang_id}-${hd.hop_dong_id ?? 'none'}`} className="bg-white">
+                                            <td className="px-3 py-1.5 font-medium text-gray-900 whitespace-nowrap">
+                                              {hd.so_hop_dong}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-gray-600 max-w-[220px] truncate">
+                                              {hd.ten_du_an || '--'}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right text-gray-900 whitespace-nowrap">
+                                              {formatVND(hd.tong_gia_tri_ghi_no)}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right text-green-600 whitespace-nowrap">
+                                              {formatVND(hd.tong_da_thanh_toan)}
+                                            </td>
+                                            <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                              <span className={`font-semibold ${hd.con_phai_thu > 0 ? 'text-red-600' : hd.con_phai_thu < 0 ? 'text-blue-600' : 'text-gray-400'}`}>
+                                                {formatVND(hd.con_phai_thu)}
+                                              </span>
+                                            </td>
+                                            <td className="px-3 py-1.5">
+                                              {hd.hop_dong_id ? (
+                                                <button
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    openPaymentModal(debt.khach_hang_id, hd.hop_dong_id);
+                                                  }}
+                                                  className="px-2 py-0.5 rounded text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100"
+                                                >
+                                                  Ghi thu
+                                                </button>
+                                              ) : null}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </div>
+
                               {loadingDetails ? (
                                 <div className="flex items-center justify-center py-4">
                                   <div className="w-6 h-6 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
@@ -469,7 +547,7 @@ export default function CongNoPage() {
                           </td>
                         </tr>
                       )}
-                    </>
+                    </Fragment>
                   ))
                 )}
               </tbody>
@@ -525,7 +603,9 @@ export default function CongNoPage() {
             >
               <option value="">-- Chọn khách hàng --</option>
               {customerDebts.map((kh) => (
-                <option key={kh.khach_hang_id} value={kh.khach_hang_id}>{kh.ten_cong_ty}</option>
+                <option key={kh.khach_hang_id} value={kh.khach_hang_id}>
+                  {kh.ten_cong_ty || `Khách hàng #${kh.khach_hang_id}`}
+                </option>
               ))}
             </select>
           </div>
