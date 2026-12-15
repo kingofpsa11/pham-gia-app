@@ -588,6 +588,52 @@ export function generateSoHopDong(nam = new Date().getFullYear()): string {
   return `01/HĐMB/${nam}/PG-`;
 }
 
+function formatSoHopDongBan(stt: number, nam = new Date().getFullYear()): string {
+  return `${String(stt).padStart(2, '0')}/HĐMB/${nam}/PG-`;
+}
+
+/** Lấy STT = dãy số đầu tiên trong số hợp đồng bán. */
+export function parseSttTuSoHopDong(so: string | undefined | null): number | null {
+  const m = String(so || '').trim().match(/^(\d+)/);
+  if (!m) return null;
+  const stt = parseInt(m[1], 10);
+  return Number.isFinite(stt) ? stt : null;
+}
+
+function parseSoHopDongBan(so: string | undefined | null): { stt: number; nam: number | null; suffix: string } | null {
+  const s = String(so || '').trim();
+  const classic = s.match(/^(\d+)\/H[ĐD]MB\/(\d{4})(.*)$/i);
+  if (classic) {
+    return {
+      stt: parseInt(classic[1], 10),
+      nam: parseInt(classic[2], 10),
+      suffix: classic[3] || '',
+    };
+  }
+  const stt = parseSttTuSoHopDong(s);
+  if (stt == null) return null;
+  return { stt, nam: null, suffix: '' };
+}
+
+/** Giữ phần đuôi tùy chỉnh (vd. /PG-PIDI), chỉ đổi STT + năm theo số tiếp theo. */
+export function applyNextSoHopDong(
+  currentSo: string | undefined | null,
+  nextSo: string | undefined | null,
+  nam = new Date().getFullYear(),
+): string {
+  const year = Number(nam) || new Date().getFullYear();
+  const stt = parseSttTuSoHopDong(nextSo) || 1;
+  const parsed = parseSoHopDongBan(currentSo);
+  if (parsed && parsed.nam != null) {
+    const suffix = parsed.suffix || '';
+    if (!suffix || /^\/PG-?$/i.test(suffix)) {
+      return formatSoHopDongBan(stt, year);
+    }
+    return `${String(stt).padStart(2, '0')}/HĐMB/${year}${suffix}`;
+  }
+  return formatSoHopDongBan(stt, year);
+}
+
 export function buildTenFolderHopDong(soHopDong: string, tenKhachHang: string, tenDuAn: string): string {
   const sttMatch = String(soHopDong || '').trim().match(/^(\d+)\//);
   const stt = sttMatch ? String(parseInt(sttMatch[1], 10)).padStart(2, '0') : '01';
