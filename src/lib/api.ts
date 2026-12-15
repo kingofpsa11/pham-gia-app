@@ -335,13 +335,17 @@ export const dashboardApi = {
 
 // ===================== CONG NO =====================
 export const congNoApi = {
-  list: () =>
+  list: (params: { date_from?: string; date_to?: string } = {}) =>
     request<{
       data: any[];
+      date_from?: string | null;
+      date_to?: string | null;
       tong_cong_no_phai_thu: number;
       so_khach_hang_dang_no: number;
       tong_da_thu_thang_nay: number;
-    }>('/cong-no'),
+      tong_phat_sinh_tang?: number;
+      tong_phat_sinh_giam?: number;
+    }>(`/cong-no${buildQuery(params)}`),
 };
 
 // ===================== TAI KHOAN TIEN =====================
