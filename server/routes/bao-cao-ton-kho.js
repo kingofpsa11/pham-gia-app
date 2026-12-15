@@ -19,6 +19,8 @@ function startOfMonthISO() {
  * Báo cáo tồn kho theo kỳ.
  * GET /api/bao-cao-ton-kho?date_from=&date_to=&search=&chi_hien_phat_sinh=1
  *
+ * Chỉ tính bút toán còn gắn chứng từ (phiếu nhập / phiếu giao).
+ * Kỳ lọc theo ngày chứng từ (ngay_nhap / ngay_giao) — khớp danh sách nguồn.
  * ton_cuoi = ton_kho hiện tại − nhập sau date_to + xuất sau date_to
  * ton_dau  = ton_cuoi − nhập trong kỳ + xuất trong kỳ
  */
@@ -45,19 +47,25 @@ router.get('/bao-cao-ton-kho', async (req, res) => {
          vt.don_vi_tinh,
          vt.ton_kho AS ton_hien_tai,
          COALESCE(SUM(CASE
-           WHEN ps.loai = 'nhap' AND DATE(ps.tao_luc) >= ? AND DATE(ps.tao_luc) <= ?
+           WHEN ps.loai = 'nhap' AND pnh.id IS NOT NULL
+                AND DATE(pnh.ngay_nhap) >= ? AND DATE(pnh.ngay_nhap) <= ?
            THEN ps.so_luong ELSE 0 END), 0) AS nhap_ky,
          COALESCE(SUM(CASE
-           WHEN ps.loai = 'xuat' AND DATE(ps.tao_luc) >= ? AND DATE(ps.tao_luc) <= ?
+           WHEN ps.loai = 'xuat' AND pgh.id IS NOT NULL
+                AND DATE(pgh.ngay_giao) >= ? AND DATE(pgh.ngay_giao) <= ?
            THEN ps.so_luong ELSE 0 END), 0) AS xuat_ky,
          COALESCE(SUM(CASE
-           WHEN ps.loai = 'nhap' AND DATE(ps.tao_luc) > ?
+           WHEN ps.loai = 'nhap' AND pnh.id IS NOT NULL AND DATE(pnh.ngay_nhap) > ?
            THEN ps.so_luong ELSE 0 END), 0) AS nhap_sau,
          COALESCE(SUM(CASE
-           WHEN ps.loai = 'xuat' AND DATE(ps.tao_luc) > ?
+           WHEN ps.loai = 'xuat' AND pgh.id IS NOT NULL AND DATE(pgh.ngay_giao) > ?
            THEN ps.so_luong ELSE 0 END), 0) AS xuat_sau
        FROM vat_tu vt
        LEFT JOIN ton_kho_phat_sinh ps ON ps.vat_tu_id = vt.id
+       LEFT JOIN phieu_nhap_hang pnh
+         ON ps.ref_type = 'phieu_nhap_hang' AND ps.ref_id = pnh.id
+       LEFT JOIN phieu_giao_hang pgh
+         ON ps.ref_type = 'phieu_giao_hang' AND ps.ref_id = pgh.id
        ${searchSql}
        GROUP BY vt.id, vt.ma_vat_tu, vt.ten_vat_tu, vt.don_vi_tinh, vt.ton_kho
        ORDER BY vt.ma_vat_tu ASC`,
@@ -131,8 +139,8 @@ router.get('/bao-cao-ton-kho', async (req, res) => {
            ON ps.ref_type = 'phieu_nhap_hang' AND ps.ref_id = pnh.id
          LEFT JOIN hop_dong_mua hdm ON pnh.hop_dong_mua_id = hdm.id
          WHERE ps.loai = 'nhap'
-           AND DATE(ps.tao_luc) >= ?
-           AND DATE(ps.tao_luc) <= ?
+           AND DATE(pnh.ngay_nhap) >= ?
+           AND DATE(pnh.ngay_nhap) <= ?
            AND ps.vat_tu_id IN (${placeholders})
          ORDER BY ps.vat_tu_id ASC, pnh.ngay_nhap ASC, pnh.id ASC, ps.id ASC`,
         [dateFrom, dateTo, ...vatTuIdsNhap],
@@ -188,8 +196,8 @@ router.get('/bao-cao-ton-kho', async (req, res) => {
            ON ps.ref_type = 'phieu_giao_hang' AND ps.ref_id = pgh.id
          LEFT JOIN hop_dong hd ON pgh.hop_dong_id = hd.id
          WHERE ps.loai = 'xuat'
-           AND DATE(ps.tao_luc) >= ?
-           AND DATE(ps.tao_luc) <= ?
+           AND DATE(pgh.ngay_giao) >= ?
+           AND DATE(pgh.ngay_giao) <= ?
            AND ps.vat_tu_id IN (${placeholders})
          ORDER BY ps.vat_tu_id ASC, pgh.ngay_giao ASC, pgh.id ASC, ps.id ASC`,
         [dateFrom, dateTo, ...vatTuIdsXuat],
