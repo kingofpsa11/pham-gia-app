@@ -6,7 +6,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   formatVND,
   formatDate,
-  sortTheoNgayMoiNhat,
   trangThaiHopDongLabel,
   trangThaiHopDongColor,
 } from '../../lib/utils';
@@ -15,7 +14,7 @@ import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
 import Pagination from '../../components/ui/Pagination';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
-import { Plus, Trash2, FileText } from 'lucide-react';
+import { Plus, Trash2, FileText, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import type { HopDong, KhachHang } from '../../types';
 
 const PAGE_SIZE = 10;
@@ -40,6 +39,9 @@ export default function HopDongList() {
   const [filterTrangThai, setFilterTrangThai] = useState('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
+  /** Mặc định: ngày mới → cũ */
+  const [sortBy, setSortBy] = useState('ngay_hop_dong');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const [deleteTarget, setDeleteTarget] = useState<HopDongRow | null>(null);
 
@@ -54,6 +56,8 @@ export default function HopDongList() {
         trang_thai: filterTrangThai || undefined,
         date_from: filterDateFrom || undefined,
         date_to: filterDateTo || undefined,
+        sort_by: sortBy,
+        sort_dir: sortDir,
         page: currentPage,
         limit: PAGE_SIZE,
       });
@@ -64,7 +68,7 @@ export default function HopDongList() {
         tong_gia_tri: r.tong_gia_tri,
       }));
 
-      setData(sortTheoNgayMoiNhat(hopDongRows, (r) => r.ngay_hop_dong));
+      setData(hopDongRows);
       setTotalCount(res.total || 0);
     } catch (err) {
       console.error('Loi tai danh sach hop dong:', err);
@@ -72,7 +76,59 @@ export default function HopDongList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, search, filterKhachHang, filterTrangThai, filterDateFrom, filterDateTo, addToast]);
+  }, [
+    currentPage,
+    search,
+    filterKhachHang,
+    filterTrangThai,
+    filterDateFrom,
+    filterDateTo,
+    sortBy,
+    sortDir,
+    addToast,
+  ]);
+
+  function toggleSort(column: string) {
+    setCurrentPage(1);
+    if (sortBy === column) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(column);
+      setSortDir(
+        column === 'ngay_hop_dong' || column === 'tong_gia_tri' || column === 'phi_van_chuyen'
+          ? 'desc'
+          : 'asc',
+      );
+    }
+  }
+
+  function SortHeader({
+    column,
+    label,
+    align = 'left',
+  }: {
+    column: string;
+    label: string;
+    align?: 'left' | 'right';
+  }) {
+    const active = sortBy === column;
+    const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+    return (
+      <th className={`table-header ${align === 'right' ? 'text-right' : ''}`}>
+        <button
+          type="button"
+          onClick={() => toggleSort(column)}
+          className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
+            align === 'right' ? 'ml-auto' : ''
+          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          title="Sắp xếp"
+        >
+          {label}
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      </th>
+    );
+  }
 
   useEffect(() => {
     fetchHopDong();
@@ -186,13 +242,13 @@ export default function HopDongList() {
             <table className="w-full">
               <thead>
                 <tr>
-                  <th className="table-header">Số HĐ</th>
-                  <th className="table-header">Ngày</th>
-                  <th className="table-header">Khách hàng</th>
-                  <th className="table-header">Dự án</th>
-                  <th className="table-header">Trạng thái</th>
-                  <th className="table-header text-right">Phí vận chuyển</th>
-                  <th className="table-header text-right">Tổng giá trị</th>
+                  <SortHeader column="so_hop_dong" label="Số HĐ" />
+                  <SortHeader column="ngay_hop_dong" label="Ngày" />
+                  <SortHeader column="ten_cong_ty" label="Khách hàng" />
+                  <SortHeader column="ten_du_an" label="Dự án" />
+                  <SortHeader column="trang_thai" label="Trạng thái" />
+                  <SortHeader column="phi_van_chuyen" label="Phí vận chuyển" align="right" />
+                  <SortHeader column="tong_gia_tri" label="Tổng giá trị" align="right" />
                   <th className="table-header w-20"></th>
                 </tr>
               </thead>
