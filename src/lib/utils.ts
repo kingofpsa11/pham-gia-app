@@ -588,6 +588,32 @@ export function generateSoHopDong(nam = new Date().getFullYear()): string {
   return `01/HĐMB/${nam}/PG-`;
 }
 
+export function parseSttTuSoHopDong(soHopDong: string | null | undefined): number | null {
+  const match = String(soHopDong || '').trim().match(/^(\d+)(?=\/)/);
+  if (!match) return null;
+  const stt = parseInt(match[1], 10);
+  return Number.isFinite(stt) && stt > 0 ? stt : null;
+}
+
+export function applyNextSoHopDong(
+  currentSoHopDong: string | null | undefined,
+  nextSoHopDong: string,
+  nam = new Date().getFullYear(),
+): string {
+  const nextStt = parseSttTuSoHopDong(nextSoHopDong);
+  if (nextStt == null) return nextSoHopDong;
+
+  const current = String(currentSoHopDong || '').trim();
+  if (!current) return nextSoHopDong;
+
+  const restMatch = current.match(/^\d+(\/.*)$/);
+  if (!restMatch) return nextSoHopDong;
+
+  const stt = String(nextStt).padStart(2, '0');
+  const rest = restMatch[1].replace(/(\/)\d{4}(\/)/, `$1${nam}$2`);
+  return `${stt}${rest}`;
+}
+
 export function buildTenFolderHopDong(soHopDong: string, tenKhachHang: string, tenDuAn: string): string {
   const sttMatch = String(soHopDong || '').trim().match(/^(\d+)\//);
   const stt = sttMatch ? String(parseInt(sttMatch[1], 10)).padStart(2, '0') : '01';
