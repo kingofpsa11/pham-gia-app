@@ -29,9 +29,9 @@ import {
 } from '../../lib/dongTienCk';
 import { downloadDongTienExcel } from '../../lib/dongTienExcel';
 import {
-  displayParentLabel,
+  compareRootHangMuc,
   groupHangMucOptions,
-  parentGroupOrder,
+  rootHangMuc,
   type HangMucSelectOption,
 } from '../../lib/hangMucParents';
 import { textMatchesQuery } from '../../lib/searchText';
@@ -99,8 +99,6 @@ interface BuildHangMucOpts {
   taiKhoanPhamVi?: PhamViTaiKhoan;
   useCount?: Record<number, number>;
   pinnedIds?: number[];
-  /** Bộ lọc trang: luôn hiện đủ năm nhóm cha, kể cả nhóm chưa có mục con. */
-  showEmptyGroups?: boolean;
 }
 
 function allowedHangMucPhamVi(tkPhamVi?: PhamViTaiKhoan): Set<string> | null {
@@ -203,8 +201,8 @@ function filterHangMucForContext(
   return ensureSelectedHangMuc(byLoai, selectedId || '', fullList);
 }
 
-function buildHangMucOptions(list: HangMucThuChi[], opts?: BuildHangMucOpts): HangMucSelectOption[] {
-  const tree = groupHangMucOptions(list, { showEmptyGroups: opts?.showEmptyGroups });
+export function buildHangMucOptions(list: HangMucThuChi[], opts?: BuildHangMucOpts): HangMucSelectOption[] {
+  const tree = groupHangMucOptions(list);
   return prependFrequentHangMuc(list, tree, opts?.useCount, opts?.pinnedIds);
 }
 
@@ -234,20 +232,18 @@ function prependFrequentHangMuc(
       : []);
   if (!used.length) return tree;
 
-  const groups = new Map<string, { label: string; items: HangMucThuChi[] }>();
+  const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
   for (const hm of used) {
-    const label = displayParentLabel(hm, byId);
-    let group = groups.get(label);
+    const root = rootHangMuc(hm, byId);
+    let group = groups.get(root.id);
     if (!group) {
-      group = { label, items: [] };
-      groups.set(label, group);
+      group = { root, items: [] };
+      groups.set(root.id, group);
     }
     group.items.push(hm);
   }
 
-  const ordered = [...groups.values()].sort(
-    (a, b) => parentGroupOrder(a.label) - parentGroupOrder(b.label) || a.label.localeCompare(b.label, 'vi'),
-  );
+  const ordered = [...groups.values()].sort((a, b) => compareRootHangMuc(a.root, b.root));
   for (const group of ordered) {
     group.items.sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi'));
   }
@@ -259,7 +255,7 @@ function prependFrequentHangMuc(
   for (const group of ordered) {
     frequent.push({
       id: sep,
-      label: group.label,
+      label: group.root.ten_hang_muc,
       indent: 1,
       isParent: true,
       disabled: true,
@@ -310,7 +306,7 @@ function renderHangMucSelectOptions(
   ));
 }
 
-function HangMucDropdown({
+export function HangMucDropdown({
   value,
   onChange,
   options,
@@ -1774,19 +1770,19 @@ export default function DongTienMoiList() {
     const leaves = hangMucList.filter((hm) => isLeafHangMuc(hm, hangMucList));
     const byId = new Map(hangMucList.map((h) => [h.id, h]));
     const q = pinSearch.trim();
-    const groups = new Map<string, { label: string; items: HangMucThuChi[] }>();
+    const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
     for (const hm of leaves) {
       if (q && !textMatchesQuery(hm.ten_hang_muc, q)) continue;
-      const label = displayParentLabel(hm, byId);
-      let group = groups.get(label);
+      const root = rootHangMuc(hm, byId);
+      let group = groups.get(root.id);
       if (!group) {
-        group = { label, items: [] };
-        groups.set(label, group);
+        group = { root, items: [] };
+        groups.set(root.id, group);
       }
       group.items.push(hm);
     }
     return [...groups.values()]
-      .sort((a, b) => parentGroupOrder(a.label) - parentGroupOrder(b.label) || a.label.localeCompare(b.label, 'vi'))
+      .sort((a, b) => compareRootHangMuc(a.root, b.root))
       .map((group) => ({
         ...group,
         items: [...group.items].sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi')),
@@ -2368,7 +2364,7 @@ export default function DongTienMoiList() {
               value={filters.hang_muc_thu_chi_id}
               placeholder="Tất cả"
               allowClear
-              options={buildHangMucOptions(hangMucList, { useCount: hangMucUseCount, pinnedIds: pinnedHangMucIds, showEmptyGroups: true })}
+              options={buildHangMucOptions(hangMucList, { useCount: hangMucUseCount, pinnedIds: pinnedHangMucIds })}
               onChange={(v) => setFilters(f => ({ ...f, hang_muc_thu_chi_id: v }))}
               buttonClassName="select-field w-full text-left !text-[11px] !py-1 !h-7"
             />
@@ -2965,8 +2961,8 @@ export default function DongTienMoiList() {
             {pinLeafGroups.length === 0 ? (
               <p className="px-3 py-4 text-sm text-gray-400">Không có mục nhỏ phù hợp</p>
             ) : pinLeafGroups.map((group) => (
-              <div key={group.label} className="px-3 py-2">
-                <p className="text-xs font-bold text-teal-800 mb-1">{group.label}</p>
+              <div key={group.root.id} className="px-3 py-2">
+                <p className="text-xs font-bold text-teal-800 mb-1">{group.root.ten_hang_muc}</p>
                 <div className="space-y-1">
                   {group.items.map((hm) => (
                     <label key={hm.id} className="flex items-center gap-2 text-sm text-gray-800 cursor-pointer">
