@@ -31,6 +31,7 @@ import { downloadDongTienExcel } from '../../lib/dongTienExcel';
 import {
   compareRootHangMuc,
   groupHangMucOptions,
+  normalizeHangMucName,
   rootHangMuc,
   type HangMucSelectOption,
 } from '../../lib/hangMucParents';
@@ -532,12 +533,33 @@ function isHangMucHopDongCongTrinh(hm: HangMucThuChi, list: HangMucThuChi[]): bo
   return false;
 }
 
-/** Gắn KH / NCC / Hợp đồng khi chọn Chi phí hợp đồng / công trình (hoặc hạng mục thu có liên kết HĐ). */
+/** Nhóm Thu công ty (THU.CT) hoặc hạng mục thu phạm vi công ty — hiện cột khách hàng / HĐ. */
+function isHangMucThuCongTy(hm: HangMucThuChi, list: HangMucThuChi[]): boolean {
+  let cur: HangMucThuChi | undefined = hm;
+  while (cur) {
+    const ma = String(cur.ma_hang_muc || '').trim().toUpperCase();
+    if (ma === 'THU.CT' || ma.startsWith('THU.CT.')) return true;
+    const ten = normalizeHangMucName(cur.ten_hang_muc || '');
+    if (ten === 'thu cong ty') return true;
+    if (
+      (cur.loai_giao_dich === 'thu' || cur.loai_giao_dich === 'tat_ca')
+      && cur.pham_vi === 'cong_ty'
+    ) {
+      return true;
+    }
+    if (!cur.parent_id) break;
+    cur = list.find((h) => h.id === cur!.parent_id);
+  }
+  return false;
+}
+
+/** Gắn KH / NCC / Hợp đồng khi chọn Chi phí HĐ/công trình, Thu công ty, hoặc hạng mục có gắn HĐ. */
 function showDoiTuongTagFields(hangMucId: string, list: HangMucThuChi[]): boolean {
   if (!hangMucId) return false;
   const hm = list.find((h) => String(h.id) === hangMucId);
   if (!hm) return false;
   if (isHangMucHopDongCongTrinh(hm, list)) return true;
+  if (isHangMucThuCongTy(hm, list)) return true;
   return !!hm.ap_dung_cho_hop_dong;
 }
 
