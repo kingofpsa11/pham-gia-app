@@ -2090,7 +2090,7 @@ export default function DongTienMoiList() {
                                 buttonClassName="w-full text-left text-xs px-1.5 py-1 border border-teal-200 rounded bg-white"
                               />
                             </td>
-                            {/* KH — thu: KH+HĐ; chi HĐ/công trình: KH+NCC+HĐ */}
+                            {/* KH / ĐVSX / NCC / HĐ — hiện khi hạng mục cần đối tượng (thu công ty, chi HĐ/CT, ...) */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
                               {showDoiTuong && (isThu || isChi) ? (
                                 <div className="relative">
@@ -2133,7 +2133,7 @@ export default function DongTienMoiList() {
                             </td>
                             {/* Đơn vị sản xuất — tìm theo tên, lưu text */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
-                              {showDoiTuong && isChi ? (
+                              {showDoiTuong && (isThu || isChi) ? (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
                                   onMouseDown={(e) => e.stopPropagation()}
@@ -2156,7 +2156,7 @@ export default function DongTienMoiList() {
                             </td>
                             {/* Nhà cung cấp — tìm theo tên, lưu id */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
-                              {showDoiTuong && isChi ? (
+                              {showDoiTuong && (isThu || isChi) ? (
                                 <div
                                   onClick={(e) => e.stopPropagation()}
                                   onMouseDown={(e) => e.stopPropagation()}
@@ -2782,6 +2782,32 @@ export default function DongTienMoiList() {
                   <option value="">-- Hợp đồng --</option>
                   {hopDongFiltered.map(hd => <option key={hd.id} value={hd.id}>{hd.so_hop_dong}</option>)}
                 </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Đơn vị sản xuất</label>
+                <NhaCungCapFilterField
+                  value={form.don_vi_san_xuat}
+                  valueMode="name"
+                  onChange={(ten) => setForm((f) => ({ ...f, don_vi_san_xuat: ten }))}
+                  options={nhaCungCapList}
+                  placeholder="Tìm đơn vị sản xuất..."
+                  emptyLabel="Không tìm thấy đơn vị sản xuất"
+                  clearTitle="Xóa đơn vị sản xuất"
+                  className="w-full"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Nhà cung cấp</label>
+                <NhaCungCapFilterField
+                  value={form.nha_cung_cap_id}
+                  valueMode="id"
+                  onChange={(id) => setForm((f) => ({ ...f, nha_cung_cap_id: id, hop_dong_mua_id: '' }))}
+                  options={nhaCungCapList}
+                  placeholder="Tìm nhà cung cấp..."
+                  emptyLabel="Không tìm thấy nhà cung cấp"
+                  clearTitle="Xóa nhà cung cấp"
+                  className="w-full"
+                />
               </div>
             </div>
           )}
