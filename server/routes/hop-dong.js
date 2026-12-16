@@ -184,7 +184,41 @@ router.get('/hop-dong', async (req, res) => {
     const trangThai = String(req.query.trang_thai || '');
     const dateFrom = String(req.query.date_from || '');
     const dateTo = String(req.query.date_to || '');
+    const sortByRaw = String(req.query.sort_by || 'ngay_hop_dong').trim();
+    const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
     const { page, limit, offset } = parsePaging(req.query);
+
+    const trangThaiOrder = `CASE hd.trang_thai
+      WHEN 'Hieu luc' THEN 0
+      WHEN 'Hoan thanh' THEN 1
+      WHEN 'Thanh ly' THEN 2
+      WHEN 'Huy' THEN 3
+      ELSE 4
+    END`;
+    const tongGiaTriExpr = `(
+      SELECT COALESCE(SUM(
+        (COALESCE(hdct.so_luong, 0) * COALESCE(hdct.gia_hop_dong, 0))
+        * (1 + COALESCE(hdct.thue_suat, 0) / 100)
+      ), 0)
+      FROM hop_dong_chi_tiet hdct
+      WHERE hdct.hop_dong_id = hd.id
+    )`;
+    const sortMap = {
+      so_hop_dong: 'hd.so_hop_dong',
+      ngay_hop_dong: 'UNIX_TIMESTAMP(hd.ngay_hop_dong)',
+      ten_cong_ty: 'kh.ten_cong_ty',
+      ten_du_an: 'hd.ten_du_an',
+      trang_thai: trangThaiOrder,
+      tong_gia_tri: tongGiaTriExpr,
+      phi_van_chuyen: 'hd.phi_van_chuyen',
+    };
+    const sortBy = sortByRaw in sortMap ? sortByRaw : 'ngay_hop_dong';
+    const sortExpr = sortMap[sortBy];
+    const sortDir = sortDirRaw === 'asc' ? 'ASC' : 'DESC';
+    const orderSecondary =
+      sortBy === 'ngay_hop_dong'
+        ? `hd.id DESC`
+        : `UNIX_TIMESTAMP(hd.ngay_hop_dong) DESC, hd.id DESC`;
 
     const conditions = [];
     const params = [];
@@ -220,13 +254,7 @@ router.get('/hop-dong', async (req, res) => {
     );
     const rows = await query(
       `${HD_JOIN_SELECT}
-       ${where} ORDER BY CASE hd.trang_thai
-         WHEN 'Hieu luc' THEN 0
-         WHEN 'Hoan thanh' THEN 1
-         WHEN 'Thanh ly' THEN 2
-         WHEN 'Huy' THEN 3
-         ELSE 4
-       END ASC, UNIX_TIMESTAMP(hd.ngay_hop_dong) DESC, hd.id DESC ${sqlLimitOffset(limit, offset)}`,
+       ${where} ORDER BY ${sortExpr} ${sortDir}, ${orderSecondary} ${sqlLimitOffset(limit, offset)}`,
       params
     );
 
@@ -257,6 +285,8 @@ router.get('/hop-dong', async (req, res) => {
       total: countRow?.total || 0,
       page,
       limit,
+      sort_by: sortBy,
+      sort_dir: sortDir.toLowerCase(),
     });
   } catch (err) {
     return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº£i há»£p Ä‘á»“ng');
