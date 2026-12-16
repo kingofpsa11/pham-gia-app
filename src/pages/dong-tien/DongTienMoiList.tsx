@@ -28,6 +28,12 @@ import {
   resolveCkCounterpartName,
 } from '../../lib/dongTienCk';
 import { downloadDongTienExcel } from '../../lib/dongTienExcel';
+import {
+  displayParentLabel,
+  groupHangMucOptions,
+  parentGroupOrder,
+  type HangMucSelectOption,
+} from '../../lib/hangMucParents';
 import { textMatchesQuery } from '../../lib/searchText';
 import {
   Plus, Pencil, Trash2, Banknote, Search,
@@ -74,14 +80,6 @@ const PHAM_VI_COLOR: Record<string, string> = {
 };
 
 // ─── Build grouped hang muc options for <select> ─────────────────────────────
-interface HangMucSelectOption {
-  id: number;
-  label: string;
-  indent: number;
-  isParent: boolean;
-  disabled?: boolean;
-  tone?: 'frequent' | 'all';
-}
 
 const HANG_MUC_GHIM_KEY = 'dong-tien-hang-muc-ghim';
 
@@ -101,6 +99,8 @@ interface BuildHangMucOpts {
   taiKhoanPhamVi?: PhamViTaiKhoan;
   useCount?: Record<number, number>;
   pinnedIds?: number[];
+  /** Bộ lọc trang: luôn hiện đủ năm nhóm cha, kể cả nhóm chưa có mục con. */
+  showEmptyGroups?: boolean;
 }
 
 function allowedHangMucPhamVi(tkPhamVi?: PhamViTaiKhoan): Set<string> | null {
@@ -203,104 +203,9 @@ function filterHangMucForContext(
   return ensureSelectedHangMuc(byLoai, selectedId || '', fullList);
 }
 
-function isCaNhanChiRoot(hm: HangMucThuChi): boolean {
-  if (hm.ma_hang_muc === 'CHI.CN') return true;
-  const ten = (hm.ten_hang_muc || '').toLowerCase();
-  return !hm.parent_id
-    && hm.pham_vi === 'ca_nhan'
-    && hm.loai_giao_dich === 'chi'
-    && ten.includes('chi phí cá nhân');
-}
-
-function sortHangMucRoots(roots: HangMucThuChi[], opts?: BuildHangMucOpts): HangMucThuChi[] {
-  const nonCompany = opts?.taiKhoanPhamVi && opts.taiKhoanPhamVi !== 'cong_ty';
-  if (!nonCompany) {
-    return [...roots].sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0));
-  }
-
-  const score = (hm: HangMucThuChi): number => {
-    const loai = opts?.loaiGd;
-    if (loai === 'chi') {
-      if (isCaNhanChiRoot(hm)) return 0;
-      if (hm.ma_hang_muc === 'CHI.OTO' || hm.pham_vi === 'oto') return 1;
-      if (hm.ma_hang_muc === 'CK') return 2;
-      if (hm.ma_hang_muc === 'VAINO') return 3;
-      return 10;
-    }
-    if (loai === 'thu') {
-      if (hm.ma_hang_muc === 'VAINO') return 0;
-      if (hm.ma_hang_muc === 'THU.CN' || (hm.pham_vi === 'ca_nhan' && !hm.parent_id && hm.loai_giao_dich === 'thu')) return 1;
-      if (hm.ma_hang_muc === 'THU.CT' || hm.ma_hang_muc === 'THU') return 2;
-      if (hm.ma_hang_muc === 'CK') return 3;
-      return 10;
-    }
-    if (loai === 'chuyen_khoan_noi_bo' && hm.ma_hang_muc === 'CK') return 0;
-    return 10;
-  };
-
-  return [...roots].sort((a, b) => {
-    const diff = score(a) - score(b);
-    if (diff !== 0) return diff;
-    return (a.thu_tu ?? 0) - (b.thu_tu ?? 0);
-  });
-}
-
 function buildHangMucOptions(list: HangMucThuChi[], opts?: BuildHangMucOpts): HangMucSelectOption[] {
-  const ids = new Set(list.map((h) => h.id));
-  const visible = list.map((h) => (
-    h.parent_id && !ids.has(h.parent_id) ? { ...h, parent_id: null } : h
-  ));
-  const byParent: Record<number | string, HangMucThuChi[]> = {};
-  const parentIds = new Set<number>();
-  for (const hm of visible) {
-    const key = hm.parent_id ?? 'root';
-    if (!byParent[key]) byParent[key] = [];
-    byParent[key].push(hm);
-    if (hm.parent_id) parentIds.add(hm.parent_id);
-  }
-  for (const children of Object.values(byParent)) {
-    children.sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0));
-  }
-
-  const result: HangMucSelectOption[] = [];
-  function walkChildren(parentId: number, depth: number) {
-    for (const hm of byParent[parentId] || []) {
-      result.push({
-        id: hm.id,
-        label: hm.ten_hang_muc,
-        indent: depth,
-        isParent: parentIds.has(hm.id),
-        tone: 'all',
-      });
-      walkChildren(hm.id, depth + 1);
-    }
-  }
-
-  const roots = sortHangMucRoots(byParent['root'] || [], opts);
-
-  for (const hm of roots) {
-    result.push({
-      id: hm.id,
-      label: hm.ten_hang_muc,
-      indent: 0,
-      isParent: parentIds.has(hm.id),
-      tone: 'all',
-    });
-    walkChildren(hm.id, 1);
-  }
-  return prependFrequentHangMuc(list, result, opts?.useCount, opts?.pinnedIds);
-}
-
-function rootHangMuc(hm: HangMucThuChi, byId: Map<number, HangMucThuChi>): HangMucThuChi {
-  let cur = hm;
-  const seen = new Set<number>();
-  while (cur.parent_id && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    const parent = byId.get(cur.parent_id);
-    if (!parent) break;
-    cur = parent;
-  }
-  return cur;
+  const tree = groupHangMucOptions(list, { showEmptyGroups: opts?.showEmptyGroups });
+  return prependFrequentHangMuc(list, tree, opts?.useCount, opts?.pinnedIds);
 }
 
 function isLeafHangMuc(hm: HangMucThuChi, list: HangMucThuChi[]): boolean {
@@ -329,19 +234,19 @@ function prependFrequentHangMuc(
       : []);
   if (!used.length) return tree;
 
-  const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
+  const groups = new Map<string, { label: string; items: HangMucThuChi[] }>();
   for (const hm of used) {
-    const root = rootHangMuc(hm, byId);
-    let group = groups.get(root.id);
+    const label = displayParentLabel(hm, byId);
+    let group = groups.get(label);
     if (!group) {
-      group = { root, items: [] };
-      groups.set(root.id, group);
+      group = { label, items: [] };
+      groups.set(label, group);
     }
     group.items.push(hm);
   }
 
   const ordered = [...groups.values()].sort(
-    (a, b) => (a.root.thu_tu ?? 0) - (b.root.thu_tu ?? 0) || a.root.ten_hang_muc.localeCompare(b.root.ten_hang_muc, 'vi'),
+    (a, b) => parentGroupOrder(a.label) - parentGroupOrder(b.label) || a.label.localeCompare(b.label, 'vi'),
   );
   for (const group of ordered) {
     group.items.sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi'));
@@ -354,7 +259,7 @@ function prependFrequentHangMuc(
   for (const group of ordered) {
     frequent.push({
       id: sep,
-      label: group.root.ten_hang_muc,
+      label: group.label,
       indent: 1,
       isParent: true,
       disabled: true,
@@ -389,8 +294,8 @@ function renderHangMucSelectOptions(
   return options.map((o, idx) => (
     <option
       key={`${idx}-${o.id}`}
-      value={o.disabled ? `__sep_${idx}` : o.id}
-      disabled={o.disabled}
+      value={o.disabled || o.unselectable ? `__sep_${idx}` : o.id}
+      disabled={o.disabled || o.unselectable}
       className={o.isParent ? 'font-bold' : ''}
       style={{
         fontWeight: o.isParent || o.disabled ? 700 : 400,
@@ -440,13 +345,12 @@ function HangMucDropdown({
     const left = openRight
       ? Math.min(rect.right + gap, window.innerWidth - width - margin)
       : Math.max(margin, rect.left - width - gap);
-    const maxHeight = Math.max(280, window.innerHeight - margin * 2);
-    const preferredTop = Math.min(
-      Math.max(margin, rect.top),
-      window.innerHeight - margin - Math.min(maxHeight, window.innerHeight - margin * 2),
-    );
+    const minMenu = 220;
+    const topLimit = Math.max(margin, window.innerHeight - margin - minMenu);
+    const top = Math.min(Math.max(margin, rect.top), topLimit);
+    const maxHeight = Math.max(160, window.innerHeight - top - margin);
     setBox({
-      top: preferredTop,
+      top,
       left: Math.max(margin, left),
       width,
       maxHeight,
@@ -455,28 +359,68 @@ function HangMucDropdown({
 
   useEffect(() => {
     if (!open) return;
+    function menuEl() {
+      return menuRef.current;
+    }
     function onDoc(e: MouseEvent) {
       const target = e.target as Node;
-      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      if (rootRef.current?.contains(target) || menuEl()?.contains(target)) return;
       setOpen(false);
     }
+    function pointerOverMenu() {
+      const menu = menuEl();
+      return !!menu && (menu.matches(':hover') || menu.contains(document.activeElement));
+    }
     function closeOnScroll(e: Event) {
-      const target = e.target as Node;
-      if (menuRef.current?.contains(target) || rootRef.current?.contains(target)) return;
+      const target = e.target as Node | null;
+      const menu = menuEl();
+      if (menu && target && (target === menu || menu.contains(target))) return;
+      if (target && rootRef.current?.contains(target)) return;
+      if (pointerOverMenu()) return;
       setOpen(false);
+    }
+    function atScrollEdge(el: HTMLElement, deltaY: number) {
+      const atTop = el.scrollTop <= 0;
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      return (deltaY < 0 && atTop) || (deltaY > 0 && atBottom);
+    }
+    function onWheel(e: WheelEvent) {
+      const menu = menuEl();
+      if (!menu || !menu.contains(e.target as Node)) return;
+      if (atScrollEdge(menu, e.deltaY)) e.preventDefault();
+    }
+    let lastTouchY = 0;
+    function onTouchStart(e: TouchEvent) {
+      const menu = menuEl();
+      if (!menu || !menu.contains(e.target as Node)) return;
+      lastTouchY = e.touches[0]?.clientY ?? 0;
+    }
+    function onTouchMove(e: TouchEvent) {
+      const menu = menuEl();
+      if (!menu || !menu.contains(e.target as Node)) return;
+      const y = e.touches[0]?.clientY ?? lastTouchY;
+      const deltaY = lastTouchY - y;
+      lastTouchY = y;
+      if (atScrollEdge(menu, deltaY)) e.preventDefault();
     }
     placeMenu();
     document.addEventListener('mousedown', onDoc);
     window.addEventListener('scroll', closeOnScroll, true);
     window.addEventListener('resize', placeMenu);
+    document.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+    document.addEventListener('touchmove', onTouchMove, { capture: true, passive: false });
     return () => {
       document.removeEventListener('mousedown', onDoc);
       window.removeEventListener('scroll', closeOnScroll, true);
       window.removeEventListener('resize', placeMenu);
+      document.removeEventListener('wheel', onWheel, true);
+      document.removeEventListener('touchstart', onTouchStart, true);
+      document.removeEventListener('touchmove', onTouchMove, true);
     };
   }, [open]);
 
-  const selected = options.find((o) => !o.disabled && String(o.id) === String(value));
+  const selected = options.find((o) => !o.disabled && !o.unselectable && String(o.id) === String(value));
 
   function toggle() {
     if (disabled) return;
@@ -502,7 +446,8 @@ function HangMucDropdown({
       {open && box && createPortal(
         <div
           ref={menuRef}
-          className="fixed z-[80] overflow-y-auto rounded-lg border border-gray-200 shadow-lg bg-white"
+          data-testid="hang-muc-menu"
+          className="fixed z-[80] overflow-y-auto overscroll-contain rounded-lg border border-gray-200 shadow-lg bg-white"
           style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxHeight }}
         >
           {allowClear && (
@@ -535,6 +480,7 @@ function HangMucDropdown({
                 key={`${idx}-${o.id}`}
                 type="button"
                 onClick={() => {
+                  if (o.unselectable) return;
                   onChange(String(o.id));
                   setOpen(false);
                 }}
@@ -1828,19 +1774,19 @@ export default function DongTienMoiList() {
     const leaves = hangMucList.filter((hm) => isLeafHangMuc(hm, hangMucList));
     const byId = new Map(hangMucList.map((h) => [h.id, h]));
     const q = pinSearch.trim();
-    const groups = new Map<number, { root: HangMucThuChi; items: HangMucThuChi[] }>();
+    const groups = new Map<string, { label: string; items: HangMucThuChi[] }>();
     for (const hm of leaves) {
       if (q && !textMatchesQuery(hm.ten_hang_muc, q)) continue;
-      const root = rootHangMuc(hm, byId);
-      let group = groups.get(root.id);
+      const label = displayParentLabel(hm, byId);
+      let group = groups.get(label);
       if (!group) {
-        group = { root, items: [] };
-        groups.set(root.id, group);
+        group = { label, items: [] };
+        groups.set(label, group);
       }
       group.items.push(hm);
     }
     return [...groups.values()]
-      .sort((a, b) => (a.root.thu_tu ?? 0) - (b.root.thu_tu ?? 0) || a.root.ten_hang_muc.localeCompare(b.root.ten_hang_muc, 'vi'))
+      .sort((a, b) => parentGroupOrder(a.label) - parentGroupOrder(b.label) || a.label.localeCompare(b.label, 'vi'))
       .map((group) => ({
         ...group,
         items: [...group.items].sort((a, b) => (a.thu_tu ?? 0) - (b.thu_tu ?? 0) || a.ten_hang_muc.localeCompare(b.ten_hang_muc, 'vi')),
@@ -2422,7 +2368,7 @@ export default function DongTienMoiList() {
               value={filters.hang_muc_thu_chi_id}
               placeholder="Tất cả"
               allowClear
-              options={buildHangMucOptions(hangMucList, { useCount: hangMucUseCount, pinnedIds: pinnedHangMucIds })}
+              options={buildHangMucOptions(hangMucList, { useCount: hangMucUseCount, pinnedIds: pinnedHangMucIds, showEmptyGroups: true })}
               onChange={(v) => setFilters(f => ({ ...f, hang_muc_thu_chi_id: v }))}
               buttonClassName="select-field w-full text-left !text-[11px] !py-1 !h-7"
             />
@@ -3019,8 +2965,8 @@ export default function DongTienMoiList() {
             {pinLeafGroups.length === 0 ? (
               <p className="px-3 py-4 text-sm text-gray-400">Không có mục nhỏ phù hợp</p>
             ) : pinLeafGroups.map((group) => (
-              <div key={group.root.id} className="px-3 py-2">
-                <p className="text-xs font-bold text-teal-800 mb-1">{group.root.ten_hang_muc}</p>
+              <div key={group.label} className="px-3 py-2">
+                <p className="text-xs font-bold text-teal-800 mb-1">{group.label}</p>
                 <div className="space-y-1">
                   {group.items.map((hm) => (
                     <label key={hm.id} className="flex items-center gap-2 text-sm text-gray-800 cursor-pointer">
