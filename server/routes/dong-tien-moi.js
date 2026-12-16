@@ -97,11 +97,38 @@ router.get('/dong-tien-moi', async (req, res) => {
     const khachHangId = String(req.query.khach_hang_id || '');
     const donViSanXuat = String(req.query.don_vi_san_xuat || '').trim();
     const nhaCungCapId = String(req.query.nha_cung_cap_id || '');
+    const tenTaiKhoanDoiUng = String(req.query.ten_tai_khoan_doi_ung || '').trim();
     const hopDongId = String(req.query.hop_dong_id || '');
     const hopDongMuaId = String(req.query.hop_dong_mua_id || '');
     const search = String(req.query.search || '');
     const trangThai = String(req.query.trang_thai || '');
     const ngayGDExact = String(req.query.ngay_giao_dich || '');
+    const sortByRaw = String(req.query.sort_by || 'ngay_giao_dich').trim();
+    const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
+    const sortMap = {
+      ngay_giao_dich: 'dt.ngay_giao_dich',
+      loai_giao_dich: 'dt.loai_giao_dich',
+      mo_ta_giao_dich: 'dt.mo_ta_giao_dich',
+      ten_cong_ty: 'kh.ten_cong_ty',
+      don_vi_san_xuat: 'dt.don_vi_san_xuat',
+      ten_nha_cung_cap: 'ncc.ten_nha_cung_cap',
+      so_hop_dong: 'COALESCE(hd.so_hop_dong, hdm.so_hop_dong)',
+      ten_tai_khoan: 'tkt.ten_tai_khoan',
+      ten_hang_muc: 'hm.ten_hang_muc',
+      ten_tai_khoan_doi_ung: 'dt.ten_tai_khoan_doi_ung',
+      so_tien: 'dt.so_tien',
+      thu: `CASE WHEN dt.loai_giao_dich = 'thu' THEN dt.so_tien ELSE NULL END`,
+      chi: `CASE WHEN dt.loai_giao_dich = 'chi' THEN dt.so_tien ELSE NULL END`,
+      so_du_sau_giao_dich: 'dt.so_du_sau_giao_dich',
+      ghi_chu: 'dt.ghi_chu',
+    };
+    const sortBy = sortByRaw in sortMap ? sortByRaw : 'ngay_giao_dich';
+    const sortExpr = sortMap[sortBy];
+    const sortDir = sortDirRaw === 'asc' ? 'ASC' : 'DESC';
+    const orderSecondary =
+      sortBy === 'ngay_giao_dich'
+        ? 'dt.id DESC'
+        : 'dt.ngay_giao_dich DESC, dt.id DESC';
 
     const conditions = [];
     const params = [];
@@ -144,6 +171,13 @@ router.get('/dong-tien-moi', async (req, res) => {
       conditions.push('dt.nha_cung_cap_id = ?');
       params.push(nhaCungCapId);
     }
+    if (tenTaiKhoanDoiUng) {
+      const chuTkLike = toSqlLikePattern(tenTaiKhoanDoiUng);
+      if (chuTkLike) {
+        conditions.push('dt.ten_tai_khoan_doi_ung LIKE ?');
+        params.push(chuTkLike);
+      }
+    }
     if (hopDongId) {
       conditions.push('dt.hop_dong_id = ?');
       params.push(hopDongId);
@@ -166,9 +200,10 @@ router.get('/dong-tien-moi', async (req, res) => {
         `(dt.mo_ta_giao_dich LIKE ? OR dt.ghi_chu LIKE ? OR dt.ma_giao_dich LIKE ?
           OR dt.ma_giao_dich_ngan_hang LIKE ? OR kh.ten_cong_ty LIKE ?
           OR dt.don_vi_san_xuat LIKE ? OR ncc.ten_nha_cung_cap LIKE ?
+          OR dt.ten_tai_khoan_doi_ung LIKE ? OR dt.so_tai_khoan_doi_ung LIKE ?
           OR hm.ten_hang_muc LIKE ? OR hm.ma_hang_muc LIKE ?)`,
       );
-      params.push(like, like, like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like, like, like, like);
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -200,11 +235,18 @@ router.get('/dong-tien-moi', async (req, res) => {
 
     const rows = await query(
       `${LIST_SELECT} ${where}
-       ORDER BY dt.ngay_giao_dich DESC, dt.id DESC ${sqlLimitOffset(limit, offset)}`,
+       ORDER BY ${sortExpr} ${sortDir}, ${orderSecondary} ${sqlLimitOffset(limit, offset)}`,
       params
     );
 
-    const payload = { data: rows, total: countRow?.total || 0, page, limit };
+    const payload = {
+      data: rows,
+      total: countRow?.total || 0,
+      page,
+      limit,
+      sort_by: sortBy,
+      sort_dir: sortDir.toLowerCase(),
+    };
     if (wantSummary) {
       payload.tong_thu = Number(summary?.tong_thu) || 0;
       payload.tong_chi = Number(summary?.tong_chi) || 0;

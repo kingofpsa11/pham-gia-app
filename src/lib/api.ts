@@ -85,8 +85,20 @@ export const baoGiaApi = {
 
 // ===================== HOP DONG =====================
 export const hopDongApi = {
-  list: (params: { search?: string; khach_hang_id?: string; trang_thai?: string; date_from?: string; date_to?: string; page?: number; limit?: number } = {}) =>
-    request<{ data: any[]; total: number }>(`/hop-dong${buildQuery(params)}`),
+  list: (params: {
+    search?: string;
+    khach_hang_id?: string;
+    trang_thai?: string;
+    date_from?: string;
+    date_to?: string;
+    sort_by?: string;
+    sort_dir?: 'asc' | 'desc';
+    page?: number;
+    limit?: number;
+  } = {}) =>
+    request<{ data: any[]; total: number; sort_by?: string; sort_dir?: string }>(
+      `/hop-dong${buildQuery(params)}`,
+    ),
 
   get: (id: number) =>
     request<{ data: any }>(`/hop-dong/${id}`),
@@ -401,10 +413,16 @@ export const dongTienMoiApi = {
   list: (params: {
     date_from?: string; date_to?: string; loai_giao_dich?: string;
     tai_khoan_tien_id?: string | number; pham_vi?: string; hang_muc_thu_chi_id?: string;
-    khach_hang_id?: string; nha_cung_cap_id?: string; hop_dong_id?: string; hop_dong_mua_id?: string;
+    khach_hang_id?: string; don_vi_san_xuat?: string; nha_cung_cap_id?: string;
+    ten_tai_khoan_doi_ung?: string;
+    hop_dong_id?: string; hop_dong_mua_id?: string;
     search?: string; trang_thai?: string; page?: number; limit?: number; summary?: string;
+    sort_by?: string; sort_dir?: 'asc' | 'desc';
   } = {}) =>
-    request<{ data: any[]; total: number; tong_thu?: number; tong_chi?: number }>(`/dong-tien-moi${buildQuery(params)}`),
+    request<{ data: any[]; total: number; tong_thu?: number; tong_chi?: number; sort_by?: string; sort_dir?: string }>(`/dong-tien-moi${buildQuery(params)}`),
+
+  hangMucHayDung: () =>
+    request<{ data: { id: number; so_lan: number }[] }>('/dong-tien-moi/hang-muc-hay-dung'),
 
   create: (data: any) =>
     request<{ data: any }>('/dong-tien-moi', { method: 'POST', body: JSON.stringify(data) }),
