@@ -341,10 +341,10 @@ export function HangMucDropdown({
     const left = openRight
       ? Math.min(rect.right + gap, window.innerWidth - width - margin)
       : Math.max(margin, rect.left - width - gap);
-    const minMenu = 220;
-    const topLimit = Math.max(margin, window.innerHeight - margin - minMenu);
-    const top = Math.min(Math.max(margin, rect.top), topLimit);
-    const maxHeight = Math.max(160, window.innerHeight - top - margin);
+    // Dùng gần hết chiều cao màn hình, neo gần mép trên — không kéo theo đỉnh ô
+    // để luôn hiện được nhiều dòng hạng mục nhất có thể.
+    const top = margin;
+    const maxHeight = Math.max(280, window.innerHeight - margin * 2);
     setBox({
       top,
       left: Math.max(margin, left),
@@ -450,7 +450,7 @@ export function HangMucDropdown({
             <button
               type="button"
               onClick={() => { onChange(''); setOpen(false); }}
-              className="block w-full text-left text-sm px-2 py-1.5 bg-white text-gray-500 hover:bg-slate-50"
+              className="block w-full text-left text-sm px-2 py-1 bg-white text-gray-500 hover:bg-slate-50"
             >
               {placeholder}
             </button>
@@ -461,7 +461,7 @@ export function HangMucDropdown({
               return (
                 <div
                   key={`${idx}-${o.id}`}
-                  className={`px-2 py-1.5 text-[11px] font-bold uppercase tracking-wide ${
+                  className={`px-2 py-1 text-[11px] font-bold uppercase tracking-wide ${
                     frequent ? 'bg-amber-200 text-amber-950' : 'bg-slate-200 text-slate-800'
                   }`}
                   style={{ paddingLeft: 8 + o.indent * 10 }}
@@ -480,7 +480,7 @@ export function HangMucDropdown({
                   onChange(String(o.id));
                   setOpen(false);
                 }}
-                className={`block w-full text-left text-sm py-1.5 pr-2 ${
+                className={`block w-full text-left text-sm py-1 pr-2 ${
                   frequent
                     ? 'bg-amber-50 text-amber-950 hover:bg-amber-100'
                     : 'bg-white text-gray-800 hover:bg-teal-50'
