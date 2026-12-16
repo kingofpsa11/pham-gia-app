@@ -2109,44 +2109,48 @@ export default function DongTienMoiList() {
                                 <span className="text-gray-300 text-xs px-1.5">—</span>
                               )}
                             </td>
-                            {/* Đơn vị sản xuất — chọn từ danh sách NCC (lưu text) */}
+                            {/* Đơn vị sản xuất — tìm theo tên, lưu text */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
                               {showDoiTuong && isChi ? (
-                                <select
-                                  value={row.don_vi_san_xuat}
-                                  className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white"
-                                  onChange={(e) => updateExcelRow(row.stt, 'don_vi_san_xuat', e.target.value)}
+                                <div
                                   onClick={(e) => e.stopPropagation()}
                                   onMouseDown={(e) => e.stopPropagation()}
                                 >
-                                  <option value="">— ĐVSX —</option>
-                                  {nhaCungCapList.map((ncc) => (
-                                    <option key={`imp-dvsx-${row.stt}-${ncc.id}`} value={ncc.ten_nha_cung_cap}>
-                                      {ncc.ten_nha_cung_cap}
-                                    </option>
-                                  ))}
-                                </select>
+                                  <NhaCungCapFilterField
+                                    value={row.don_vi_san_xuat}
+                                    valueMode="name"
+                                    onChange={(ten) => updateExcelRow(row.stt, 'don_vi_san_xuat', ten)}
+                                    options={nhaCungCapList}
+                                    placeholder="Tìm ĐVSX..."
+                                    emptyLabel="Không tìm thấy"
+                                    clearTitle="Xóa ĐVSX"
+                                    className="w-full"
+                                    dense
+                                  />
+                                </div>
                               ) : (
                                 <span className="text-gray-300 text-xs px-1.5">—</span>
                               )}
                             </td>
-                            {/* Nhà cung cấp — FK, gắn HĐ mua */}
+                            {/* Nhà cung cấp — tìm theo tên, lưu id */}
                             <td className={`px-1 py-1 ${tagCellBg}`} style={{ minWidth: 160 }}>
                               {showDoiTuong && isChi ? (
-                                <select
-                                  value={row.nha_cung_cap_id}
-                                  className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white"
-                                  onChange={(e) => updateExcelRow(row.stt, 'nha_cung_cap_id', e.target.value)}
+                                <div
                                   onClick={(e) => e.stopPropagation()}
                                   onMouseDown={(e) => e.stopPropagation()}
                                 >
-                                  <option value="">— NCC —</option>
-                                  {nhaCungCapList.map((ncc) => (
-                                    <option key={`imp-ncc-${row.stt}-${ncc.id}`} value={ncc.id}>
-                                      {ncc.ten_nha_cung_cap}
-                                    </option>
-                                  ))}
-                                </select>
+                                  <NhaCungCapFilterField
+                                    value={row.nha_cung_cap_id}
+                                    valueMode="id"
+                                    onChange={(id) => updateExcelRow(row.stt, 'nha_cung_cap_id', id)}
+                                    options={nhaCungCapList}
+                                    placeholder="Tìm NCC..."
+                                    emptyLabel="Không tìm thấy"
+                                    clearTitle="Xóa NCC"
+                                    className="w-full"
+                                    dense
+                                  />
+                                </div>
                               ) : (
                                 <span className="text-gray-300 text-xs px-1.5">—</span>
                               )}
