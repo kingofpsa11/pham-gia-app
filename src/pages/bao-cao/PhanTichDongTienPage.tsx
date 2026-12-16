@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import * as XLSX from 'xlsx';
 import { dongTienMoiApi, taiKhoanTienApi, hangMucThuChiApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { formatVND, formatNumber, formatDate, cn } from '../../lib/utils';
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   LineChart,
   CreditCard,
+  Download,
 } from 'lucide-react';
 import type { DongTienMoi, TaiKhoanTien, HangMucThuChi, PhamViHangMuc } from '../../types';
 
@@ -38,6 +40,35 @@ const PHAM_VI_LABELS: Record<PhamViHangMuc, string> = {
 };
 
 const PHAM_VI_ORDER: PhamViHangMuc[] = ['cong_ty', 'ca_nhan', 'oto', 'vay_no', 'khac'];
+
+/** Nhóm lớn trên báo cáo: 3 cặp thu↔chi + vay nợ + còn lại. */
+type NhomLonKey = 'cong_ty' | 'ca_nhan' | 'oto' | 'vay_no' | 'khac';
+
+interface NhomLonPair {
+  key: NhomLonKey;
+  label: string;
+  thuLabel: string;
+  chiLabel: string;
+  /** true = 3 cặp thu/chi người dùng lập tương ứng */
+  isPair?: boolean;
+}
+
+const NHOM_LON_PAIRS: NhomLonPair[] = [
+  { key: 'cong_ty', label: 'Công ty', thuLabel: 'Thu công ty', chiLabel: 'Chi phí công ty', isPair: true },
+  { key: 'ca_nhan', label: 'Cá nhân', thuLabel: 'Thu cá nhân', chiLabel: 'Chi phí cá nhân', isPair: true },
+  { key: 'oto', label: 'Ô tô', thuLabel: 'Thu ô tô', chiLabel: 'Chi phí ô tô', isPair: true },
+  { key: 'vay_no', label: 'Vay nợ / tài chính', thuLabel: 'Thu vay nợ', chiLabel: 'Chi vay nợ' },
+];
+
+const NHOM_LON_ORDER: NhomLonKey[] = ['cong_ty', 'ca_nhan', 'oto', 'vay_no'];
+
+const NHOM_LON_META: Record<NhomLonKey, NhomLonPair> = {
+  cong_ty: NHOM_LON_PAIRS[0],
+  ca_nhan: NHOM_LON_PAIRS[1],
+  oto: NHOM_LON_PAIRS[2],
+  vay_no: NHOM_LON_PAIRS[3],
+  khac: { key: 'khac', label: 'Khác', thuLabel: 'Thu khác', chiLabel: 'Chi khác' },
+};
 
 type Direction = 'thu' | 'chi' | 'noi_bo' | 'khac';
 
@@ -93,6 +124,194 @@ interface NamedTotal {
   count: number;
   id?: number;
   hasChildren?: boolean;
+}
+
+function getHangMucRoot(
+  hmId: number | null | undefined,
+  byId: Map<number, HangMucThuChi>,
+): HangMucThuChi | null {
+  if (!hmId) return null;
+  let cur = byId.get(Number(hmId));
+  if (!cur) return null;
+  const seen = new Set<number>();
+  while (cur.parent_id && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const parent = byId.get(cur.parent_id);
+    if (!parent) break;
+    cur = parent;
+  }
+  return cur;
+}
+
+function mapRootToNhomLon(root: HangMucThuChi | null | undefined): NhomLonKey | null {
+  if (!root) return null;
+  const ma = String(root.ma_hang_muc || '').toUpperCase();
+  if (ma === 'THU.CT' || ma === 'THU' || ma === 'CHI.CT') return 'cong_ty';
+  if (ma === 'THU.CN' || ma === 'CHI.CN') return 'ca_nhan';
+  if (ma === 'THU.OTO' || ma === 'CHI.OTO') return 'oto';
+  if (ma === 'VAINO') return 'vay_no';
+  const pv = String(root.pham_vi || '').trim();
+  if (pv === 'cong_ty' || pv === 'ca_nhan' || pv === 'oto' || pv === 'vay_no') return pv;
+  return null;
+}
+
+/** Phân loại giao dịch vào nhóm lớn (Công ty / Cá nhân / Ô tô / Vay nợ / Khác). */
+function resolveNhomLon(
+  dt: DongTienMoi,
+  byId: Map<number, HangMucThuChi>,
+): NhomLonKey {
+  const root = getHangMucRoot(dt.hang_muc_thu_chi_id, byId);
+  const fromRoot = mapRootToNhomLon(root);
+  if (fromRoot) return fromRoot;
+
+  let cur = dt.hang_muc_thu_chi_id ? byId.get(Number(dt.hang_muc_thu_chi_id)) : undefined;
+  const seen = new Set<number>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    const mapped = mapRootToNhomLon(cur);
+    if (mapped) return mapped;
+    const pv = String(cur.pham_vi || '').trim();
+    if (pv === 'cong_ty' || pv === 'ca_nhan' || pv === 'oto' || pv === 'vay_no') return pv;
+    if (!cur.parent_id) break;
+    cur = byId.get(cur.parent_id);
+  }
+
+  const fallback = String(dt.pham_vi_hang_muc || '').trim();
+  if (fallback === 'cong_ty' || fallback === 'ca_nhan' || fallback === 'oto' || fallback === 'vay_no') {
+    return fallback;
+  }
+  return 'khac';
+}
+
+/** Phân loại thu theo nhánh hạng mục (đi ngược lên gốc). */
+function resolveThuPhamVi(
+  dt: DongTienMoi,
+  byId: Map<number, HangMucThuChi>,
+): 'cong_ty' | 'ca_nhan' | 'oto' | null {
+  const nhom = resolveNhomLon(dt, byId);
+  if (nhom === 'ca_nhan' || nhom === 'oto' || nhom === 'cong_ty') return nhom;
+  return null;
+}
+
+function findNhomLonRoots(
+  nhom: NhomLonKey,
+  hangMucList: HangMucThuChi[],
+): HangMucThuChi[] {
+  return hangMucList.filter((hm) => !hm.parent_id && mapRootToNhomLon(hm) === nhom);
+}
+
+/** Chuẩn hóa tên để gộp nhóm nhỏ thu/chi trùng tên thành 1 dòng. */
+function normalizeNhomNhoLabel(ten: string): string {
+  return String(ten || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function nhomNhoKeyFromLabel(label: string): string {
+  const norm = normalizeNhomNhoLabel(label);
+  return norm ? `name:${norm}` : 'none';
+}
+
+/** Gán giao dịch vào nhóm nhỏ = hạng mục cấp 2 dưới gốc của nhóm lớn (gộp theo tên). */
+function resolveNhomNho(
+  dt: DongTienMoi,
+  rootIds: Set<number>,
+  byId: Map<number, HangMucThuChi>,
+): { key: string; label: string; id?: number } {
+  if (!dt.hang_muc_thu_chi_id) {
+    return { key: 'none', label: 'Chưa phân loại' };
+  }
+  let cur = byId.get(Number(dt.hang_muc_thu_chi_id));
+  if (!cur) {
+    const label = dt.ten_hang_muc || `Hạng mục #${dt.hang_muc_thu_chi_id}`;
+    return {
+      key: nhomNhoKeyFromLabel(label),
+      label,
+    };
+  }
+
+  const seen = new Set<number>();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    if (rootIds.has(cur.id)) {
+      return { key: 'direct', label: 'Gắn trực tiếp nhóm lớn', id: cur.id };
+    }
+    if (cur.parent_id != null && rootIds.has(cur.parent_id)) {
+      return {
+        key: nhomNhoKeyFromLabel(cur.ten_hang_muc),
+        label: cur.ten_hang_muc,
+        id: cur.id,
+      };
+    }
+    if (!cur.parent_id) {
+      return {
+        key: nhomNhoKeyFromLabel(cur.ten_hang_muc),
+        label: cur.ten_hang_muc,
+        id: cur.id,
+      };
+    }
+    cur = byId.get(cur.parent_id);
+  }
+  return { key: 'none', label: 'Chưa phân loại' };
+}
+
+interface NhomNhoRow {
+  key: string;
+  label: string;
+  id?: number;
+  thu: number;
+  chi: number;
+  net: number;
+  countThu: number;
+  countChi: number;
+}
+
+function buildNhomNhoRows(
+  txns: DongTienMoi[],
+  rootIds: Set<number>,
+  byId: Map<number, HangMucThuChi>,
+): NhomNhoRow[] {
+  const map = new Map<string, NhomNhoRow>();
+  for (const dt of txns) {
+    const dir = effectiveDir(dt);
+    if (!dir) continue;
+    const node = resolveNhomNho(dt, rootIds, byId);
+    const e = map.get(node.key) || {
+      key: node.key,
+      label: node.label,
+      id: node.id,
+      thu: 0,
+      chi: 0,
+      net: 0,
+      countThu: 0,
+      countChi: 0,
+    };
+    const tien = Number(dt.so_tien) || 0;
+    if (dir === 'thu') {
+      e.thu += tien;
+      e.countThu++;
+    } else {
+      e.chi += tien;
+      e.countChi++;
+    }
+    e.net = e.thu - e.chi;
+    map.set(node.key, e);
+  }
+  return [...map.values()].sort((a, b) => (b.thu + b.chi) - (a.thu + a.chi));
+}
+
+function isTxnUnderNhomNho(
+  dt: DongTienMoi,
+  nhomNhoKey: string,
+  rootIds: Set<number>,
+  byId: Map<number, HangMucThuChi>,
+): boolean {
+  return resolveNhomNho(dt, rootIds, byId).key === nhomNhoKey;
 }
 
 function buildHangMucMaps(list: HangMucThuChi[]) {
@@ -257,6 +476,99 @@ function KpiCards({ tongThu, tongChi, net, countThu, countChi }: {
   );
 }
 
+function NhomLonThuChiTable({
+  rows,
+  selectedKey,
+  onRowClick,
+}: {
+  rows: {
+    key: string;
+    label: string;
+    thuLabel: string;
+    chiLabel: string;
+    isPair?: boolean;
+    thu: number;
+    chi: number;
+    net: number;
+    countThu: number;
+    countChi: number;
+  }[];
+  selectedKey?: string | null;
+  onRowClick?: (key: NhomLonKey) => void;
+}) {
+  const tongThu = rows.reduce((s, r) => s + r.thu, 0);
+  const tongChi = rows.reduce((s, r) => s + r.chi, 0);
+  const tongNet = tongThu - tongChi;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead>
+          <tr>
+            <th className="table-header">Hạng mục lớn</th>
+            <th className="table-header text-right w-40">Tiền vào (Thu)</th>
+            <th className="table-header text-right w-40">Tiền ra (Chi)</th>
+            <th className="table-header text-right w-40">Chênh lệch</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-100">
+          {rows.map((r) => {
+            const isSelected = selectedKey != null && r.key === selectedKey;
+            return (
+              <tr
+                key={r.key}
+                className={cn(
+                  onRowClick && 'cursor-pointer',
+                  isSelected ? 'bg-primary-50' : 'hover:bg-gray-50',
+                )}
+                onClick={() => onRowClick?.(r.key as NhomLonKey)}
+              >
+                <td className="table-cell">
+                  <p className="font-medium text-gray-900 flex items-center gap-1">
+                    {r.label}
+                    <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                  </p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {r.thuLabel} / {r.chiLabel}
+                    {!r.isPair && r.key === 'khac' ? ' · chưa gắn 3 cặp lớn' : ''}
+                  </p>
+                </td>
+                <td className="table-cell text-right whitespace-nowrap">
+                  <p className="font-semibold text-green-600">{formatVND(r.thu)}</p>
+                  <p className="text-xs text-gray-400">{r.countThu} GD</p>
+                </td>
+                <td className="table-cell text-right whitespace-nowrap">
+                  <p className="font-semibold text-red-600">{formatVND(r.chi)}</p>
+                  <p className="text-xs text-gray-400">{r.countChi} GD</p>
+                </td>
+                <td className={cn(
+                  'table-cell text-right font-semibold whitespace-nowrap',
+                  r.net >= 0 ? 'text-green-700' : 'text-red-700',
+                )}>
+                  {formatVND(r.net)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr className="bg-gray-50 font-semibold">
+            <td className="table-cell">Tổng cộng</td>
+            <td className="table-cell text-right text-green-700 whitespace-nowrap">{formatVND(tongThu)}</td>
+            <td className="table-cell text-right text-red-700 whitespace-nowrap">{formatVND(tongChi)}</td>
+            <td className={cn(
+              'table-cell text-right whitespace-nowrap',
+              tongNet >= 0 ? 'text-green-700' : 'text-red-700',
+            )}>
+              {formatVND(tongNet)}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
 function NamedTotalTable({
   rows,
   total,
@@ -345,6 +657,9 @@ export default function PhanTichDongTienPage() {
   const [loading, setLoading] = useState(true);
   const [selectedChiNhomId, setSelectedChiNhomId] = useState<number | null>(null);
   const [selectedTxnNhomId, setSelectedTxnNhomId] = useState<number | null>(null);
+  const [selectedNhomLon, setSelectedNhomLon] = useState<NhomLonKey | null>(null);
+  const [selectedNhomLonSide, setSelectedNhomLonSide] = useState<'all' | 'thu' | 'chi'>('all');
+  const [selectedNhomNhoKey, setSelectedNhomNhoKey] = useState<string | null>(null);
 
   useEffect(() => {
     taiKhoanTienApi.list({ trang_thai: 'hoat_dong' })
@@ -389,6 +704,9 @@ export default function PhanTichDongTienPage() {
   useEffect(() => {
     setSelectedChiNhomId(null);
     setSelectedTxnNhomId(null);
+    setSelectedNhomLon(null);
+    setSelectedNhomLonSide('all');
+    setSelectedNhomNhoKey(null);
   }, [dateFrom, dateTo, taiKhoanId, phamVi, includeNoiBo]);
 
   const { byId: hmById, childrenOf: hmChildrenOf } = useMemo(
@@ -435,9 +753,33 @@ export default function PhanTichDongTienPage() {
     let countChi = 0;
     const byMonth = new Map<string, { thu: number; chi: number }>();
     const thuByHangMuc = new Map<string, NamedTotal>();
+    const thuByHangMucCongTy = new Map<string, NamedTotal>();
+    const thuByHangMucCaNhan = new Map<string, NamedTotal>();
+    const thuByHangMucOto = new Map<string, NamedTotal>();
     const thuByKhachHang = new Map<string, NamedTotal>();
     const thuByHopDong = new Map<string, NamedTotal>();
     const chiByPhamVi = new Map<string, NamedTotal>();
+    let tongThuCongTy = 0;
+    let tongThuCaNhan = 0;
+    let tongThuOto = 0;
+    const byNhomLon = new Map<NhomLonKey, {
+      key: NhomLonKey;
+      thu: number;
+      chi: number;
+      countThu: number;
+      countChi: number;
+    }>();
+    const bumpNhomLon = (key: NhomLonKey, side: 'thu' | 'chi', amount: number) => {
+      const e = byNhomLon.get(key) || { key, thu: 0, chi: 0, countThu: 0, countChi: 0 };
+      if (side === 'thu') {
+        e.thu += amount;
+        e.countThu++;
+      } else {
+        e.chi += amount;
+        e.countChi++;
+      }
+      byNhomLon.set(key, e);
+    };
     const byTaiKhoan = new Map<string, {
       id: number;
       label: string;
@@ -480,13 +822,29 @@ export default function PhanTichDongTienPage() {
         thu: 0, chi: 0, noiBo: 0,
       };
 
+      const nhomLon = resolveNhomLon(dt, hmById);
+
       if (eff === 'thu') {
         tongThu += tien;
         countThu++;
         mEntry.thu += tien;
         tkEntry.thu += tien;
         thuTxnRows.push(dt);
-        bumpNamed(thuByHangMuc, String(dt.hang_muc_thu_chi_id ?? 'none'), dt.ten_hang_muc || 'Chưa phân loại', tien);
+        bumpNhomLon(nhomLon, 'thu', tien);
+        const hmLabel = dt.ten_hang_muc || 'Chưa phân loại';
+        const hmKey = String(dt.hang_muc_thu_chi_id ?? 'none');
+        bumpNamed(thuByHangMuc, hmKey, hmLabel, tien);
+        const thuPv = resolveThuPhamVi(dt, hmById);
+        if (thuPv === 'ca_nhan') {
+          tongThuCaNhan += tien;
+          bumpNamed(thuByHangMucCaNhan, hmKey, hmLabel, tien);
+        } else if (thuPv === 'oto') {
+          tongThuOto += tien;
+          bumpNamed(thuByHangMucOto, hmKey, hmLabel, tien);
+        } else if (thuPv === 'cong_ty') {
+          tongThuCongTy += tien;
+          bumpNamed(thuByHangMucCongTy, hmKey, hmLabel, tien);
+        }
         if (dt.khach_hang_id) {
           bumpNamed(thuByKhachHang, String(dt.khach_hang_id), dt.ten_cong_ty || `KH #${dt.khach_hang_id}`, tien);
         }
@@ -499,6 +857,7 @@ export default function PhanTichDongTienPage() {
         mEntry.chi += tien;
         tkEntry.chi += tien;
         chiTxnRows.push(dt);
+        bumpNhomLon(nhomLon, 'chi', tien);
         const pv = (dt.pham_vi_hang_muc || 'khac') as PhamViHangMuc;
         bumpNamed(chiByPhamVi, pv, PHAM_VI_LABELS[pv] || pv, tien);
       }
@@ -526,19 +885,50 @@ export default function PhanTichDongTienPage() {
       chiPhamViRows.push(unclassified);
     }
 
+    const toNhomLonRow = (key: NhomLonKey) => {
+      const pair = NHOM_LON_META[key];
+      const e = byNhomLon.get(key) || { key, thu: 0, chi: 0, countThu: 0, countChi: 0 };
+      return {
+        key,
+        label: pair.label,
+        thuLabel: pair.thuLabel,
+        chiLabel: pair.chiLabel,
+        isPair: !!pair.isPair,
+        thu: e.thu,
+        chi: e.chi,
+        net: e.thu - e.chi,
+        countThu: e.countThu,
+        countChi: e.countChi,
+      };
+    };
+
+    const nhomLonRows = NHOM_LON_ORDER
+      .map(toNhomLonRow)
+      .filter((r) => r.isPair || r.thu > 0 || r.chi > 0);
+
+    const khacNhom = byNhomLon.get('khac');
+    if (khacNhom && (khacNhom.thu > 0 || khacNhom.chi > 0)) {
+      nhomLonRows.push(toNhomLonRow('khac'));
+    }
+
     return {
       tongThu, tongChi, tongNoiBo, countThu, countChi,
+      tongThuCongTy, tongThuCaNhan, tongThuOto,
       net: tongThu - tongChi,
       months,
       thuTop: [...thuByHangMuc.values()].sort((a, b) => b.total - a.total),
+      thuTopCongTy: [...thuByHangMucCongTy.values()].sort((a, b) => b.total - a.total),
+      thuTopCaNhan: [...thuByHangMucCaNhan.values()].sort((a, b) => b.total - a.total),
+      thuTopOto: [...thuByHangMucOto.values()].sort((a, b) => b.total - a.total),
       thuByKhachHang: [...thuByKhachHang.values()].sort((a, b) => b.total - a.total),
       thuByHopDong: [...thuByHopDong.values()].sort((a, b) => b.total - a.total),
+      nhomLonRows,
       chiPhamViRows,
       taiKhoanRows: [...byTaiKhoan.values()].sort((a, b) => b.thu + b.chi - (a.thu + a.chi)),
       chiTxnRows,
       thuTxnRows,
     };
-  }, [rows, includeNoiBo, tkPhamViMap]);
+  }, [rows, includeNoiBo, tkPhamViMap, hmById]);
 
   const chiNhomRows = useMemo(
     () => buildChiNhomTotals(analysis.chiTxnRows, selectedChiNhomId, hmById, hmChildrenOf),
@@ -579,6 +969,43 @@ export default function PhanTichDongTienPage() {
       .sort((a, b) => (Number(b.so_tien) || 0) - (Number(a.so_tien) || 0));
   }, [analysis.chiTxnRows, selectedTxnNhomId, hmById]);
 
+  function exportChiDetailExcel() {
+    if (chiDetailTxns.length === 0) {
+      addToast('warning', 'Không có giao dịch để xuất');
+      return;
+    }
+    const headers = ['Ngày', 'Mô tả', 'Hạng mục', 'Tài khoản', 'Số tiền'];
+    const rows = chiDetailTxns.map((dt) => [
+      formatDate(dt.ngay_giao_dich),
+      dt.mo_ta_giao_dich || '',
+      dt.ten_hang_muc || '',
+      dt.ten_tai_khoan || '',
+      Number(dt.so_tien) || 0,
+    ]);
+    const tong = chiDetailTxns.reduce((s, d) => s + (Number(d.so_tien) || 0), 0);
+    rows.push(['', '', '', 'Tổng nhóm', tong]);
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = [
+      { wch: 12 },
+      { wch: 45 },
+      { wch: 28 },
+      { wch: 18 },
+      { wch: 14 },
+    ];
+    const wb = XLSX.utils.book_new();
+    const sheetName = (selectedTxnNhomLabel || 'Chi tiet').slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const safeName = (selectedTxnNhomLabel || 'chi-tiet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'chi-tiet';
+    XLSX.writeFile(wb, `chi-phi-${safeName}-${stamp}.xlsx`);
+    addToast('success', `Đã xuất ${chiDetailTxns.length} giao dịch ra Excel`);
+  }
+
   const monthCompare = useMemo(() => {
     const ms = analysis.months;
     if (ms.length < 2) return null;
@@ -590,6 +1017,83 @@ export default function PhanTichDongTienPage() {
   }, [analysis.months]);
 
   const maxMonthBar = Math.max(1, ...analysis.months.map((m) => Math.max(m.thu, m.chi)));
+
+  const selectedNhomLonMeta = selectedNhomLon ? NHOM_LON_META[selectedNhomLon] : null;
+
+  const selectedNhomLonRootIds = useMemo(() => {
+    if (!selectedNhomLon) return new Set<number>();
+    return new Set(findNhomLonRoots(selectedNhomLon, hangMucList).map((h) => h.id));
+  }, [selectedNhomLon, hangMucList]);
+
+  const nhomLonScopedTxns = useMemo(() => {
+    if (!selectedNhomLon) return [];
+    return [...analysis.thuTxnRows, ...analysis.chiTxnRows]
+      .filter((dt) => resolveNhomLon(dt, hmById) === selectedNhomLon)
+      .filter((dt) => {
+        if (selectedNhomLonSide === 'all') return true;
+        return effectiveDir(dt) === selectedNhomLonSide;
+      });
+  }, [selectedNhomLon, selectedNhomLonSide, analysis.thuTxnRows, analysis.chiTxnRows, hmById]);
+
+  const nhomNhoRows = useMemo(
+    () => buildNhomNhoRows(nhomLonScopedTxns, selectedNhomLonRootIds, hmById),
+    [nhomLonScopedTxns, selectedNhomLonRootIds, hmById],
+  );
+
+  const nhomNhoTongThu = useMemo(
+    () => nhomNhoRows.reduce((s, r) => s + r.thu, 0),
+    [nhomNhoRows],
+  );
+  const nhomNhoTongChi = useMemo(
+    () => nhomNhoRows.reduce((s, r) => s + r.chi, 0),
+    [nhomNhoRows],
+  );
+
+  const selectedNhomNhoLabel = useMemo(() => {
+    if (!selectedNhomNhoKey) return null;
+    return nhomNhoRows.find((r) => r.key === selectedNhomNhoKey)?.label || null;
+  }, [selectedNhomNhoKey, nhomNhoRows]);
+
+  const nhomNhoDetailTxns = useMemo(() => {
+    if (!selectedNhomNhoKey) return [];
+    return nhomLonScopedTxns
+      .filter((dt) => isTxnUnderNhomNho(dt, selectedNhomNhoKey, selectedNhomLonRootIds, hmById))
+      .sort((a, b) => {
+        const da = String(a.ngay_giao_dich || '');
+        const db = String(b.ngay_giao_dich || '');
+        if (da !== db) return db.localeCompare(da);
+        return (Number(b.so_tien) || 0) - (Number(a.so_tien) || 0);
+      });
+  }, [selectedNhomNhoKey, nhomLonScopedTxns, selectedNhomLonRootIds, hmById]);
+
+  const nhomNhoDetailTongThu = useMemo(
+    () => nhomNhoDetailTxns
+      .filter((dt) => effectiveDir(dt) === 'thu')
+      .reduce((s, dt) => s + (Number(dt.so_tien) || 0), 0),
+    [nhomNhoDetailTxns],
+  );
+  const nhomNhoDetailTongChi = useMemo(
+    () => nhomNhoDetailTxns
+      .filter((dt) => effectiveDir(dt) === 'chi')
+      .reduce((s, dt) => s + (Number(dt.so_tien) || 0), 0),
+    [nhomNhoDetailTxns],
+  );
+
+  function handleNhomLonRowClick(key: NhomLonKey) {
+    if (selectedNhomLon === key) {
+      setSelectedNhomLon(null);
+      setSelectedNhomLonSide('all');
+      setSelectedNhomNhoKey(null);
+      return;
+    }
+    setSelectedNhomLon(key);
+    setSelectedNhomLonSide('all');
+    setSelectedNhomNhoKey(null);
+  }
+
+  function handleNhomNhoRowClick(key: string) {
+    setSelectedNhomNhoKey((prev) => (prev === key ? null : key));
+  }
 
   function goToChiTab(nhomId?: number | null) {
     setActiveTab('chi-phi');
@@ -706,7 +1210,7 @@ export default function PhanTichDongTienPage() {
             <BarChart3 className="w-6 h-6 text-primary-600" />
             Phân tích dòng tiền
           </h1>
-          <p className="mt-1 text-sm text-gray-500">Báo cáo thu chi theo nhóm, nguồn và xu hướng</p>
+          <p className="mt-1 text-sm text-gray-500">Báo cáo thu chi theo hạng mục lớn, nguồn và xu hướng</p>
         </div>
         <button onClick={fetchData} className="btn-secondary flex items-center gap-2 text-sm self-start">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Làm mới
@@ -741,6 +1245,246 @@ export default function PhanTichDongTienPage() {
                     countThu={analysis.countThu}
                     countChi={analysis.countChi}
                   />
+
+                  <div className="card border border-gray-200">
+                    <div className="card-header">
+                      <h2 className="text-lg font-semibold text-gray-900">Thu / Chi theo hạng mục lớn</h2>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        3 cặp tương ứng: Công ty, Cá nhân, Ô tô. Click nhóm lớn để xem các nhóm nhỏ bên trong.
+                      </p>
+                    </div>
+                    <div className="card-body p-0">
+                      <NhomLonThuChiTable
+                        rows={analysis.nhomLonRows}
+                        selectedKey={selectedNhomLon}
+                        onRowClick={handleNhomLonRowClick}
+                      />
+                    </div>
+                  </div>
+
+                  {selectedNhomLon && selectedNhomLonMeta && (
+                    <div className="space-y-4">
+                      <div className="card border border-primary-200">
+                        <div className="card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                          <div>
+                            <h2 className="text-base font-semibold text-gray-900">
+                              Nhóm nhỏ trong: {selectedNhomLonMeta.label}
+                            </h2>
+                            <p className="text-xs text-gray-500 mt-0.5">
+                              {nhomNhoRows.length} nhóm nhỏ · click một dòng để xem giao dịch
+                              {selectedNhomLon === 'khac'
+                                ? ' · giao dịch chưa gắn hạng mục hoặc không thuộc các nhóm lớn'
+                                : ''}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {([
+                              { id: 'all' as const, label: 'Tất cả' },
+                              { id: 'thu' as const, label: 'Chỉ thu' },
+                              { id: 'chi' as const, label: 'Chỉ chi' },
+                            ]).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedNhomLonSide(opt.id);
+                                  setSelectedNhomNhoKey(null);
+                                }}
+                                className={cn(
+                                  'px-2.5 py-1 rounded text-xs font-medium border',
+                                  selectedNhomLonSide === opt.id
+                                    ? 'bg-primary-600 text-white border-primary-600'
+                                    : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300',
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedNhomLon(null);
+                                setSelectedNhomLonSide('all');
+                                setSelectedNhomNhoKey(null);
+                              }}
+                              className="text-xs text-gray-500 hover:text-gray-700"
+                            >
+                              Đóng
+                            </button>
+                          </div>
+                        </div>
+                        <div className="card-body p-0 overflow-x-auto">
+                          <table className="w-full">
+                            <thead>
+                              <tr>
+                                <th className="table-header">Nhóm nhỏ</th>
+                                <th className="table-header text-right w-40">Tiền vào (Thu)</th>
+                                <th className="table-header text-right w-40">Tiền ra (Chi)</th>
+                                <th className="table-header text-right w-40">Chênh lệch</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                              {nhomNhoRows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={4} className="table-cell text-center text-gray-500 py-6">
+                                    Không có nhóm nhỏ trong bộ lọc này
+                                  </td>
+                                </tr>
+                              ) : nhomNhoRows.map((r) => {
+                                const isSelected = selectedNhomNhoKey === r.key;
+                                return (
+                                  <tr
+                                    key={r.key}
+                                    className={cn(
+                                      'cursor-pointer',
+                                      isSelected ? 'bg-primary-50' : 'hover:bg-gray-50',
+                                    )}
+                                    onClick={() => handleNhomNhoRowClick(r.key)}
+                                  >
+                                    <td className="table-cell">
+                                      <p className="font-medium text-gray-900 flex items-center gap-1">
+                                        {r.label}
+                                        <ChevronRight className="w-3.5 h-3.5 text-gray-400" />
+                                      </p>
+                                      <p className="text-xs text-gray-400 mt-0.5">
+                                        {r.countThu + r.countChi} GD
+                                      </p>
+                                    </td>
+                                    <td className="table-cell text-right whitespace-nowrap">
+                                      <p className="font-semibold text-green-600">{formatVND(r.thu)}</p>
+                                      <p className="text-xs text-gray-400">{r.countThu} GD</p>
+                                    </td>
+                                    <td className="table-cell text-right whitespace-nowrap">
+                                      <p className="font-semibold text-red-600">{formatVND(r.chi)}</p>
+                                      <p className="text-xs text-gray-400">{r.countChi} GD</p>
+                                    </td>
+                                    <td className={cn(
+                                      'table-cell text-right font-semibold whitespace-nowrap',
+                                      r.net >= 0 ? 'text-green-700' : 'text-red-700',
+                                    )}>
+                                      {formatVND(r.net)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            {nhomNhoRows.length > 0 && (
+                              <tfoot>
+                                <tr className="bg-gray-50 font-semibold">
+                                  <td className="table-cell">Tổng cộng</td>
+                                  <td className="table-cell text-right text-green-700 whitespace-nowrap">
+                                    {formatVND(nhomNhoTongThu)}
+                                  </td>
+                                  <td className="table-cell text-right text-red-700 whitespace-nowrap">
+                                    {formatVND(nhomNhoTongChi)}
+                                  </td>
+                                  <td className={cn(
+                                    'table-cell text-right whitespace-nowrap',
+                                    (nhomNhoTongThu - nhomNhoTongChi) >= 0 ? 'text-green-700' : 'text-red-700',
+                                  )}>
+                                    {formatVND(nhomNhoTongThu - nhomNhoTongChi)}
+                                  </td>
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        </div>
+                      </div>
+
+                      {selectedNhomNhoKey && (
+                        <div className="card border border-gray-200">
+                          <div className="card-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div>
+                              <h3 className="text-sm font-semibold text-gray-900">
+                                Giao dịch: {selectedNhomNhoLabel}
+                              </h3>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                {nhomNhoDetailTxns.length} giao dịch
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedNhomNhoKey(null)}
+                              className="text-xs text-gray-500 hover:text-gray-700 self-start"
+                            >
+                              Đóng
+                            </button>
+                          </div>
+                          <div className="card-body p-0 overflow-x-auto">
+                            <table className="w-full">
+                              <thead>
+                                <tr>
+                                  <th className="table-header w-28">Ngày</th>
+                                  <th className="table-header w-20">Loại</th>
+                                  <th className="table-header">Mô tả</th>
+                                  <th className="table-header">Hạng mục</th>
+                                  <th className="table-header">Tài khoản</th>
+                                  <th className="table-header text-right w-36">Số tiền</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100">
+                                {nhomNhoDetailTxns.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={6} className="table-cell text-center text-gray-500 py-6">
+                                      Không có giao dịch trong nhóm này
+                                    </td>
+                                  </tr>
+                                ) : nhomNhoDetailTxns.map((dt) => {
+                                  const dir = effectiveDir(dt);
+                                  return (
+                                    <tr key={dt.id} className="hover:bg-gray-50">
+                                      <td className="table-cell text-gray-600 whitespace-nowrap">
+                                        {formatDate(dt.ngay_giao_dich)}
+                                      </td>
+                                      <td className="table-cell whitespace-nowrap">
+                                        <span className={cn(
+                                          'inline-flex px-1.5 py-0.5 rounded text-xs font-medium',
+                                          dir === 'thu' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700',
+                                        )}>
+                                          {dir === 'thu' ? 'Thu' : 'Chi'}
+                                        </span>
+                                      </td>
+                                      <td className="table-cell text-gray-800 max-w-[220px] truncate"
+                                        title={dt.mo_ta_giao_dich}>
+                                        {dt.mo_ta_giao_dich || '—'}
+                                      </td>
+                                      <td className="table-cell text-gray-600">
+                                        {dt.ten_hang_muc || 'Chưa phân loại'}
+                                      </td>
+                                      <td className="table-cell text-gray-600">{dt.ten_tai_khoan || '—'}</td>
+                                      <td className={cn(
+                                        'table-cell text-right font-semibold whitespace-nowrap',
+                                        dir === 'thu' ? 'text-green-600' : 'text-red-600',
+                                      )}>
+                                        {formatVND(dt.so_tien)}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              {nhomNhoDetailTxns.length > 0 && (
+                                <tfoot>
+                                  <tr className="bg-gray-50 font-semibold">
+                                    <td className="table-cell" colSpan={5}>
+                                      Tổng · Thu {formatVND(nhomNhoDetailTongThu)} · Chi {formatVND(nhomNhoDetailTongChi)}
+                                    </td>
+                                    <td className={cn(
+                                      'table-cell text-right whitespace-nowrap',
+                                      (nhomNhoDetailTongThu - nhomNhoDetailTongChi) >= 0
+                                        ? 'text-green-700'
+                                        : 'text-red-700',
+                                    )}>
+                                      {formatVND(nhomNhoDetailTongThu - nhomNhoDetailTongChi)}
+                                    </td>
+                                  </tr>
+                                </tfoot>
+                              )}
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="card border border-gray-200">
                     <div className="card-header flex items-center justify-between">
@@ -873,13 +1617,22 @@ export default function PhanTichDongTienPage() {
 
                   {selectedTxnNhomId != null && (
                     <div className="card border border-gray-200">
-                      <div className="card-header">
+                      <div className="card-header flex items-center justify-between gap-3 flex-wrap">
                         <h2 className="text-base font-semibold text-gray-900">
                           Giao dịch — {selectedTxnNhomLabel}
                           <span className="ml-2 text-sm font-normal text-gray-500">
                             ({chiDetailTxns.length} giao dịch)
                           </span>
                         </h2>
+                        <button
+                          type="button"
+                          onClick={exportChiDetailExcel}
+                          disabled={chiDetailTxns.length === 0}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg text-xs font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Xuất Excel
+                        </button>
                       </div>
                       <div className="card-body p-0 overflow-x-auto">
                         <table className="w-full">
@@ -936,17 +1689,73 @@ export default function PhanTichDongTienPage() {
               {/* ── Tab 3: Thu ── */}
               {activeTab === 'thu' && (
                 <div className="space-y-6">
-                  <div>
-                    <p className="text-sm text-gray-500">Tổng thu kỳ đã chọn</p>
-                    <p className="text-2xl font-bold text-green-600">{formatVND(analysis.tongThu)}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <p className="text-sm text-gray-500">Tổng thu kỳ đã chọn</p>
+                      <p className="text-2xl font-bold text-green-600">{formatVND(analysis.tongThu)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-500">Thu công ty</p>
+                      <p className="text-xl font-bold text-emerald-700">{formatVND(analysis.tongThuCongTy)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-500">Thu cá nhân</p>
+                      <p className="text-xl font-bold text-teal-700">{formatVND(analysis.tongThuCaNhan)}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-gray-500">Thu ô tô</p>
+                      <p className="text-xl font-bold text-cyan-700">{formatVND(analysis.tongThuOto)}</p>
+                    </div>
                   </div>
 
-                  <div className="card border border-gray-200">
-                    <div className="card-header">
-                      <h2 className="text-lg font-semibold text-gray-900">Thu theo hạng mục</h2>
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div className="card border border-gray-200">
+                      <div className="card-header">
+                        <h2 className="text-base font-semibold text-gray-900">Thu công ty theo hạng mục</h2>
+                      </div>
+                      <div className="card-body p-0">
+                        {analysis.thuTopCongTy.length === 0 ? (
+                          <p className="text-sm text-gray-500 p-4">Không có thu công ty trong kỳ</p>
+                        ) : (
+                          <NamedTotalTable
+                            rows={analysis.thuTopCongTy}
+                            total={analysis.tongThuCongTy}
+                            color="green"
+                          />
+                        )}
+                      </div>
                     </div>
-                    <div className="card-body p-0">
-                      <NamedTotalTable rows={analysis.thuTop} total={analysis.tongThu} color="green" />
+                    <div className="card border border-gray-200">
+                      <div className="card-header">
+                        <h2 className="text-base font-semibold text-gray-900">Thu cá nhân theo hạng mục</h2>
+                      </div>
+                      <div className="card-body p-0">
+                        {analysis.thuTopCaNhan.length === 0 ? (
+                          <p className="text-sm text-gray-500 p-4">Không có thu cá nhân trong kỳ</p>
+                        ) : (
+                          <NamedTotalTable
+                            rows={analysis.thuTopCaNhan}
+                            total={analysis.tongThuCaNhan}
+                            color="green"
+                          />
+                        )}
+                      </div>
+                    </div>
+                    <div className="card border border-gray-200">
+                      <div className="card-header">
+                        <h2 className="text-base font-semibold text-gray-900">Thu ô tô theo hạng mục</h2>
+                      </div>
+                      <div className="card-body p-0">
+                        {analysis.thuTopOto.length === 0 ? (
+                          <p className="text-sm text-gray-500 p-4">Không có thu ô tô trong kỳ</p>
+                        ) : (
+                          <NamedTotalTable
+                            rows={analysis.thuTopOto}
+                            total={analysis.tongThuOto}
+                            color="green"
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
 
