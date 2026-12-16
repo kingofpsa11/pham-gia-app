@@ -15,6 +15,8 @@ interface NhaCungCapFilterFieldProps {
   className?: string;
   emptyLabel?: string;
   clearTitle?: string;
+  /** Ô gọn trong bảng nhập Excel */
+  dense?: boolean;
 }
 
 /** Ô lọc/chọn nhà cung cấp — tìm realtime từ API để luôn thấy NCC vừa thêm */
@@ -27,6 +29,7 @@ export default function NhaCungCapFilterField({
   className = 'min-w-[220px] sm:min-w-[280px]',
   emptyLabel = 'Không tìm thấy nhà cung cấp',
   clearTitle = 'Xóa lọc nhà cung cấp',
+  dense = false,
 }: NhaCungCapFilterFieldProps) {
   const [search, setSearch] = useState('');
   const [dropOpen, setDropOpen] = useState(false);
@@ -131,10 +134,20 @@ export default function NhaCungCapFilterField({
     };
   }, []);
 
+  const inputClass = dense
+    ? `w-full text-xs pl-7 pr-7 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white ${
+        value ? 'border-green-400 ring-1 ring-green-400/25' : ''
+      }`
+    : `input-field text-sm pl-8 pr-8 w-full ${value ? 'border-green-400 ring-1 ring-green-400/25' : ''}`;
+
   return (
     <div className={`relative ${className}`} ref={dropRef}>
       <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
+        <Search
+          className={`absolute top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none ${
+            dense ? 'left-2 w-3 h-3' : 'left-2.5 w-3.5 h-3.5'
+          }`}
+        />
         <input
           type="text"
           value={search}
@@ -146,22 +159,26 @@ export default function NhaCungCapFilterField({
             scheduleFetch(v);
           }}
           onFocus={openDropdown}
-          className={`input-field text-sm pl-8 pr-8 w-full ${value ? 'border-green-400 ring-1 ring-green-400/25' : ''}`}
+          className={inputClass}
           placeholder={placeholder}
         />
         {search && (
           <button
             type="button"
             onClick={clearSelection}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
             title={clearTitle}
           >
-            <X className="w-3.5 h-3.5" />
+            <X className={dense ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
           </button>
         )}
       </div>
       {dropOpen && (
-        <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
+        <div
+          className={`absolute z-50 top-full left-0 right-0 mt-0.5 bg-white border rounded shadow-lg overflow-y-auto ${
+            dense ? 'border-teal-200 max-h-40 min-w-[180px]' : 'border-gray-200 rounded-lg mt-1 max-h-52'
+          }`}
+        >
           {loading && results.length === 0 ? (
             <div className="px-3 py-2 text-xs text-gray-400">Đang tải...</div>
           ) : results.length === 0 ? (
@@ -171,8 +188,10 @@ export default function NhaCungCapFilterField({
               <button
                 key={ncc.id}
                 type="button"
-                className={`w-full text-left px-3 py-2 text-sm hover:bg-blue-50 transition-colors ${
-                  matchValue(ncc) ? 'bg-blue-50 font-medium' : ''
+                className={`w-full text-left transition-colors ${
+                  dense
+                    ? `px-2 py-1.5 text-xs text-gray-800 hover:bg-teal-50 ${matchValue(ncc) ? 'bg-teal-50 font-medium' : ''}`
+                    : `px-3 py-2 text-sm hover:bg-blue-50 ${matchValue(ncc) ? 'bg-blue-50 font-medium' : ''}`
                 }`}
                 onClick={() => selectNcc(ncc)}
               >
