@@ -25,8 +25,16 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          # A key pasted on Windows often keeps CR. OpenSSH then says
+          # "error in libcrypto" and never offers the key.
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key >/dev/null 2>~/.ssh/deploy_key.err; then
+            echo "Secret VPS_SSH_PRIVATE_KEY is not a usable private key."
+            echo "Paste the private key file (not the .pub file), including the BEGIN and END lines, and no other text."
+            cat ~/.ssh/deploy_key.err
+            exit 1
+          fi
           HOST="${{ secrets.VPS_HOST }}"
           HOST="${HOST:-165.22.98.160}"
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
