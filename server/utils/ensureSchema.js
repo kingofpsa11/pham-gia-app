@@ -952,6 +952,23 @@ export async function ensureSchema() {
     }
   }
 
+  // Dòng tiền: bỏ cột ngày hạch toán (không dùng ngoài lưu/trùng Excel)
+  {
+    const patchKey = 'dtm_drop_ngay_hach_toan_v1';
+    const patched = await queryOne(
+      `SELECT patch_key FROM app_schema_patches WHERE patch_key = ?`,
+      [patchKey],
+    );
+    if (!patched) {
+      const cols = await query(`SHOW COLUMNS FROM dong_tien_moi LIKE 'ngay_hach_toan'`);
+      if (cols.length > 0) {
+        await query(`ALTER TABLE dong_tien_moi DROP COLUMN ngay_hach_toan`);
+        console.log('Schema: dropped dong_tien_moi.ngay_hach_toan');
+      }
+      await query(`INSERT INTO app_schema_patches (patch_key) VALUES (?)`, [patchKey]);
+    }
+  }
+
   const { syncAllHopDongTrangThaiGiaoHang } = await import('./hopDongTrangThai.js');
   await syncAllHopDongTrangThaiGiaoHang();
 }

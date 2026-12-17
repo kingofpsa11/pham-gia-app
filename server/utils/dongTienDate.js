@@ -49,18 +49,6 @@ export function formatNgayGiaoDichUtcToVn(raw) {
   return m[4] !== undefined ? `${base} ${m[4]}:${m[5]}:${m[6]}` : base;
 }
 
-/** Ngày hạch toán (yyyy-mm-dd) từ giá trị người dùng nhập. */
-export function parseNgayHachToan(raw) {
-  const s = String(raw || '').trim();
-  const dmySlash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (dmySlash) return `${dmySlash[3]}-${pad2(dmySlash[2])}-${pad2(dmySlash[1])}`;
-  const dmyDash = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
-  if (dmyDash) return `${dmyDash[3]}-${pad2(dmyDash[2])}-${pad2(dmyDash[1])}`;
-  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
-  return parseNgayGiaoDich(raw).slice(0, 10);
-}
-
 /** Giá trị người nhập → lưu DB (yyyy-mm-dd HH:mm:ss), giữ nguyên giờ. */
 export function parseNgayGiaoDich(raw) {
   const s = String(raw || '').trim();

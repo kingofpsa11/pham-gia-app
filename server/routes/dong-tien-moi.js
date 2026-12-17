@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query, queryOne } from '../db.js';
 import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
-import { parseNgayGiaoDich, parseNgayHachToan } from '../utils/dongTienDate.js';
+import { parseNgayGiaoDich } from '../utils/dongTienDate.js';
 import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
 
@@ -201,7 +201,6 @@ router.post('/dong-tien-moi', async (req, res) => {
   try {
     const body = req.body || {};
     const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
-    const ngayHT = parseNgayHachToan(body.ngay_giao_dich);
     const now = new Date();
     const maGD =
       body.ma_giao_dich ||
@@ -224,12 +223,11 @@ router.post('/dong-tien-moi', async (req, res) => {
     }
 
     const result = await query(
-      `INSERT INTO dong_tien_moi (ma_giao_dich, ngay_giao_dich, ngay_hach_toan, loai_giao_dich, chieu_tien, tai_khoan_tien_id, tai_khoan_nhan_id, so_tien, doi_tuong_id, khach_hang_id, nha_cung_cap_id, don_vi_san_xuat, hop_dong_id, hop_dong_mua_id, hang_muc_thu_chi_id, mo_ta_giao_dich, so_tai_khoan_doi_ung, ten_tai_khoan_doi_ung, so_du_sau_giao_dich, nguon_du_lieu, ma_tham_chieu, ma_giao_dich_ngan_hang, ghi_chu, trang_thai)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO dong_tien_moi (ma_giao_dich, ngay_giao_dich, loai_giao_dich, chieu_tien, tai_khoan_tien_id, tai_khoan_nhan_id, so_tien, doi_tuong_id, khach_hang_id, nha_cung_cap_id, don_vi_san_xuat, hop_dong_id, hop_dong_mua_id, hang_muc_thu_chi_id, mo_ta_giao_dich, so_tai_khoan_doi_ung, ten_tai_khoan_doi_ung, so_du_sau_giao_dich, nguon_du_lieu, ma_tham_chieu, ma_giao_dich_ngan_hang, ghi_chu, trang_thai)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         maGD,
         ngayGD,
-        ngayHT,
         body.loai_giao_dich,
         body.chieu_tien || null,
         body.tai_khoan_tien_id,
@@ -280,7 +278,6 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
       const excelRow = item._excelRow || i + 2;
       try {
         const ngayGD = parseNgayGiaoDich(item.ngay_giao_dich);
-        const ngayHT = parseNgayHachToan(item.ngay_giao_dich);
         const soTien = Number(item.so_tien) || 0;
         if (!item.loai_giao_dich || !item.tai_khoan_tien_id || soTien <= 0) {
           throw new Error('Thiếu loại GD, tài khoản hoặc số tiền');
@@ -293,14 +290,13 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
 
           await query(
             `UPDATE dong_tien_moi SET
-              ngay_giao_dich=?, ngay_hach_toan=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?,
+              ngay_giao_dich=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?,
               so_tien=?, hang_muc_thu_chi_id=?, mo_ta_giao_dich=?, khach_hang_id=?, nha_cung_cap_id=?, don_vi_san_xuat=?,
               hop_dong_id=?, hop_dong_mua_id=?, so_tai_khoan_doi_ung=?, ten_tai_khoan_doi_ung=?,
               so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=?
              WHERE id=?`,
             [
               ngayGD,
-              ngayHT,
               item.loai_giao_dich,
               item.chieu_tien || null,
               item.tai_khoan_tien_id,
@@ -327,12 +323,11 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
           const now = new Date();
           const maGD = `GD${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}${String(now.getTime()).slice(-6)}${i}`;
           await query(
-            `INSERT INTO dong_tien_moi (ma_giao_dich, ngay_giao_dich, ngay_hach_toan, loai_giao_dich, chieu_tien, tai_khoan_tien_id, tai_khoan_nhan_id, so_tien, hang_muc_thu_chi_id, mo_ta_giao_dich, khach_hang_id, nha_cung_cap_id, don_vi_san_xuat, hop_dong_id, hop_dong_mua_id, so_tai_khoan_doi_ung, ten_tai_khoan_doi_ung, so_du_sau_giao_dich, nguon_du_lieu, ma_giao_dich_ngan_hang, ghi_chu, trang_thai)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO dong_tien_moi (ma_giao_dich, ngay_giao_dich, loai_giao_dich, chieu_tien, tai_khoan_tien_id, tai_khoan_nhan_id, so_tien, hang_muc_thu_chi_id, mo_ta_giao_dich, khach_hang_id, nha_cung_cap_id, don_vi_san_xuat, hop_dong_id, hop_dong_mua_id, so_tai_khoan_doi_ung, ten_tai_khoan_doi_ung, so_du_sau_giao_dich, nguon_du_lieu, ma_giao_dich_ngan_hang, ghi_chu, trang_thai)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               maGD,
               ngayGD,
-              ngayHT,
               item.loai_giao_dich,
               item.chieu_tien || null,
               item.tai_khoan_tien_id,
@@ -376,12 +371,10 @@ router.put('/dong-tien-moi/:id', async (req, res) => {
     const body = req.body || {};
     const prev = await queryOne('SELECT hop_dong_id FROM dong_tien_moi WHERE id = ?', [id]);
     const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
-    const ngayHT = parseNgayHachToan(body.ngay_giao_dich);
     await query(
-      `UPDATE dong_tien_moi SET ngay_giao_dich=?, ngay_hach_toan=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?, so_tien=?, doi_tuong_id=?, khach_hang_id=?, nha_cung_cap_id=?, don_vi_san_xuat=?, hop_dong_id=?, hop_dong_mua_id=?, hang_muc_thu_chi_id=?, mo_ta_giao_dich=?, so_tai_khoan_doi_ung=?, ten_tai_khoan_doi_ung=?, so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=? WHERE id=?`,
+      `UPDATE dong_tien_moi SET ngay_giao_dich=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?, so_tien=?, doi_tuong_id=?, khach_hang_id=?, nha_cung_cap_id=?, don_vi_san_xuat=?, hop_dong_id=?, hop_dong_mua_id=?, hang_muc_thu_chi_id=?, mo_ta_giao_dich=?, so_tai_khoan_doi_ung=?, ten_tai_khoan_doi_ung=?, so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=? WHERE id=?`,
       [
         ngayGD,
-        ngayHT,
         body.loai_giao_dich,
         body.chieu_tien || null,
         body.tai_khoan_tien_id,
