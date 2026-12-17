@@ -117,7 +117,10 @@ export function importRowSoTien(row: Pick<ImportDupRowLike, 'ghi_co' | 'ghi_no'>
   return row.ghi_co > 0 ? row.ghi_co : row.ghi_no;
 }
 
-/** Khóa trùng theo các field form nhập Excel ghi xuống (không dùng id). */
+/**
+ * Khóa trùng theo field nghiệp vụ form nhập Excel (không dùng id).
+ * Không so hạng mục và không so mô tả / ghi chú — khác nhau chỉ ở đó vẫn tính trùng.
+ */
 export function buildBusinessImportDupKey(parts: {
   tai_khoan_tien_id: string | number | null | undefined;
   loai_giao_dich: string;
@@ -125,7 +128,6 @@ export function buildBusinessImportDupKey(parts: {
   ngay_giao_dich: string;
   ngay_hach_toan: string;
   so_tien: number | string;
-  mo_ta_giao_dich: string;
   so_tai_khoan_doi_ung: string;
   ten_tai_khoan_doi_ung: string;
   so_du_sau_giao_dich: number | string | null | undefined;
@@ -134,8 +136,6 @@ export function buildBusinessImportDupKey(parts: {
   don_vi_san_xuat: string;
   nha_cung_cap_id: string | number | null | undefined;
   hop_dong_id: string | number | null | undefined;
-  hang_muc_thu_chi_id: string | number | null | undefined;
-  ghi_chu: string;
   tai_khoan_nhan_id: string | number | null | undefined;
 }): string {
   return [
@@ -145,7 +145,6 @@ export function buildBusinessImportDupKey(parts: {
     normalizeImportDateTime(parts.ngay_giao_dich),
     normalizeImportDateOnly(parts.ngay_hach_toan),
     normalizeImportMoney(parts.so_tien),
-    normalizeImportText(parts.mo_ta_giao_dich),
     normalizeImportText(parts.so_tai_khoan_doi_ung),
     normalizeImportText(parts.ten_tai_khoan_doi_ung),
     normalizeImportMoney(parts.so_du_sau_giao_dich),
@@ -154,8 +153,6 @@ export function buildBusinessImportDupKey(parts: {
     normalizeImportText(parts.don_vi_san_xuat),
     String(parts.nha_cung_cap_id || ''),
     String(parts.hop_dong_id || ''),
-    String(parts.hang_muc_thu_chi_id || ''),
-    normalizeImportText(parts.ghi_chu),
     String(parts.tai_khoan_nhan_id || ''),
   ].join('|');
 }
@@ -176,7 +173,6 @@ export function importRowBusinessDupKey(
     ngay_giao_dich: row.ngay_gd,
     ngay_hach_toan: row.ngay_gt,
     so_tien: importRowSoTien(row),
-    mo_ta_giao_dich: row.dien_giai,
     so_tai_khoan_doi_ung: row.tk_doi_ung,
     ten_tai_khoan_doi_ung: row.chu_tk,
     so_du_sau_giao_dich: row.so_du > 0 ? row.so_du : 0,
@@ -185,8 +181,6 @@ export function importRowBusinessDupKey(
     don_vi_san_xuat: row.don_vi_san_xuat,
     nha_cung_cap_id: row.nha_cung_cap_id,
     hop_dong_id: row.hop_dong_id,
-    hang_muc_thu_chi_id: row.hang_muc_thu_chi_id,
-    ghi_chu: row.ghi_chu,
     tai_khoan_nhan_id: opts.taiKhoanNhanId || '',
   });
 }
@@ -201,7 +195,6 @@ export function existingRecordBusinessDupKey(d: ImportDupRecordLike): string {
     ngay_giao_dich: d.ngay_giao_dich || '',
     ngay_hach_toan: d.ngay_hach_toan || '',
     so_tien: soTien || Number(d.so_tien) || 0,
-    mo_ta_giao_dich: d.mo_ta_giao_dich || '',
     so_tai_khoan_doi_ung: d.so_tai_khoan_doi_ung || '',
     ten_tai_khoan_doi_ung: d.ten_tai_khoan_doi_ung || '',
     so_du_sau_giao_dich: d.so_du_sau_giao_dich ?? 0,
@@ -210,8 +203,6 @@ export function existingRecordBusinessDupKey(d: ImportDupRecordLike): string {
     don_vi_san_xuat: d.don_vi_san_xuat || '',
     nha_cung_cap_id: d.nha_cung_cap_id,
     hop_dong_id: d.hop_dong_id,
-    hang_muc_thu_chi_id: d.hang_muc_thu_chi_id,
-    ghi_chu: d.ghi_chu || '',
     tai_khoan_nhan_id: d.tai_khoan_nhan_id,
   });
 }
