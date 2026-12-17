@@ -2706,7 +2706,7 @@ export default function DongTienMoiList() {
         open={modalOpen}
         onOpenChange={setModalOpen}
         title={editingId ? 'Sửa giao dịch' : 'Thêm giao dịch'}
-        panelClassName="max-w-3xl sm:max-w-4xl"
+        panelClassName="max-w-[1100px]"
         footer={
           <>
             <button className="btn-secondary" onClick={() => setModalOpen(false)} disabled={saving}>Hủy</button>
@@ -2801,35 +2801,39 @@ export default function DongTienMoiList() {
             )}
           </div>
 
-          {isTpBankAccount(formTaiKhoan) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Mã giao dịch ngân hàng <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={form.ma_giao_dich_ngan_hang}
-                  onChange={(e) => setForm((f) => ({ ...f, ma_giao_dich_ngan_hang: e.target.value }))}
-                  className="input-field w-full font-mono text-sm"
-                  placeholder="VD: 031ITC3263440071"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Số dư sau giao dịch <span className="text-red-500">*</span>
-                </label>
-                <NumInput
-                  value={form.so_du_sau_giao_dich === '' ? 0 : Number(form.so_du_sau_giao_dich) || 0}
-                  onChange={(v) => setForm((f) => ({ ...f, so_du_sau_giao_dich: String(v) }))}
-                  className="input-field w-full text-right"
-                  isInteger
-                  format="money"
-                />
-                <p className="mt-1 text-[11px] text-amber-800">Bắt buộc với TK TP Cá nhân / TPBank công ty</p>
-              </div>
+          <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border p-3 ${isTpBankAccount(formTaiKhoan) ? 'border-amber-200 bg-amber-50/60' : 'border-gray-200'}`}>
+            <div className="min-w-0">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Mã giao dịch ngân hàng {isTpBankAccount(formTaiKhoan) && <span className="text-red-500">*</span>}
+              </label>
+              <input
+                type="text"
+                value={form.ma_giao_dich_ngan_hang}
+                onChange={(e) => setForm((f) => ({ ...f, ma_giao_dich_ngan_hang: e.target.value }))}
+                className="input-field w-full min-w-0 font-mono text-sm"
+                placeholder="VD: 031ITC3263440071"
+              />
             </div>
-          )}
+            <div className="min-w-0">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Số dư sau giao dịch {isTpBankAccount(formTaiKhoan) && <span className="text-red-500">*</span>}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={form.so_du_sau_giao_dich}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^\d]/g, '');
+                  setForm((f) => ({ ...f, so_du_sau_giao_dich: raw }));
+                }}
+                className="input-field w-full min-w-0 text-right"
+                placeholder="Nhập số dư trên sao kê"
+              />
+              {isTpBankAccount(formTaiKhoan) && (
+                <p className="mt-1 text-[11px] text-amber-800">Bắt buộc với TK TP Cá nhân / TPBank công ty</p>
+              )}
+            </div>
+          </div>
 
           <div>
               <div className="flex items-center justify-between gap-2 mb-1">
@@ -2891,13 +2895,15 @@ export default function DongTienMoiList() {
           {/* Đối tượng — theo loại giao dịch và hạng mục */}
           {form.loai_giao_dich === 'thu' && showKhHopDongThu && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className="min-w-0">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Khách hàng</label>
-                <select value={form.khach_hang_id}
-                  onChange={e => setForm(f => ({ ...f, khach_hang_id: e.target.value, hop_dong_id: '' }))} className="select-field w-full">
-                  <option value="">-- Khách hàng --</option>
-                  {khachHangList.map(kh => <option key={kh.id} value={kh.id}>{kh.ten_cong_ty}</option>)}
-                </select>
+                <KhachHangFilterField
+                  value={form.khach_hang_id}
+                  onChange={(id) => setForm((f) => ({ ...f, khach_hang_id: id, hop_dong_id: '' }))}
+                  placeholder="Gõ tên để tìm khách hàng..."
+                  className="w-full"
+                  portal
+                />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Hợp đồng bán</label>
@@ -2940,13 +2946,15 @@ export default function DongTienMoiList() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {showKhHopDongChi && (
                 <>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Khách hàng</label>
-                    <select value={form.khach_hang_id}
-                      onChange={e => setForm(f => ({ ...f, khach_hang_id: e.target.value, hop_dong_id: '' }))} className="select-field w-full">
-                      <option value="">-- Khách hàng --</option>
-                      {khachHangList.map(kh => <option key={kh.id} value={kh.id}>{kh.ten_cong_ty}</option>)}
-                    </select>
+                    <KhachHangFilterField
+                      value={form.khach_hang_id}
+                      onChange={(id) => setForm((f) => ({ ...f, khach_hang_id: id, hop_dong_id: '' }))}
+                      placeholder="Gõ tên để tìm khách hàng..."
+                      className="w-full"
+                      portal
+                    />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Hợp đồng bán</label>
