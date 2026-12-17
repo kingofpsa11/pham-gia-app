@@ -439,7 +439,6 @@ export interface DongTienMoi {
   id: number;
   ma_giao_dich?: string;
   ngay_giao_dich: string;
-  ngay_hach_toan?: string;
   loai_giao_dich: LoaiGiaoDich;
   /** Thu/chi đối với tai_khoan_tien_id khi loai_giao_dich = chuyen_khoan_noi_bo */
   chieu_tien?: ChieuTien | null;

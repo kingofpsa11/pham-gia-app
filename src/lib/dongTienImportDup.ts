@@ -5,7 +5,6 @@ export type ImportDupReason = 'he_thong' | 'trong_lo';
 export interface ImportDupRowLike {
   stt: number;
   ngay_gd: string;
-  ngay_gt: string;
   dien_giai: string;
   ghi_no: number;
   ghi_co: number;
@@ -23,7 +22,6 @@ export interface ImportDupRowLike {
 
 export interface ImportDupRecordLike {
   ngay_giao_dich?: string | null;
-  ngay_hach_toan?: string | null;
   loai_giao_dich?: string | null;
   chieu_tien?: string | null;
   tai_khoan_tien_id?: number | null;
@@ -97,11 +95,6 @@ export function normalizeImportDateTime(raw: string | null | undefined): string 
   return normalizeImportText(s);
 }
 
-export function normalizeImportDateOnly(raw: string | null | undefined): string {
-  const full = normalizeImportDateTime(raw);
-  return full ? full.slice(0, 10) : '';
-}
-
 function bankGhiNoCoFromRecord(d: ImportDupRecordLike): { ghi_no: number; ghi_co: number } {
   const tien = Number(d.so_tien) || 0;
   if (d.loai_giao_dich === 'thu') return { ghi_no: 0, ghi_co: tien };
@@ -126,7 +119,6 @@ export function buildBusinessImportDupKey(parts: {
   loai_giao_dich: string;
   chieu_tien: string;
   ngay_giao_dich: string;
-  ngay_hach_toan: string;
   so_tien: number | string;
   so_tai_khoan_doi_ung: string;
   ten_tai_khoan_doi_ung: string;
@@ -143,7 +135,6 @@ export function buildBusinessImportDupKey(parts: {
     normalizeImportText(parts.loai_giao_dich),
     normalizeImportText(parts.chieu_tien),
     normalizeImportDateTime(parts.ngay_giao_dich),
-    normalizeImportDateOnly(parts.ngay_hach_toan),
     normalizeImportMoney(parts.so_tien),
     normalizeImportText(parts.so_tai_khoan_doi_ung),
     normalizeImportText(parts.ten_tai_khoan_doi_ung),
@@ -171,7 +162,6 @@ export function importRowBusinessDupKey(
     loai_giao_dich: opts.loaiGiaoDich,
     chieu_tien: opts.chieuTien || '',
     ngay_giao_dich: row.ngay_gd,
-    ngay_hach_toan: row.ngay_gt,
     so_tien: importRowSoTien(row),
     so_tai_khoan_doi_ung: row.tk_doi_ung,
     ten_tai_khoan_doi_ung: row.chu_tk,
@@ -193,7 +183,6 @@ export function existingRecordBusinessDupKey(d: ImportDupRecordLike): string {
     loai_giao_dich: d.loai_giao_dich || '',
     chieu_tien: d.chieu_tien || '',
     ngay_giao_dich: d.ngay_giao_dich || '',
-    ngay_hach_toan: d.ngay_hach_toan || '',
     so_tien: soTien || Number(d.so_tien) || 0,
     so_tai_khoan_doi_ung: d.so_tai_khoan_doi_ung || '',
     ten_tai_khoan_doi_ung: d.ten_tai_khoan_doi_ung || '',

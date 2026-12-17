@@ -627,7 +627,6 @@ function clearInvalidImportHangMuc(
 interface ExcelRow {
   stt: number;
   ngay_gd: string;
-  ngay_gt: string;
   ngay_iso: string;
   dien_giai: string;
   ghi_no: number;  // debit from bank = chi
@@ -757,14 +756,15 @@ function parseTheTinDungPaste(text: string): ExcelRow[] {
     const hasTt = !parseExcelDate(cols[0] || '') && !!parseExcelDate(cols[1] || '');
     const base = hasTt ? 1 : 0;
     const ngayGdRaw = cols[base] || '';
-    const ngayHtRaw = cols[base + 1] || '';
+    const ngayHeThongRaw = cols[base + 1] || '';
     const dienGiai = cols[base + 2] || '';
     const soThamChieu = cols[base + 3] || '';
     const soTienGocRaw = cols[base + 4] || '';
     const loaiTien = (cols[base + 5] || '').trim().toUpperCase();
     const ghiNo = Math.round(Math.abs(parseExcelNum(cols[base + 6] || '')));
     const ghiCo = Math.round(Math.abs(parseExcelNum(cols[base + 7] || '')));
-    const ngayISO = parseExcelDate(ngayGdRaw) || parseExcelDate(ngayHtRaw);
+    // Cột «Ngày hệ thống» chỉ dùng dự phòng khi thiếu Ngày GD — không lưu.
+    const ngayISO = parseExcelDate(ngayGdRaw) || parseExcelDate(ngayHeThongRaw);
     if (!dienGiai && ghiNo === 0 && ghiCo === 0) continue;
 
     const ngayGD = ngayISO ? isoToDmySlash(ngayISO) : ngayGdRaw;
@@ -773,7 +773,6 @@ function parseTheTinDungPaste(text: string): ExcelRow[] {
     rows.push({
       stt: stt++,
       ngay_gd: ngayGD,
-      ngay_gt: ngayHtRaw,
       ngay_iso: ngayISO,
       dien_giai: dienGiai,
       ghi_no: ghiNo,
@@ -809,7 +808,7 @@ function parseExcelPaste(text: string): ExcelRow[] {
   for (const line of lines) {
     const cols = line.split('\t');
     if (cols.length < 3) continue;
-    const ngayGt = (cols[1] || '').trim();
+    // cols[1] = Ngày GT trên sao kê: giữ vị trí cột khi dán, không lưu.
     const { ngayISO, ngayGD } = resolveImportNgay(cols);
     const dienGiai = (cols[2] || '').trim();
     const ghiNo = parseExcelNum(cols[3] || '');
@@ -824,7 +823,7 @@ function parseExcelPaste(text: string): ExcelRow[] {
     const valid = !!ngayISO && !!dienGiai && (ghiNo > 0 || ghiCo > 0)
       && (!expectsMaCol || !!maGiaoDichNganHang);
     rows.push({
-      stt: stt++, ngay_gd: ngayGD, ngay_gt: ngayGt, ngay_iso: ngayISO,
+      stt: stt++, ngay_gd: ngayGD, ngay_iso: ngayISO,
       dien_giai: dienGiai, ghi_no: ghiNo, ghi_co: ghiCo, so_du: soDu,
       tk_doi_ung: tkDoiUng, chu_tk: chuTK, ma_giao_dich_ngan_hang: maGiaoDichNganHang, valid,
       error: !ngayISO ? 'Ngày không hợp lệ'
@@ -1574,7 +1573,6 @@ export default function DongTienMoiList() {
           loai_giao_dich: loaiGD,
           chieu_tien: chieuTien,
           ngay_giao_dich: row.ngay_gd,
-          ngay_hach_toan: row.ngay_gt || null,
           tai_khoan_tien_id: Number(importTaiKhoanId),
           tai_khoan_nhan_id: counterpartId,
           so_tien: soTien,
@@ -1854,7 +1852,7 @@ export default function DongTienMoiList() {
                 <span>
                   {isTaiKhoanTheTinDung(importTaiKhoan?.ten_tai_khoan)
                     ? <>Thẻ tín dụng: <strong>TT · Ngày giao dịch · Ngày hệ thống · Mô tả · Số tham chiếu · Số tiền gốc · Loại tiền · Ghi nợ (VND) · Ghi có (VND) · Biến động</strong>. Tiền lấy từ Ghi nợ / Ghi có (bỏ dấu âm). Biến động không ghi vào số dư.</>
-                    : <>Cột: <strong>Ngày GD · Ngày GT · Diễn giải · Nợ · Có · Số dư · TK đối ứng · Chủ TK · Mã GD</strong> — trùng khi <strong>tất cả các cột</strong> giống hệt dòng đã có</>}
+                    : <>Cột sao kê: <strong>Ngày GD · Ngày GT (không lưu) · Diễn giải · Nợ · Có · Số dư · TK đối ứng · Chủ TK · Mã GD</strong></>}
                 </span>
               </div>
             </div>
