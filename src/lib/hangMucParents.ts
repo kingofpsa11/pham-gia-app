@@ -2,11 +2,14 @@ import type { HangMucThuChi } from '../types';
 
 /** Thứ tự các mục lớn trong «Tất cả hạng mục». Mục khác vẫn hiện, xếp sau các mục này. */
 export const HANG_MUC_PARENT_GROUPS = [
+  { key: 'thu_ct', label: 'Thu công ty' },
+  { key: 'thu_cn', label: 'Thu cá nhân' },
+  { key: 'thu_oto', label: 'Thu ô tô' },
+  { key: 'ck', label: 'Chuyển khoản nội bộ' },
+  { key: 'vay', label: 'Vay nợ / tài chính' },
   { key: 'ca_nhan', label: 'Chi phí cá nhân' },
   { key: 'cong_ty', label: 'Chi phí công ty' },
   { key: 'oto', label: 'Chi phí ô tô' },
-  { key: 'ck', label: 'Chuyển khoản nội bộ' },
-  { key: 'vay', label: 'Vay nợ / tài chính' },
 ] as const;
 
 export type HangMucParentKey = (typeof HANG_MUC_PARENT_GROUPS)[number]['key'];
@@ -38,15 +41,18 @@ export function canonicalGroupKey(
 ): HangMucParentKey | null {
   const ma = String(hm.ma_hang_muc || '').trim().toUpperCase();
   const ten = normalizeHangMucName(hm.ten_hang_muc || '');
+  if (ma === 'THU.CT' || ten === 'thu cong ty') return 'thu_ct';
+  if (ma === 'THU.CN' || ten === 'thu ca nhan') return 'thu_cn';
+  if (ma === 'THU.OTO' || ten === 'thu o to' || ten === 'thu oto') return 'thu_oto';
+  if (ma === 'CK' || ten === 'chuyen khoan noi bo') return 'ck';
+  if (ma === 'VAINO' || ten === 'vay no' || ten === 'vay no tai chinh') return 'vay';
   if (ma === 'CHI.CN' || ten === 'chi phi ca nhan') return 'ca_nhan';
   if (ma === 'CHI.CT' || ma === 'CHI.CTY' || ten === 'chi phi cong ty') return 'cong_ty';
   if (ma === 'CHI.OTO' || ten === 'chi phi o to' || ten === 'chi phi oto') return 'oto';
-  if (ma === 'CK' || ten === 'chuyen khoan noi bo') return 'ck';
-  if (ma === 'VAINO' || ten === 'vay no' || ten === 'vay no tai chinh') return 'vay';
   return null;
 }
 
-/** 0–4 cho năm mục lớn, số lớn hơn cho mọi mục còn lại. */
+/** 0–n cho các mục lớn đã xếp, số lớn hơn cho mọi mục còn lại. */
 export function parentSortRank(hm: HangMucThuChi): number {
   const key = canonicalGroupKey(hm);
   if (!key) return HANG_MUC_PARENT_GROUPS.length;
@@ -82,7 +88,7 @@ function compareChildren(a: HangMucThuChi, b: HangMucThuChi): number {
 
 /**
  * Giữ nguyên mọi hạng mục và tên gốc.
- * Chỉ sắp các mục lớn: năm nhóm đã chọn lên trước, mục lớn khác xếp sau.
+ * Chỉ sắp các mục lớn: nhóm đã chọn lên trước, mục lớn khác xếp sau.
  */
 export function groupHangMucOptions(list: HangMucThuChi[]): HangMucSelectOption[] {
   const ids = new Set(list.map((h) => h.id));
