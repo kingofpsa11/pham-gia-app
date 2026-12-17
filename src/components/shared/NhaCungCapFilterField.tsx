@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import { nhaCungCapApi } from '../../lib/api';
 import { textMatchesQuery } from '../../lib/searchText';
@@ -19,7 +20,7 @@ interface NhaCungCapFilterFieldProps {
   dense?: boolean;
 }
 
-/** Ô lọc/chọn nhà cung cấp — tìm realtime từ API để luôn thấy NCC vừa thêm */
+/** Ô lọc/chọn nhà cung cấp — tìm realtime từ API; menu nổi để modal không cắt danh sách */
 export default function NhaCungCapFilterField({
   value,
   onChange,
@@ -35,7 +36,10 @@ export default function NhaCungCapFilterField({
   const [dropOpen, setDropOpen] = useState(false);
   const [results, setResults] = useState<NhaCungCap[]>([]);
   const [loading, setLoading] = useState(false);
-  const dropRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputWrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const selectedNameRef = useRef('');
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fetchIdRef = useRef(0);
@@ -47,14 +51,16 @@ export default function NhaCungCapFilterField({
   );
 
   useEffect(() => {
+    if (!dropOpen) return;
     function handleClick(e: MouseEvent) {
-      if (dropRef.current && !dropRef.current.contains(e.target as Node)) {
-        setDropOpen(false);
-      }
+      const t = e.target as Node;
+      if (rootRef.current?.contains(t)) return;
+      if (menuRef.current?.contains(t)) return;
+      setDropOpen(false);
     }
     document.addEventListener('mousedown', handleClick);
     return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
+  }, [dropOpen]);
 
   // Đồng bộ tên khi đã chọn; không đụng ô tìm khi đang gõ (dropOpen)
   useEffect(() => {
@@ -128,6 +134,32 @@ export default function NhaCungCapFilterField({
     setDropOpen(false);
   }
 
+  useLayoutEffect(() => {
+    if (!dropOpen || !inputWrapRef.current) {
+      setMenuPos(null);
+      return;
+    }
+    function updatePos() {
+      const el = inputWrapRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const width = Math.max(rect.width, dense ? 220 : 320);
+      const maxLeft = Math.max(8, window.innerWidth - width - 8);
+      setMenuPos({
+        top: rect.bottom + 4,
+        left: Math.min(rect.left, maxLeft),
+        width,
+      });
+    }
+    updatePos();
+    window.addEventListener('scroll', updatePos, true);
+    window.addEventListener('resize', updatePos);
+    return () => {
+      window.removeEventListener('scroll', updatePos, true);
+      window.removeEventListener('resize', updatePos);
+    };
+  }, [dropOpen, search, results.length, dense]);
+
   useEffect(() => {
     return () => {
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -140,9 +172,43 @@ export default function NhaCungCapFilterField({
       }`
     : `input-field text-sm pl-8 pr-8 w-full ${value ? 'border-green-400 ring-1 ring-green-400/25' : ''}`;
 
+  const menu = dropOpen && menuPos
+    ? createPortal(
+      <div
+        ref={menuRef}
+        className={`fixed z-[9999] bg-white border rounded-lg shadow-lg overflow-y-auto ${
+          dense ? 'border-teal-200 max-h-52' : 'border-gray-200 max-h-64'
+        }`}
+        style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width }}
+      >
+        {loading && results.length === 0 ? (
+          <div className="px-3 py-2 text-xs text-gray-400">Đang tải...</div>
+        ) : results.length === 0 ? (
+          <div className="px-3 py-2 text-xs text-gray-400">{emptyLabel}</div>
+        ) : (
+          results.map((ncc) => (
+            <button
+              key={ncc.id}
+              type="button"
+              className={`w-full text-left transition-colors ${
+                dense
+                  ? `px-2 py-1.5 text-xs text-gray-800 hover:bg-teal-50 ${matchValue(ncc) ? 'bg-teal-50 font-medium' : ''}`
+                  : `px-3 py-2 text-sm hover:bg-blue-50 ${matchValue(ncc) ? 'bg-blue-50 font-medium' : ''}`
+              }`}
+              onClick={() => selectNcc(ncc)}
+            >
+              {ncc.ten_nha_cung_cap}
+            </button>
+          ))
+        )}
+      </div>,
+      document.body,
+    )
+    : null;
+
   return (
-    <div className={`relative ${className}`} ref={dropRef}>
-      <div className="relative">
+    <div className={`relative ${className}`} ref={rootRef}>
+      <div className="relative" ref={inputWrapRef}>
         <Search
           className={`absolute top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none ${
             dense ? 'left-2 w-3 h-3' : 'left-2.5 w-3.5 h-3.5'
@@ -173,34 +239,7 @@ export default function NhaCungCapFilterField({
           </button>
         )}
       </div>
-      {dropOpen && (
-        <div
-          className={`absolute z-50 top-full left-0 right-0 mt-0.5 bg-white border rounded shadow-lg overflow-y-auto ${
-            dense ? 'border-teal-200 max-h-40 min-w-[180px]' : 'border-gray-200 rounded-lg mt-1 max-h-52'
-          }`}
-        >
-          {loading && results.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-gray-400">Đang tải...</div>
-          ) : results.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-gray-400">{emptyLabel}</div>
-          ) : (
-            results.map((ncc) => (
-              <button
-                key={ncc.id}
-                type="button"
-                className={`w-full text-left transition-colors ${
-                  dense
-                    ? `px-2 py-1.5 text-xs text-gray-800 hover:bg-teal-50 ${matchValue(ncc) ? 'bg-teal-50 font-medium' : ''}`
-                    : `px-3 py-2 text-sm hover:bg-blue-50 ${matchValue(ncc) ? 'bg-blue-50 font-medium' : ''}`
-                }`}
-                onClick={() => selectNcc(ncc)}
-              >
-                {ncc.ten_nha_cung_cap}
-              </button>
-            ))
-          )}
-        </div>
-      )}
+      {menu}
     </div>
   );
 }

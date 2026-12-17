@@ -44,9 +44,10 @@ import {
   type HangMucSelectOption,
 } from '../../lib/hangMucParents';
 import { textMatchesQuery } from '../../lib/searchText';
+import { isTpBankAccount, validateTpBankRequiredFields } from '../../lib/dongTienBankRules';
 import {
   Plus, Pencil, Trash2, Banknote, Search,
-  ArrowUpRight, ArrowDownRight, ArrowLeftRight, Settings2,
+  ArrowUpRight, ArrowDownRight, ArrowLeftRight, ArrowUp, ArrowDown, ArrowUpDown, Settings2,
   ChevronDown, X, RefreshCw, FileSpreadsheet, Save, Download,
 } from 'lucide-react';
 import type {
@@ -632,6 +633,8 @@ interface ExcelRow {
   ghi_no: number;  // debit from bank = chi
   ghi_co: number;  // credit from bank = thu
   so_du: number;
+  /** Có cột số dư trên dòng dán (kể cả số 0). TK TP bắt buộc có. */
+  has_so_du: boolean;
   tk_doi_ung: string;
   chu_tk: string;
   ma_giao_dich_ngan_hang: string;
@@ -683,6 +686,25 @@ function importRowDupKeyForSave(
     loaiGiaoDich: resolved.loaiGD,
     chieuTien: resolved.chieuTien,
     taiKhoanNhanId: resolved.taiKhoanNhanId,
+  });
+}
+
+/** Siết valid/error khi nhập Excel vào TK TP (bắt buộc mã GD + số dư). */
+function applyTpImportRules(rows: ExcelRow[], tk?: TaiKhoanTien | null): ExcelRow[] {
+  if (!isTpBankAccount(tk)) return rows;
+  return rows.map((r) => {
+    if (!r.ngay_iso) return { ...r, valid: false, error: r.error || 'Ngày không hợp lệ' };
+    if (!r.dien_giai) return { ...r, valid: false, error: r.error || 'Thiếu diễn giải' };
+    if (r.ghi_no === 0 && r.ghi_co === 0) {
+      return { ...r, valid: false, error: r.error || 'Không có số tiền' };
+    }
+    if (!String(r.ma_giao_dich_ngan_hang || '').trim()) {
+      return { ...r, valid: false, error: 'Thiếu mã giao dịch (bắt buộc với TK TP)' };
+    }
+    if (!r.has_so_du) {
+      return { ...r, valid: false, error: 'Thiếu số dư (bắt buộc với TK TP)' };
+    }
+    return { ...r, valid: true, error: undefined };
   });
 }
 
@@ -778,6 +800,7 @@ function parseTheTinDungPaste(text: string): ExcelRow[] {
       ghi_no: ghiNo,
       ghi_co: ghiCo,
       so_du: 0,
+      has_so_du: false,
       tk_doi_ung: '',
       chu_tk: '',
       ma_giao_dich_ngan_hang: soThamChieu,
@@ -813,7 +836,9 @@ function parseExcelPaste(text: string): ExcelRow[] {
     const dienGiai = (cols[2] || '').trim();
     const ghiNo = parseExcelNum(cols[3] || '');
     const ghiCo = parseExcelNum(cols[4] || '');
-    const soDu = parseExcelNum(cols[5] || '');
+    const soDuRaw = (cols[5] || '').trim();
+    const hasSoDu = soDuRaw !== '';
+    const soDu = hasSoDu ? parseExcelNum(soDuRaw) : 0;
     const tkDoiUng = (cols[6] || '').trim();
     const chuTK = (cols[7] || '').trim();
     const maGiaoDichNganHang = (cols[8] || '').trim();
@@ -824,7 +849,7 @@ function parseExcelPaste(text: string): ExcelRow[] {
       && (!expectsMaCol || !!maGiaoDichNganHang);
     rows.push({
       stt: stt++, ngay_gd: ngayGD, ngay_iso: ngayISO,
-      dien_giai: dienGiai, ghi_no: ghiNo, ghi_co: ghiCo, so_du: soDu,
+      dien_giai: dienGiai, ghi_no: ghiNo, ghi_co: ghiCo, so_du: soDu, has_so_du: hasSoDu,
       tk_doi_ung: tkDoiUng, chu_tk: chuTK, ma_giao_dich_ngan_hang: maGiaoDichNganHang, valid,
       error: !ngayISO ? 'Ngày không hợp lệ'
         : !dienGiai ? 'Thiếu diễn giải'
@@ -854,6 +879,8 @@ interface FormValues {
   mo_ta_giao_dich: string;
   so_tai_khoan_doi_ung: string;
   ten_tai_khoan_doi_ung: string;
+  ma_giao_dich_ngan_hang: string;
+  so_du_sau_giao_dich: string;
   ghi_chu: string;
   trang_thai: string;
 }
@@ -873,6 +900,8 @@ const emptyForm: FormValues = {
   mo_ta_giao_dich: '',
   so_tai_khoan_doi_ung: '',
   ten_tai_khoan_doi_ung: '',
+  ma_giao_dich_ngan_hang: '',
+  so_du_sau_giao_dich: '',
   ghi_chu: '',
   trang_thai: 'hoan_thanh',
 };
@@ -888,16 +917,48 @@ interface Filters {
   hop_dong_id: string;
   don_vi_san_xuat: string;
   nha_cung_cap_id: string;
+  ten_tai_khoan_doi_ung: string;
   search: string;
 }
 
 const emptyFilters: Filters = {
   dateFrom: '', dateTo: '', loai_giao_dich: '', tai_khoan_tien_id: '',
   pham_vi: '', hang_muc_thu_chi_id: '', khach_hang_id: '', hop_dong_id: '',
-  don_vi_san_xuat: '', nha_cung_cap_id: '', search: '',
+  don_vi_san_xuat: '', nha_cung_cap_id: '', ten_tai_khoan_doi_ung: '', search: '',
 };
 
 // ─── Component ───────────────────────────────────────────────────────────────
+function SortHeader({
+  column,
+  label,
+  align,
+  sortBy,
+  sortDir,
+  onSort,
+}: {
+  column: string;
+  label: string;
+  align?: 'right';
+  sortBy: string;
+  sortDir: 'asc' | 'desc';
+  onSort: (column: string) => void;
+}) {
+  const active = sortBy === column;
+  const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+  return (
+    <th className={`px-2 py-2 text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={`inline-flex items-center gap-1 hover:text-gray-800 ${align === 'right' ? 'flex-row-reverse' : ''}`}
+      >
+        {label}
+        <Icon className={`w-3 h-3 ${active ? 'text-teal-700' : 'text-gray-300'}`} />
+      </button>
+    </th>
+  );
+}
+
 export default function DongTienMoiList() {
   const addToast = useToastStore(s => s.addToast);
   const isAdmin = useAuthStore(s => s.isAdmin);
@@ -920,7 +981,27 @@ export default function DongTienMoiList() {
   const [loading, setLoading] = useState(true);
   const [totalCount, setTotalCount] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
+  const [sortBy, setSortBy] = useState('ngay_giao_dich');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+
+  function toggleSort(column: string) {
+    setCurrentPage(1);
+    if (sortBy === column) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
+    setSortBy(column);
+    setSortDir(
+      column === 'ngay_giao_dich'
+        || column === 'so_tien'
+        || column === 'thu'
+        || column === 'chi'
+        || column === 'so_du_sau_giao_dich'
+        ? 'desc'
+        : 'asc',
+    );
+  }
 
   // ── Summary ────────────────────────────────────────────────────────────────
 
@@ -1078,7 +1159,10 @@ export default function DongTienMoiList() {
       if (f.hop_dong_id) params.hop_dong_id = f.hop_dong_id;
       if (f.don_vi_san_xuat.trim()) params.don_vi_san_xuat = f.don_vi_san_xuat.trim();
       if (f.nha_cung_cap_id) params.nha_cung_cap_id = f.nha_cung_cap_id;
+      if (f.ten_tai_khoan_doi_ung.trim()) params.ten_tai_khoan_doi_ung = f.ten_tai_khoan_doi_ung.trim();
       if (f.search.trim()) params.search = f.search.trim();
+      params.sort_by = sortBy;
+      params.sort_dir = sortDir;
 
       const { data: rows, total } = await dongTienMoiApi.list(params);
       setData(rows as DongTienMoi[]);
@@ -1090,7 +1174,7 @@ export default function DongTienMoiList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, filtersApplied, addToast]);
+  }, [currentPage, filtersApplied, sortBy, sortDir, addToast]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { setCurrentPage(1); }, [filtersApplied]);
@@ -1114,7 +1198,10 @@ export default function DongTienMoiList() {
         hop_dong_id: f.hop_dong_id || undefined,
         don_vi_san_xuat: f.don_vi_san_xuat.trim() || undefined,
         nha_cung_cap_id: f.nha_cung_cap_id || undefined,
+        ten_tai_khoan_doi_ung: f.ten_tai_khoan_doi_ung.trim() || undefined,
         search: f.search || undefined,
+        sort_by: sortBy,
+        sort_dir: sortDir,
       };
       const pageSize = 5000;
       const list: DongTienMoi[] = [];
@@ -1181,6 +1268,11 @@ export default function DongTienMoiList() {
       mo_ta_giao_dich: row.mo_ta_giao_dich || '',
       so_tai_khoan_doi_ung: row.so_tai_khoan_doi_ung || '',
       ten_tai_khoan_doi_ung: row.ten_tai_khoan_doi_ung || '',
+      ma_giao_dich_ngan_hang: row.ma_giao_dich_ngan_hang || '',
+      so_du_sau_giao_dich:
+        row.so_du_sau_giao_dich != null && Number.isFinite(Number(row.so_du_sau_giao_dich))
+          ? String(Number(row.so_du_sau_giao_dich))
+          : '',
       ghi_chu: row.ghi_chu || '',
       trang_thai: row.trang_thai || 'hoan_thanh',
     });
@@ -1200,6 +1292,16 @@ export default function DongTienMoiList() {
       addToast('warning', 'Điều chỉnh số dư cần có ghi chú lý do'); return;
     }
 
+    const formTk = taiKhoanList.find((t) => String(t.id) === form.tai_khoan_tien_id);
+    const soDuTrim = form.so_du_sau_giao_dich.trim();
+    const soDuVal = soDuTrim === '' ? null : Number(soDuTrim.replace(/,/g, ''));
+    const tpErr = validateTpBankRequiredFields({
+      taiKhoan: formTk,
+      maGiaoDichNganHang: form.ma_giao_dich_ngan_hang,
+      soDuSau: soDuVal,
+    });
+    if (tpErr) { addToast('warning', tpErr); return; }
+
     setSaving(true);
     try {
       const payload = {
@@ -1218,6 +1320,8 @@ export default function DongTienMoiList() {
         mo_ta_giao_dich: form.mo_ta_giao_dich.trim() || null,
         so_tai_khoan_doi_ung: form.so_tai_khoan_doi_ung.trim() || null,
         ten_tai_khoan_doi_ung: form.ten_tai_khoan_doi_ung.trim() || null,
+        ma_giao_dich_ngan_hang: form.ma_giao_dich_ngan_hang.trim() || null,
+        so_du_sau_giao_dich: soDuVal,
         ghi_chu: form.ghi_chu.trim() || null,
         trang_thai: form.trang_thai,
       };
@@ -1233,7 +1337,7 @@ export default function DongTienMoiList() {
       fetchData();
     } catch (err) {
       console.error(err);
-      addToast('error', 'Không thể lưu giao dịch');
+      addToast('error', err instanceof Error ? err.message : 'Không thể lưu giao dịch');
     } finally {
       setSaving(false);
     }
@@ -1261,7 +1365,10 @@ export default function DongTienMoiList() {
 
   function handleParsePaste() {
     if (!pasteText.trim()) { addToast('warning', 'Vui lòng dán dữ liệu Excel'); return; }
-    const rows = parsePastedStatement(pasteText, importTaiKhoan?.ten_tai_khoan);
+    const rows = applyTpImportRules(
+      parsePastedStatement(pasteText, importTaiKhoan?.ten_tai_khoan),
+      importTaiKhoan,
+    );
     if (rows.length === 0) { addToast('warning', 'Không tìm thấy dữ liệu hợp lệ'); return; }
     resetImportTagMaps();
     clearImportDuplicateState();
@@ -1579,7 +1686,7 @@ export default function DongTienMoiList() {
           mo_ta_giao_dich: row.dien_giai,
           so_tai_khoan_doi_ung: row.tk_doi_ung || null,
           ten_tai_khoan_doi_ung: row.chu_tk || null,
-          so_du_sau_giao_dich: row.so_du > 0 ? row.so_du : null,
+          so_du_sau_giao_dich: row.has_so_du ? row.so_du : null,
           ma_giao_dich_ngan_hang: row.ma_giao_dich_ngan_hang || null,
           khach_hang_id: row.khach_hang_id ? Number(row.khach_hang_id) : null,
           don_vi_san_xuat: row.don_vi_san_xuat.trim() || null,
@@ -1818,20 +1925,29 @@ export default function DongTienMoiList() {
                     setImportTaiKhoanId(newId);
                     const newTk = taiKhoanList.find((t) => String(t.id) === newId);
                     if (pasteText.trim()) {
-                      const rows = parsePastedStatement(pasteText, newTk?.ten_tai_khoan);
+                      const rows = applyTpImportRules(
+                        parsePastedStatement(pasteText, newTk?.ten_tai_khoan),
+                        newTk,
+                      );
                       resetImportTagMaps();
                       clearImportDuplicateState();
                       setSelectedImportStts(new Set());
                       rememberImportAnchor(null);
                       setExcelRows(rows);
                     } else {
-                      setExcelRows((rows) => clearInvalidImportHangMuc(rows, hangMucList, newTk?.pham_vi));
+                      setExcelRows((rows) => applyTpImportRules(
+                        clearInvalidImportHangMuc(rows, hangMucList, newTk?.pham_vi),
+                        newTk,
+                      ));
                     }
                   }}
                   className="w-full px-3 py-2 text-sm border-2 border-teal-300 rounded-lg focus:outline-none focus:border-teal-500 bg-white">
                   <option value="">-- Chọn tài khoản --</option>
                   {taiKhoanList.map(tk => <option key={tk.id} value={tk.id}>{tk.ten_tai_khoan}</option>)}
                 </select>
+                {isTpBankAccount(importTaiKhoan) && (
+                  <p className="mt-1 text-[11px] text-amber-700">TK TP: mỗi dòng phải có <strong>mã GD</strong> và <strong>số dư</strong>.</p>
+                )}
               </div>
               <div className="lg:col-span-2">
                 <label className="block text-sm font-semibold text-teal-700 mb-1.5">2. Dán dữ liệu từ Excel</label>
@@ -2403,6 +2519,17 @@ export default function DongTienMoiList() {
             />
           </div>
           <div>
+            <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Chủ TK đối ứng</label>
+            <input
+              type="text"
+              value={filters.ten_tai_khoan_doi_ung}
+              onChange={(e) => setFilters((f) => ({ ...f, ten_tai_khoan_doi_ung: e.target.value }))}
+              placeholder="Tìm chủ TK..."
+              className="input-field w-full !text-[11px] !py-1 !h-7"
+              onKeyDown={(e) => { if (e.key === 'Enter') applyFilters(); }}
+            />
+          </div>
+          <div>
             <label className="block text-[10px] font-medium text-gray-500 mb-0.5">Tìm kiếm</label>
             <div className="relative">
               <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none" />
@@ -2434,26 +2561,28 @@ export default function DongTienMoiList() {
             <table className="w-full text-xs">
               <thead>
                 <tr>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Ngày GD</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Loại</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Mô tả</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Đối tượng</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Đơn vị sản xuất</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Nhà cung cấp</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Hợp đồng</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Tài khoản</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Hạng mục</th>
+                  <SortHeader column="ngay_giao_dich" label="Ngày GD" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="loai_giao_dich" label="Loại" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="mo_ta_giao_dich" label="Mô tả" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="ten_cong_ty" label="Đối tượng" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="don_vi_san_xuat" label="Đơn vị sản xuất" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="so_hop_dong" label="Hợp đồng" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="ten_tai_khoan" label="Tài khoản" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="ten_hang_muc" label="Hạng mục" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 whitespace-nowrap">Phạm vi</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 text-right whitespace-nowrap">Thu</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 text-right whitespace-nowrap">Chi</th>
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50">Ghi chú</th>
+                  <SortHeader column="ten_tai_khoan_doi_ung" label="Chủ TK đối ứng" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="thu" label="Thu" align="right" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="chi" label="Chi" align="right" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="so_du_sau_giao_dich" label="Số dư" align="right" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader column="ghi_chu" label="Ghi chú" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort} />
                   {isAdmin() && <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 w-16"></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan={13} className="py-12 text-center">
+                    <td colSpan={16} className="py-12 text-center">
                       <div className="flex flex-col items-center gap-3">
                         <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
                         <p className="text-sm text-gray-500">Đang tải...</p>
@@ -2518,6 +2647,9 @@ export default function DongTienMoiList() {
                         </span>
                       ) : '--'}
                     </td>
+                    <td className="px-2 py-1.5 text-xs text-gray-700 max-w-[160px]">
+                      {row.ten_tai_khoan_doi_ung || '--'}
+                    </td>
                     <td className="px-2 py-1.5 text-xs text-right whitespace-nowrap">
                       {row.loai_giao_dich === 'thu' || ckChieu === 'thu'
                         ? <span className="font-semibold text-green-600">{formatVND(row.so_tien)}</span>
@@ -2527,6 +2659,11 @@ export default function DongTienMoiList() {
                       {row.loai_giao_dich === 'chi' || ckChieu === 'chi'
                         ? <span className="font-semibold text-red-600">{formatVND(row.so_tien)}</span>
                         : <span className="text-gray-300">--</span>}
+                    </td>
+                    <td className="px-2 py-1.5 text-xs text-right whitespace-nowrap text-gray-700">
+                      {row.so_du_sau_giao_dich != null && Number.isFinite(Number(row.so_du_sau_giao_dich))
+                        ? formatVND(Number(row.so_du_sau_giao_dich))
+                        : '--'}
                     </td>
                     <td className="px-2 py-1.5 text-xs text-gray-500 max-w-[140px]">
                       {row.ghi_chu || '--'}
@@ -2569,6 +2706,7 @@ export default function DongTienMoiList() {
         open={modalOpen}
         onOpenChange={setModalOpen}
         title={editingId ? 'Sửa giao dịch' : 'Thêm giao dịch'}
+        panelClassName="max-w-3xl sm:max-w-4xl"
         footer={
           <>
             <button className="btn-secondary" onClick={() => setModalOpen(false)} disabled={saving}>Hủy</button>
@@ -2662,6 +2800,36 @@ export default function DongTienMoiList() {
               </div>
             )}
           </div>
+
+          {isTpBankAccount(formTaiKhoan) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Mã giao dịch ngân hàng <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={form.ma_giao_dich_ngan_hang}
+                  onChange={(e) => setForm((f) => ({ ...f, ma_giao_dich_ngan_hang: e.target.value }))}
+                  className="input-field w-full font-mono text-sm"
+                  placeholder="VD: 031ITC3263440071"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Số dư sau giao dịch <span className="text-red-500">*</span>
+                </label>
+                <NumInput
+                  value={form.so_du_sau_giao_dich === '' ? 0 : Number(form.so_du_sau_giao_dich) || 0}
+                  onChange={(v) => setForm((f) => ({ ...f, so_du_sau_giao_dich: String(v) }))}
+                  className="input-field w-full text-right"
+                  isInteger
+                  format="money"
+                />
+                <p className="mt-1 text-[11px] text-amber-800">Bắt buộc với TK TP Cá nhân / TPBank công ty</p>
+              </div>
+            </div>
+          )}
 
           <div>
               <div className="flex items-center justify-between gap-2 mb-1">
@@ -2805,24 +2973,22 @@ export default function DongTienMoiList() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Nhà cung cấp</label>
-                <select
+                <NhaCungCapFilterField
                   value={form.nha_cung_cap_id}
-                  onChange={(e) =>
+                  valueMode="id"
+                  onChange={(id) =>
                     setForm((f) => ({
                       ...f,
-                      nha_cung_cap_id: e.target.value,
+                      nha_cung_cap_id: id,
                       hop_dong_mua_id: '',
                     }))
                   }
-                  className="select-field w-full"
-                >
-                  <option value="">-- Nhà cung cấp --</option>
-                  {nhaCungCapList.map((ncc) => (
-                    <option key={ncc.id} value={ncc.id}>
-                      {ncc.ten_nha_cung_cap}
-                    </option>
-                  ))}
-                </select>
+                  options={nhaCungCapList}
+                  placeholder="Gõ tên để tìm nhà cung cấp..."
+                  emptyLabel="Không tìm thấy nhà cung cấp"
+                  clearTitle="Xóa nhà cung cấp"
+                  className="w-full"
+                />
               </div>
               {!showKhHopDongChi && (
                 <div>
