@@ -2214,9 +2214,9 @@ export default function DongTienMoiList() {
                               <input type="text" value={row.ghi_chu} onChange={e => updateExcelRow(row.stt, 'ghi_chu', e.target.value)}
                                 className="w-full text-xs px-1.5 py-1 border border-teal-200 rounded focus:outline-none focus:border-teal-500 bg-white" placeholder="Ghi chú..." />
                             </td>
-                            {/* Copy tag xuống */}
+                            {/* Copy tag xuống — chỉ hiện khi đã chọn hạng mục */}
                             <td className={`px-1 py-1 text-center relative ${tagCellBg}`}>
-                              {rowsBelow > 0 && (
+                              {hasHangMuc && rowsBelow > 0 && (
                                 <div className="relative inline-block" data-copy-down-root>
                                   <button
                                     type="button"
@@ -2235,7 +2235,9 @@ export default function DongTienMoiList() {
                                     >
                                       <p className="text-[10px] text-gray-500 mb-1.5 font-medium">Copy tag xuống:</p>
                                       <button type="button" onMouseDown={() => copyTagsDown(idx, 1)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-gray-700">1 dòng</button>
+                                      {rowsBelow >= 2 && <button type="button" onMouseDown={() => copyTagsDown(idx, 2)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-gray-700">2 dòng</button>}
                                       {rowsBelow >= 3 && <button type="button" onMouseDown={() => copyTagsDown(idx, 3)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-gray-700">3 dòng</button>}
+                                      {rowsBelow >= 4 && <button type="button" onMouseDown={() => copyTagsDown(idx, 4)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-gray-700">4 dòng</button>}
                                       {rowsBelow >= 5 && <button type="button" onMouseDown={() => copyTagsDown(idx, 5)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-gray-700">5 dòng</button>}
                                       <button type="button" onMouseDown={() => copyTagsDown(idx, rowsBelow)} className="w-full text-left px-2 py-1 text-xs rounded hover:bg-teal-50 text-teal-700 font-medium">Tất cả ({rowsBelow})</button>
                                       <hr className="my-1 border-gray-100" />
