@@ -5,11 +5,29 @@ import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
 import { parseNgayGiaoDich } from '../utils/dongTienDate.js';
 import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
+import { isTpBankAccount, validateTpBankRequiredFields } from '../utils/dongTienBankRules.js';
 
 const router = Router();
 
 function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
+}
+
+async function loadTaiKhoanTien(id) {
+  if (!id) return null;
+  return queryOne(
+    'SELECT id, ten_tai_khoan, loai_tai_khoan, ngan_hang FROM tai_khoan_tien WHERE id = ?',
+    [id],
+  );
+}
+
+async function assertTpBankFields(body) {
+  const tk = await loadTaiKhoanTien(body?.tai_khoan_tien_id);
+  return validateTpBankRequiredFields({
+    taiKhoan: tk,
+    maGiaoDichNganHang: body?.ma_giao_dich_ngan_hang,
+    soDuSau: body?.so_du_sau_giao_dich,
+  });
 }
 
 async function syncHopDongIds(ids) {
@@ -79,11 +97,37 @@ router.get('/dong-tien-moi', async (req, res) => {
     const khachHangId = String(req.query.khach_hang_id || '');
     const donViSanXuat = String(req.query.don_vi_san_xuat || '').trim();
     const nhaCungCapId = String(req.query.nha_cung_cap_id || '');
+    const tenTaiKhoanDoiUng = String(req.query.ten_tai_khoan_doi_ung || '').trim();
     const hopDongId = String(req.query.hop_dong_id || '');
     const hopDongMuaId = String(req.query.hop_dong_mua_id || '');
     const search = String(req.query.search || '');
     const trangThai = String(req.query.trang_thai || '');
     const ngayGDExact = String(req.query.ngay_giao_dich || '');
+    const sortByRaw = String(req.query.sort_by || 'ngay_giao_dich').trim();
+    const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
+    const sortMap = {
+      ngay_giao_dich: 'dt.ngay_giao_dich',
+      loai_giao_dich: 'dt.loai_giao_dich',
+      mo_ta_giao_dich: 'dt.mo_ta_giao_dich',
+      ten_cong_ty: 'kh.ten_cong_ty',
+      don_vi_san_xuat: 'dt.don_vi_san_xuat',
+      ten_nha_cung_cap: 'ncc.ten_nha_cung_cap',
+      so_hop_dong: 'COALESCE(hd.so_hop_dong, hdm.so_hop_dong)',
+      ten_tai_khoan: 'tkt.ten_tai_khoan',
+      ten_hang_muc: 'hm.ten_hang_muc',
+      ten_tai_khoan_doi_ung: 'dt.ten_tai_khoan_doi_ung',
+      so_tien: 'dt.so_tien',
+      thu: `CASE WHEN dt.loai_giao_dich = 'thu' THEN dt.so_tien ELSE NULL END`,
+      chi: `CASE WHEN dt.loai_giao_dich = 'chi' THEN dt.so_tien ELSE NULL END`,
+      so_du_sau_giao_dich: 'dt.so_du_sau_giao_dich',
+      ghi_chu: 'dt.ghi_chu',
+    };
+    const sortBy = Object.prototype.hasOwnProperty.call(sortMap, sortByRaw) ? sortByRaw : 'ngay_giao_dich';
+    const sortExpr = sortMap[sortBy];
+    const sortDir = sortDirRaw === 'asc' ? 'ASC' : 'DESC';
+    const orderSecondary = sortBy === 'ngay_giao_dich'
+      ? 'dt.id DESC'
+      : 'dt.ngay_giao_dich DESC, dt.id DESC';
 
     const conditions = [];
     const params = [];
@@ -126,6 +170,13 @@ router.get('/dong-tien-moi', async (req, res) => {
       conditions.push('dt.nha_cung_cap_id = ?');
       params.push(nhaCungCapId);
     }
+    if (tenTaiKhoanDoiUng) {
+      const chuTkLike = toSqlLikePattern(tenTaiKhoanDoiUng);
+      if (chuTkLike) {
+        conditions.push('dt.ten_tai_khoan_doi_ung LIKE ?');
+        params.push(chuTkLike);
+      }
+    }
     if (hopDongId) {
       conditions.push('dt.hop_dong_id = ?');
       params.push(hopDongId);
@@ -148,9 +199,10 @@ router.get('/dong-tien-moi', async (req, res) => {
         `(dt.mo_ta_giao_dich LIKE ? OR dt.ghi_chu LIKE ? OR dt.ma_giao_dich LIKE ?
           OR dt.ma_giao_dich_ngan_hang LIKE ? OR kh.ten_cong_ty LIKE ?
           OR dt.don_vi_san_xuat LIKE ? OR ncc.ten_nha_cung_cap LIKE ?
+          OR dt.ten_tai_khoan_doi_ung LIKE ? OR dt.so_tai_khoan_doi_ung LIKE ?
           OR hm.ten_hang_muc LIKE ? OR hm.ma_hang_muc LIKE ?)`,
       );
-      params.push(like, like, like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like, like, like, like);
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -182,11 +234,18 @@ router.get('/dong-tien-moi', async (req, res) => {
 
     const rows = await query(
       `${LIST_SELECT} ${where}
-       ORDER BY dt.ngay_giao_dich DESC, dt.id DESC ${sqlLimitOffset(limit, offset)}`,
+       ORDER BY ${sortExpr} ${sortDir}, ${orderSecondary} ${sqlLimitOffset(limit, offset)}`,
       params
     );
 
-    const payload = { data: rows, total: countRow?.total || 0, page, limit };
+    const payload = {
+      data: rows,
+      total: countRow?.total || 0,
+      page,
+      limit,
+      sort_by: sortBy,
+      sort_dir: sortDir.toLowerCase(),
+    };
     if (wantSummary) {
       payload.tong_thu = Number(summary?.tong_thu) || 0;
       payload.tong_chi = Number(summary?.tong_chi) || 0;
@@ -200,6 +259,8 @@ router.get('/dong-tien-moi', async (req, res) => {
 router.post('/dong-tien-moi', async (req, res) => {
   try {
     const body = req.body || {};
+    const tpErr = await assertTpBankFields(body);
+    if (tpErr) return res.status(400).json({ error: tpErr });
     const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
     const now = new Date();
     const maGD =
@@ -207,7 +268,10 @@ router.post('/dong-tien-moi', async (req, res) => {
       `GD${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}${String(now.getTime()).slice(-6)}`;
 
     let soDuSau = body.so_du_sau_giao_dich ?? null;
-    if (soDuSau === null && body.tai_khoan_tien_id) {
+    if (soDuSau === '') soDuSau = null;
+    const tkForSoDu = await loadTaiKhoanTien(body.tai_khoan_tien_id);
+    // TK TP: không tự suy số dư — phải lấy từ sao kê
+    if (soDuSau === null && body.tai_khoan_tien_id && !isTpBankAccount(tkForSoDu)) {
       const lastRow = await queryOne(
         'SELECT so_du_sau_giao_dich FROM dong_tien_moi WHERE tai_khoan_tien_id = ? ORDER BY ngay_giao_dich DESC, id DESC LIMIT 1',
         [body.tai_khoan_tien_id]
@@ -282,6 +346,8 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
         if (!item.loai_giao_dich || !item.tai_khoan_tien_id || soTien <= 0) {
           throw new Error('Thiếu loại GD, tài khoản hoặc số tiền');
         }
+        const tpErr = await assertTpBankFields(item);
+        if (tpErr) throw new Error(tpErr);
 
         if (item.id) {
           const exists = await queryOne('SELECT id, hop_dong_id FROM dong_tien_moi WHERE id = ?', [item.id]);
@@ -369,6 +435,8 @@ router.put('/dong-tien-moi/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
+    const tpErr = await assertTpBankFields(body);
+    if (tpErr) return res.status(400).json({ error: tpErr });
     const prev = await queryOne('SELECT hop_dong_id FROM dong_tien_moi WHERE id = ?', [id]);
     const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
     await query(
