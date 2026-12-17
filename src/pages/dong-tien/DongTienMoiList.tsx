@@ -2020,7 +2020,7 @@ export default function DongTienMoiList() {
                             </td>
                             <td className="px-2 py-1" style={{ maxWidth: 224 }}>
                               <div className="text-gray-800 break-words leading-tight">{row.dien_giai || <span className="italic text-red-400">Trống</span>}</div>
-                              {isDuplicate && <div className="text-amber-700 text-[10px] font-medium">Trùng toàn bộ cột sao kê với giao dịch đã có hoặc dòng khác trong danh sách</div>}
+                              {isDuplicate && <div className="text-amber-700 text-[10px] font-medium">Trùng giao dịch đã có hoặc dòng khác (không xét hạng mục / mô tả / ghi chú)</div>}
                               {row.error && <div className="text-red-500 text-[10px]">{row.error}</div>}
                             </td>
                             <td className="px-2 py-1 text-right whitespace-nowrap">
@@ -2917,8 +2917,9 @@ export default function DongTienMoiList() {
         <div className="space-y-3">
           <p className="text-sm text-gray-600">
             Có <span className="font-semibold text-amber-700">{importDuplicates.length}</span> giao dịch trùng
-            (cùng ngày giờ, hạng mục, số tiền, ghi chú, tài khoản và đối tượng với dữ liệu đã có
-            hoặc với dòng khác trong lần lưu này). Các dòng trùng <span className="font-medium">không được lưu</span>.
+            (cùng ngày giờ, số tiền, tài khoản và đối tượng với dữ liệu đã có hoặc dòng khác trong lần lưu này;
+            <span className="font-medium"> không so hạng mục và mô tả / ghi chú</span>).
+            Các dòng trùng <span className="font-medium">không được lưu</span>.
             Bạn có thể <span className="font-medium">quay lại sửa</span> hoặc{' '}
             <span className="font-medium">bỏ các dòng trùng</span> rồi lưu phần còn lại.
           </p>
