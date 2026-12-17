@@ -29,6 +29,14 @@ import {
 } from '../../lib/dongTienCk';
 import { downloadDongTienExcel } from '../../lib/dongTienExcel';
 import {
+  existingRecordBusinessDupKey,
+  findImportDuplicates,
+  importRowBusinessDupKey,
+  importRowSoTien,
+  type ImportDuplicateInfo,
+  type ImportDupRowLike,
+} from '../../lib/dongTienImportDup';
+import {
   compareRootHangMuc,
   groupHangMucOptions,
   normalizeHangMucName,
@@ -512,7 +520,10 @@ function isHangMucChuyenKhoanNoiBo(hangMucId: string, list: HangMucThuChi[]): bo
   return false;
 }
 
-function resolveImportLoaiGd(row: ExcelRow, list: HangMucThuChi[]): LoaiGiaoDich {
+function resolveImportLoaiGd(
+  row: Pick<ImportDupRowLike, 'hang_muc_thu_chi_id' | 'ghi_co'>,
+  list: HangMucThuChi[],
+): LoaiGiaoDich {
   if (isHangMucChuyenKhoanNoiBo(row.hang_muc_thu_chi_id, list)) {
     return 'chuyen_khoan_noi_bo';
   }
@@ -635,115 +646,45 @@ interface ExcelRow {
   ghi_chu: string;
 }
 
-interface ImportDuplicateInfo {
-  stt: number;
-  ma_giao_dich_ngan_hang: string;
-  ngay_gd: string;
-  dien_giai: string;
-  so_tien: number;
-  reason: 'he_thong' | 'trong_lo';
-}
-
-function importRowSoTien(row: ExcelRow): number {
-  return row.ghi_co > 0 ? row.ghi_co : row.ghi_no;
-}
-
-function normalizeMaGiaoDichNganHang(s: string): string {
-  return String(s || '').trim().toUpperCase();
-}
-
-function normalizeImportText(s: string): string {
-  return String(s || '').trim().replace(/\s+/g, ' ');
-}
-
-function normalizeImportMoney(n: number | string | null | undefined): string {
-  return String(Math.round(Number(n) || 0));
-}
-
-/** Khóa trùng: tất cả cột sao kê Excel phải giống hệt nhau. */
-function saoKeImportDupKey(parts: {
-  ngay_gd: string;
-  ngay_gt: string;
-  dien_giai: string;
-  ghi_no: number;
-  ghi_co: number;
-  so_du: number;
-  tk_doi_ung: string;
-  chu_tk: string;
-  ma_giao_dich_ngan_hang: string;
-}): string {
-  return [
-    normalizeImportText(parts.ngay_gd),
-    normalizeImportText(parts.ngay_gt),
-    normalizeImportText(parts.dien_giai),
-    normalizeImportMoney(parts.ghi_no),
-    normalizeImportMoney(parts.ghi_co),
-    normalizeImportMoney(parts.so_du),
-    normalizeImportText(parts.tk_doi_ung),
-    normalizeImportText(parts.chu_tk),
-    normalizeMaGiaoDichNganHang(parts.ma_giao_dich_ngan_hang),
-  ].join('|');
-}
-
-function bankGhiNoCoFromRecord(d: DongTienMoi): { ghi_no: number; ghi_co: number } {
-  const tien = Number(d.so_tien) || 0;
-  if (d.loai_giao_dich === 'thu') return { ghi_no: 0, ghi_co: tien };
-  if (d.loai_giao_dich === 'chi') return { ghi_no: tien, ghi_co: 0 };
-  if (d.loai_giao_dich === 'chuyen_khoan_noi_bo') {
-    if (d.chieu_tien === 'thu') return { ghi_no: 0, ghi_co: tien };
-    if (d.chieu_tien === 'chi') return { ghi_no: tien, ghi_co: 0 };
+function resolveImportCkCounterpart(
+  row: ImportDupRowLike,
+  hangMucList: HangMucThuChi[],
+  taiKhoanList: TaiKhoanTien[],
+  importTaiKhoanId: string,
+): { loaiGD: LoaiGiaoDich; chieuTien: string; taiKhoanNhanId: string } {
+  const loaiGD = resolveImportLoaiGd(row, hangMucList);
+  const chieuTien = loaiGD === 'chuyen_khoan_noi_bo'
+    ? (row.ghi_co > 0 ? 'thu' : 'chi')
+    : '';
+  let counterpart = loaiGD === 'chuyen_khoan_noi_bo'
+    ? findCkCounterpartForImport(taiKhoanList, importTaiKhoanId, [
+      parseMoTaCounterpart(row.dien_giai),
+      row.chu_tk,
+    ])
+    : undefined;
+  if (counterpart && String(counterpart.id) === String(importTaiKhoanId)) {
+    counterpart = undefined;
   }
-  return { ghi_no: 0, ghi_co: 0 };
+  return {
+    loaiGD,
+    chieuTien,
+    taiKhoanNhanId: counterpart?.id != null ? String(counterpart.id) : '',
+  };
 }
 
-function importRowDupKey(row: ExcelRow): string {
-  return saoKeImportDupKey(row);
-}
-
-function existingRecordDupKey(d: DongTienMoi): string {
-  const { ghi_no, ghi_co } = bankGhiNoCoFromRecord(d);
-  return saoKeImportDupKey({
-    ngay_gd: d.ngay_giao_dich || '',
-    ngay_gt: d.ngay_hach_toan || '',
-    dien_giai: d.mo_ta_giao_dich || '',
-    ghi_no,
-    ghi_co,
-    so_du: Number(d.so_du_sau_giao_dich) || 0,
-    tk_doi_ung: d.so_tai_khoan_doi_ung || '',
-    chu_tk: d.ten_tai_khoan_doi_ung || '',
-    ma_giao_dich_ngan_hang: d.ma_giao_dich_ngan_hang || '',
+function importRowDupKeyForSave(
+  row: ImportDupRowLike,
+  hangMucList: HangMucThuChi[],
+  taiKhoanList: TaiKhoanTien[],
+  importTaiKhoanId: string,
+): string {
+  const resolved = resolveImportCkCounterpart(row, hangMucList, taiKhoanList, importTaiKhoanId);
+  return importRowBusinessDupKey(row, {
+    taiKhoanTienId: importTaiKhoanId,
+    loaiGiaoDich: resolved.loaiGD,
+    chieuTien: resolved.chieuTien,
+    taiKhoanNhanId: resolved.taiKhoanNhanId,
   });
-}
-
-function findImportDuplicates(
-  validRows: ExcelRow[],
-  existingKeys: Set<string>,
-): ImportDuplicateInfo[] {
-  const dupes: ImportDuplicateInfo[] = [];
-  const batchKeys = new Set<string>();
-
-  for (const row of validRows) {
-    const key = importRowDupKey(row);
-    const soTien = importRowSoTien(row);
-    if (existingKeys.has(key)) {
-      dupes.push({
-        stt: row.stt,
-        ma_giao_dich_ngan_hang: row.ma_giao_dich_ngan_hang,
-        ngay_gd: row.ngay_gd, dien_giai: row.dien_giai,
-        so_tien: soTien, reason: 'he_thong',
-      });
-    } else if (batchKeys.has(key)) {
-      dupes.push({
-        stt: row.stt,
-        ma_giao_dich_ngan_hang: row.ma_giao_dich_ngan_hang,
-        ngay_gd: row.ngay_gd, dien_giai: row.dien_giai,
-        so_tien: soTien, reason: 'trong_lo',
-      });
-    } else {
-      batchKeys.add(key);
-    }
-  }
-  return dupes;
 }
 
 function parseExcelDate(s: string): string {
@@ -1605,6 +1546,7 @@ export default function DongTienMoiList() {
     const validRows = excelRows.filter(r => r.valid && onlyStts.has(r.stt));
     const existingKeys = importExistingKeysRef.current;
     const savedStts = new Set<number>();
+    const refusedNames: string[] = [];
     let ok = 0, skipped = 0, err = 0;
 
     for (const row of validRows) {
@@ -1613,26 +1555,20 @@ export default function DongTienMoiList() {
         continue;
       }
       try {
-        const loaiGD = resolveImportLoaiGd(row, hangMucList);
+        const resolved = resolveImportCkCounterpart(row, hangMucList, taiKhoanList, importTaiKhoanId);
+        const loaiGD = resolved.loaiGD;
         const soTien = importRowSoTien(row);
-        const dupKey = importRowDupKey(row);
+        const dupKey = importRowDupKeyForSave(row, hangMucList, taiKhoanList, importTaiKhoanId);
         if (existingKeys.has(dupKey)) {
           skipped++;
+          refusedNames.push(
+            `Dòng ${row.stt}: ${row.ngay_gd || 'không rõ ngày'} · ${row.ghi_chu.trim() || row.dien_giai || 'không có mô tả'} · ${formatVND(soTien)}`,
+          );
           continue;
         }
 
-        const chieuTien = loaiGD === 'chuyen_khoan_noi_bo'
-          ? (row.ghi_co > 0 ? 'thu' : 'chi')
-          : null;
-        let counterpart = loaiGD === 'chuyen_khoan_noi_bo'
-          ? findCkCounterpartForImport(taiKhoanList, importTaiKhoanId, [
-            parseMoTaCounterpart(row.dien_giai),
-            row.chu_tk,
-          ])
-          : undefined;
-        if (counterpart && String(counterpart.id) === String(importTaiKhoanId)) {
-          counterpart = undefined;
-        }
+        const chieuTien = resolved.chieuTien || null;
+        const counterpartId = resolved.taiKhoanNhanId ? Number(resolved.taiKhoanNhanId) : null;
 
         await dongTienMoiApi.create({
           loai_giao_dich: loaiGD,
@@ -1640,7 +1576,7 @@ export default function DongTienMoiList() {
           ngay_giao_dich: row.ngay_gd,
           ngay_hach_toan: row.ngay_gt || null,
           tai_khoan_tien_id: Number(importTaiKhoanId),
-          tai_khoan_nhan_id: counterpart?.id ?? null,
+          tai_khoan_nhan_id: counterpartId,
           so_tien: soTien,
           mo_ta_giao_dich: row.dien_giai,
           so_tai_khoan_doi_ung: row.tk_doi_ung || null,
@@ -1664,9 +1600,14 @@ export default function DongTienMoiList() {
     if (ok > 0 || skipped > 0) {
       const parts = [];
       if (ok > 0) parts.push(`Đã nhập ${ok} giao dịch`);
-      if (skipped > 0) parts.push(`bỏ qua ${skipped} trùng`);
+      if (skipped > 0) parts.push(`không lưu ${skipped} giao dịch trùng`);
       if (err > 0) parts.push(`${err} lỗi`);
       addToast(ok > 0 ? 'success' : 'warning', parts.join(', '));
+      if (refusedNames.length > 0) {
+        const named = refusedNames.slice(0, 3).join('; ');
+        const more = refusedNames.length > 3 ? ` và ${refusedNames.length - 3} giao dịch khác` : '';
+        addToast('warning', `Từ chối trùng: ${named}${more}`);
+      }
     } else {
       addToast('error', 'Không nhập được giao dịch nào');
     }
@@ -1705,24 +1646,37 @@ export default function DongTienMoiList() {
     importOnlySttsRef.current = new Set(validRows.map((r) => r.stt));
     setImporting(true);
     try {
-      const dates = validRows.map(r => r.ngay_iso).filter(Boolean).sort();
+      const range = validRows
+        .map((r) => {
+          if (r.ngay_iso) return r.ngay_iso;
+          const m = String(r.ngay_gd || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+          return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
+        })
+        .filter(Boolean)
+        .sort();
       const existing = await dongTienMoiApi.list({
         tai_khoan_tien_id: importTaiKhoanId,
-        date_from: dates[0],
-        date_to: dates[dates.length - 1],
+        date_from: range[0],
+        date_to: range[range.length - 1],
         limit: 9999,
       });
       const existingKeys = new Set(
-        ((existing.data || []) as DongTienMoi[]).map(existingRecordDupKey),
+        ((existing.data || []) as DongTienMoi[]).map(existingRecordBusinessDupKey),
       );
       importExistingKeysRef.current = existingKeys;
 
-      const duplicates = findImportDuplicates(validRows, existingKeys);
+      const duplicates = findImportDuplicates(
+        validRows,
+        existingKeys,
+        (row) => importRowDupKeyForSave(row, hangMucList, taiKhoanList, importTaiKhoanId),
+      );
       if (duplicates.length > 0) {
         setImportDuplicates(duplicates);
         setImportDuplicateStts(new Set(duplicates.map(d => d.stt)));
         setImportDupDialogOpen(true);
-        addToast('warning', `Phát hiện ${duplicates.length} giao dịch trùng — vui lòng xác nhận trước khi lưu`);
+        const named = duplicates.slice(0, 2).map((d) => d.ten_trung).join('; ');
+        const more = duplicates.length > 2 ? ` và ${duplicates.length - 2} giao dịch khác` : '';
+        addToast('warning', `Không lưu giao dịch trùng: ${named}${more}`);
         return;
       }
 
@@ -1739,7 +1693,9 @@ export default function DongTienMoiList() {
     const onlyStts = importOnlySttsRef.current;
     const remaining = excelRows.filter(r => onlyStts.has(r.stt) && r.valid && !skipStts.has(r.stt));
     if (remaining.length === 0) {
-      addToast('warning', 'Tất cả giao dịch đều trùng — không có gì để lưu');
+      const named = importDuplicates.slice(0, 2).map((d) => d.ten_trung).join('; ');
+      const more = importDuplicates.length > 2 ? ` và ${importDuplicates.length - 2} giao dịch khác` : '';
+      addToast('warning', `Không lưu giao dịch trùng: ${named}${more}`);
       setImportDupDialogOpen(false);
       return;
     }
@@ -2961,25 +2917,33 @@ export default function DongTienMoiList() {
         <div className="space-y-3">
           <p className="text-sm text-gray-600">
             Có <span className="font-semibold text-amber-700">{importDuplicates.length}</span> giao dịch trùng
-            (<strong>tất cả các cột sao kê</strong> giống hệt dữ liệu đã có hoặc dòng khác trong danh sách).
+            (cùng ngày giờ, hạng mục, số tiền, ghi chú, tài khoản và đối tượng với dữ liệu đã có
+            hoặc với dòng khác trong lần lưu này). Các dòng trùng <span className="font-medium">không được lưu</span>.
             Bạn có thể <span className="font-medium">quay lại sửa</span> hoặc{' '}
-            <span className="font-medium">loại bỏ các giao dịch trùng</span> rồi lưu phần còn lại.
+            <span className="font-medium">bỏ các dòng trùng</span> rồi lưu phần còn lại.
           </p>
           <div className="max-h-52 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50/50 divide-y divide-amber-100">
             {importDuplicates.map(d => (
               <div key={d.stt} className="px-3 py-2 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-semibold text-gray-700">Dòng {d.stt}</span>
-                  <span className="font-mono text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded">{d.ma_giao_dich_ngan_hang}</span>
+                  {d.ma_giao_dich_ngan_hang ? (
+                    <span className="font-mono text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded">{d.ma_giao_dich_ngan_hang}</span>
+                  ) : null}
                   <span className="text-gray-500">{d.ngay_gd}</span>
                   <span className="font-medium text-gray-800">{formatVND(d.so_tien)}</span>
                   <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
                     d.reason === 'he_thong' ? 'bg-orange-100 text-orange-700' : 'bg-yellow-100 text-yellow-800'
                   }`}>
-                    {d.reason === 'he_thong' ? 'Đã có trong hệ thống' : 'Trùng trong danh sách'}
+                    {d.reason === 'he_thong' ? 'Đã có trong hệ thống' : 'Trùng trong lần lưu'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-gray-600 truncate" title={d.dien_giai}>{d.dien_giai}</p>
+                <p className="mt-0.5 text-gray-800 font-medium" title={d.ten_trung}>{d.ten_trung}</p>
+                {(d.ghi_chu || d.dien_giai) && (
+                  <p className="mt-0.5 text-gray-600 truncate" title={d.ghi_chu || d.dien_giai}>
+                    {d.ghi_chu || d.dien_giai}
+                  </p>
+                )}
               </div>
             ))}
           </div>
