@@ -187,6 +187,13 @@ function isPercentNumFmt(numFmtId, customFmts) {
   return (customFmts.get(numFmtId) || '').includes('%');
 }
 
+/** 0% (numFmt 9), không lấy 0.00% / 0,00%. */
+function isZeroDecimalPercent(numFmtId, customFmts) {
+  if (numFmtId === 9) return true;
+  const code = String(customFmts.get(numFmtId) || '');
+  return code.includes('%') && !code.includes('.');
+}
+
 function findPercentStyleIdx(stylesLookup) {
   const { xfs, customFmts } = stylesLookup;
   for (let i = 0; i < xfs.length; i++) {
@@ -243,6 +250,54 @@ function colToNum(col) {
   return n;
 }
 
+function numToCol(n) {
+  let s = '';
+  let num = n;
+  while (num > 0) {
+    const m = (num - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    num = Math.floor((num - 1) / 26);
+  }
+  return s;
+}
+
+function parseBorderItems(stylesXml) {
+  const block = stylesXml.match(/<borders\b[^>]*>([\s\S]*?)<\/borders>/);
+  if (!block) return [];
+  return [...block[1].matchAll(/<border(?:\s[^>]*)?\/>|<border\b[^>]*>[\s\S]*?<\/border>/g)].map((m) => m[0]);
+}
+
+function borderSideStyle(xml, side) {
+  const m = xml.match(new RegExp(`<${side}\\b([^>]*?)(?:/>|>)`));
+  if (!m) return '';
+  return (m[1].match(/\bstyle="([^"]+)"/) || [])[1] || '';
+}
+
+function findFullBoxBorderId(items) {
+  let fallback = '';
+  for (let i = 0; i < items.length; i += 1) {
+    const styles = ['left', 'right', 'top', 'bottom'].map((side) => borderSideStyle(items[i], side));
+    if (!styles.every(Boolean)) continue;
+    if (!fallback) fallback = String(i);
+    if (styles.every((style) => style === 'thin')) return String(i);
+  }
+  return fallback;
+}
+
+function ensureFullBoxBorderId(stylesXml) {
+  const items = parseBorderItems(stylesXml);
+  const existing = findFullBoxBorderId(items);
+  if (existing) return { stylesXml, borderId: existing };
+  const color = '<color rgb="FF000000"/>';
+  const edge = (name) => `<${name} style="thin">${color}</${name}>`;
+  const border = `<border>${edge('left')}${edge('right')}${edge('top')}${edge('bottom')}<diagonal/></border>`;
+  const count = parseInt((stylesXml.match(/<borders\b[^>]*\bcount="(\d+)"/) || [])[1], 10) || items.length;
+  const updated = stylesXml
+    .replace('</borders>', `${border}</borders>`)
+    .replace(/<borders\b([^>]*?)\bcount="\d+"/, `<borders$1count="${count + 1}"`);
+  return { stylesXml: updated, borderId: String(count) };
+}
+
 function getMergeSpanForCol(sheetXml, col, rowNum) {
   const ref = `${col}${rowNum}`;
   for (const m of sheetXml.matchAll(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)) {
@@ -272,11 +327,17 @@ function getMergedColWidth(sheetXml, colStart, colEnd) {
 }
 
 function ensureWrapTextStyleIdx(stylesXml, baseStyleIdx) {
+  const boxed = ensureFullBoxBorderId(stylesXml);
+  stylesXml = boxed.stylesXml;
   const xfs = parseCellXfs(stylesXml);
   const baseEntry = xfs[parseInt(baseStyleIdx, 10)];
   if (!baseEntry) return { stylesXml, styleIdx: baseStyleIdx };
 
   let attrs = baseEntry.attrs;
+  if (/borderId="\d+"/.test(attrs)) attrs = attrs.replace(/borderId="\d+"/, `borderId="${boxed.borderId}"`);
+  else attrs += ` borderId="${boxed.borderId}"`;
+  if (!attrs.includes('applyBorder')) attrs += ' applyBorder="1"';
+  else attrs = attrs.replace(/applyBorder="0"/, 'applyBorder="1"');
   if (!attrs.includes('applyAlignment')) attrs += ' applyAlignment="1"';
   else attrs = attrs.replace('applyAlignment="0"', 'applyAlignment="1"');
 
@@ -607,11 +668,10 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
     '';
   let stylesLookupOut = parseStylesLookup(stylesXmlOut);
   const thueBaseXf = stylesLookupOut.xfs[parseInt(thueTemplateStyle || '-1', 10)];
-  const thueBaseIsPct =
-    !!thueBaseXf &&
-    isPercentNumFmt(getNumFmtId(thueBaseXf, stylesLookupOut.xfs), stylesLookupOut.customFmts);
+  const thueFmtId = thueBaseXf ? getNumFmtId(thueBaseXf, stylesLookupOut.xfs) : 0;
+  const thueAlreadyZeroPct = !!thueBaseXf && isZeroDecimalPercent(thueFmtId, stylesLookupOut.customFmts);
   let thueStyleIdx = thueTemplateStyle;
-  if (!thueBaseIsPct) {
+  if (!thueAlreadyZeroPct) {
     const pct = ensurePercentStyleIdx(stylesXmlOut, thueTemplateStyle, stylesLookupOut);
     stylesXmlOut = pct.stylesXml;
     thueStyleIdx = pct.styleIdx;
@@ -624,6 +684,9 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
 
   const tmplRowNum = templateRow.rowNum;
   const mergeSpan = getMergeSpanForCol(sheetXmlOrig, COL_TEN, tmplRowNum);
+  for (let n = colToNum(mergeSpan.colStart); n <= colToNum(mergeSpan.colEnd); n += 1) {
+    thueStyleOverride[numToCol(n)] = wrapTenStyle.styleIdx;
+  }
   const tenColWidth = getMergedColWidth(sheetXmlOrig, mergeSpan.colStart, mergeSpan.colEnd);
   const numItems = items.length;
   const numExtra = numItems - 1;
