@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { phuLucHopDongApi } from '../../lib/api';
+import { phuLucHopDongApi, vatTuApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { formatNumber, formatVND, todayVN, vnToISO } from '../../lib/utils';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
+import VatTuFilterField from '../../components/shared/VatTuFilterField';
 import { Plus, Save, Trash2 } from 'lucide-react';
-import type { HopDong, HopDongChiTiet } from '../../types';
+import type { HopDong, HopDongChiTiet, VatTu } from '../../types';
 
 interface ExistingRow {
   key: string;
   hop_dong_chi_tiet_id: number;
+  ma_vat_tu: string;
   ten_san_pham: string;
   don_vi: string;
   so_luong_cu: number;
@@ -25,6 +27,8 @@ interface ExistingRow {
 
 interface NewRow {
   key: string;
+  vat_tu_id: number | null;
+  ma_vat_tu: string;
   ten_san_pham: string;
   don_vi: string;
   so_luong_thay_doi: number;
@@ -52,11 +56,19 @@ export default function PhuLucForm({
   const [ngayKy, setNgayKy] = useState(todayVN());
   const [lyDo, setLyDo] = useState('');
   const [saving, setSaving] = useState(false);
+  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+
+  useEffect(() => {
+    vatTuApi.list({ limit: 5000 })
+      .then(({ data }) => setVatTuList((data as VatTu[]) || []))
+      .catch(() => setVatTuList([]));
+  }, []);
 
   const [existing, setExisting] = useState<ExistingRow[]>(() =>
     chiTiet.filter((ct) => ct.id).map((ct) => ({
       key: `hdct-${ct.id}`,
       hop_dong_chi_tiet_id: Number(ct.id),
+      ma_vat_tu: ct.ma_vat_tu || '',
       ten_san_pham: ct.ten_san_pham,
       don_vi: ct.don_vi || '',
       so_luong_cu: Number(ct.so_luong) || 0,
@@ -79,11 +91,28 @@ export default function PhuLucForm({
     setNews((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
 
+  function applyVatTuPick(key: string, picked?: VatTu | null) {
+    setNews((rows) => rows.map((r) => {
+      if (r.key !== key) return r;
+      if (!picked) return { ...r, vat_tu_id: null, ma_vat_tu: '' };
+      const ten = picked.ten_vat_tu || picked.ten_theo_hop_dong_mua || '';
+      return {
+        ...r,
+        vat_tu_id: Number(picked.id) || null,
+        ma_vat_tu: picked.ma_vat_tu || '',
+        ten_san_pham: ten || r.ten_san_pham,
+        don_vi: picked.don_vi_tinh || r.don_vi,
+      };
+    }));
+  }
+
   function addNewRow() {
     setNews((rows) => [
       ...rows,
       {
         key: crypto.randomUUID(),
+        vat_tu_id: null,
+        ma_vat_tu: '',
         ten_san_pham: '',
         don_vi: '',
         so_luong_thay_doi: 0,
@@ -140,6 +169,8 @@ export default function PhuLucForm({
         })),
         ...validNews.map((r) => ({
           ten_san_pham: r.ten_san_pham.trim(),
+          vat_tu_id: r.vat_tu_id,
+          ten_theo_vat_tu: r.ten_san_pham.trim(),
           don_vi: r.don_vi.trim(),
           so_luong_thay_doi: r.so_luong_thay_doi,
           gia_hop_dong: r.gia_hop_dong,
@@ -197,6 +228,7 @@ export default function PhuLucForm({
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-100">
+                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 w-24">Mã</th>
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Sản phẩm</th>
                   <th className="px-2 py-2 text-center text-xs font-semibold text-gray-500 w-16">ĐV</th>
                   <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL HĐ</th>
@@ -214,6 +246,7 @@ export default function PhuLucForm({
                   const plVal = lineGiaTri(r.so_luong_thay_doi, r.gia_hop_dong, r.thue_suat);
                   return (
                     <tr key={r.key} className={r.so_luong_thay_doi !== 0 ? 'bg-blue-50/40' : ''}>
+                      <td className="px-2 py-2 text-gray-600 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
                       <td className="px-3 py-2 font-medium text-gray-900">{r.ten_san_pham}</td>
                       <td className="px-2 py-2 text-center text-gray-500">{r.don_vi}</td>
                       <td className="px-2 py-2 text-right">{formatNumber(r.so_luong_cu, 2)}</td>
@@ -259,6 +292,7 @@ export default function PhuLucForm({
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-100">
+                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 w-24">Mã</th>
                   <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Tên sản phẩm</th>
                   <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-20">ĐV</th>
                   <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-24">SL tăng</th>
@@ -271,11 +305,19 @@ export default function PhuLucForm({
               <tbody className="divide-y divide-gray-50">
                 {news.map((r) => (
                   <tr key={r.key}>
-                    <td className="px-3 py-1.5">
-                      <input
-                        className="w-full px-2 py-1 border border-gray-200 rounded"
-                        value={r.ten_san_pham}
-                        onChange={(e) => updateNew(r.key, { ten_san_pham: e.target.value })}
+                    <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
+                    <td className="px-3 py-1.5 min-w-[220px]">
+                      <VatTuFilterField
+                        value={r.vat_tu_id ? String(r.vat_tu_id) : ''}
+                        onChange={(_id, picked) => applyVatTuPick(r.key, picked)}
+                        options={vatTuList}
+                        allowFreeText
+                        textValue={r.ten_san_pham}
+                        onTextChange={(text) => updateNew(r.key, { ten_san_pham: text })}
+                        getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || ''}
+                        hideTonKho
+                        placeholder="Tìm tên hoặc mã sản phẩm..."
+                        className="w-full"
                       />
                     </td>
                     <td className="px-2 py-1.5">
