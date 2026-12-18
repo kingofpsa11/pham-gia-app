@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { queryOne } from '../db.js';
 import { optionalAuth } from '../middleware/auth.js';
-import { generateBaoGiaExcel } from '../utils/baoGiaExcel.js';
+import { generateBaoGiaExcel, buildBaoGiaDriveExcelName } from '../utils/baoGiaExcel.js';
 import { uploadExcelToBaoGiaDauRa } from '../utils/baoGiaDrive.js';
 import { uploadExcelToHopDongDauRa } from '../utils/hopDongDrive.js';
 
@@ -16,8 +16,12 @@ router.post('/xuat-bao-gia-excel', optionalAuth, async (req, res) => {
 
     const { buffer, fileName } = await generateBaoGiaExcel(bao_gia_id, mau_key);
 
-    const bg = await queryOne('SELECT hop_dong_id FROM bao_gia WHERE id = ?', [bao_gia_id]);
+    const bg = await queryOne(
+      'SELECT hop_dong_id, so_bao_gia, ten_du_an FROM bao_gia WHERE id = ?',
+      [bao_gia_id],
+    );
     const hopDongId = Number(bg?.hop_dong_id) > 0 ? Number(bg.hop_dong_id) : null;
+    const driveFileName = buildBaoGiaDriveExcelName(bg?.so_bao_gia, bg?.ten_du_an);
 
     let driveLink = null;
     let driveWarning = null;
@@ -27,7 +31,7 @@ router.post('/xuat-bao-gia-excel', optionalAuth, async (req, res) => {
         const uploaded = await uploadExcelToHopDongDauRa({
           userId: req.user?.id,
           hopDongId,
-          fileName,
+          fileName: driveFileName,
           buffer,
           shareWithEmail: req.user?.email,
         });
@@ -42,7 +46,7 @@ router.post('/xuat-bao-gia-excel', optionalAuth, async (req, res) => {
         const uploaded = await uploadExcelToBaoGiaDauRa({
           userId: req.user?.id,
           baoGiaId: bao_gia_id,
-          fileName,
+          fileName: driveFileName,
           buffer,
           shareWithEmail: req.user?.email,
         });
@@ -62,7 +66,7 @@ router.post('/xuat-bao-gia-excel', optionalAuth, async (req, res) => {
         savedToDrive: true,
         savedTo,
         driveLink,
-        fileName,
+        fileName: driveFileName,
       });
     }
 

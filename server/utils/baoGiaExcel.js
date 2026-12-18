@@ -749,3 +749,17 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
 
   return { buffer: outBuffer, fileName };
 }
+
+/** Tên file Excel lưu Drive. Giữ dấu / trong số báo giá. */
+export function buildBaoGiaDriveExcelName(soBaoGia, tenDuAn) {
+  const clean = (value) => String(value || '')
+    .replace(/[\\:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const so = clean(soBaoGia);
+  const duAn = clean(tenDuAn);
+  const parts = ['BG'];
+  if (so) parts.push(so);
+  if (duAn) parts.push(duAn);
+  return `${parts.join(' - ')}.xlsx`;
+}
