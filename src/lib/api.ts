@@ -84,7 +84,7 @@ export const baoGiaApi = {
 
 // ===================== HOP DONG =====================
 export const hopDongApi = {
-  list: (params: { search?: string; khach_hang_id?: string; trang_thai?: string; date_from?: string; date_to?: string; page?: number; limit?: number } = {}) =>
+  list: (params: { search?: string; khach_hang_id?: string; trang_thai?: string; date_from?: string; date_to?: string; sort_by?: string; sort_dir?: 'asc' | 'desc'; page?: number; limit?: number } = {}) =>
     request<{ data: any[]; total: number }>(`/hop-dong${buildQuery(params)}`),
 
   get: (id: number) =>
