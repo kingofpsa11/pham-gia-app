@@ -83,10 +83,15 @@ export function normalizeChiTietInput(bodyLines, hdChiTiet) {
       throw new Error(`Số lượng mới của "${ten}" không được âm`);
     }
 
+    const vatTuIdRaw = isNew ? Number(raw.vat_tu_id) : Number(existing?.vat_tu_id);
     out.push({
       hop_dong_chi_tiet_id: existing ? Number(existing.id) : null,
       loai: loaiTuDelta(delta, isNew),
       ten_san_pham: ten,
+      vat_tu_id: vatTuIdRaw > 0 ? vatTuIdRaw : null,
+      ten_theo_vat_tu: isNew
+        ? String(raw.ten_theo_vat_tu || ten).trim()
+        : String(existing?.ten_theo_vat_tu || '').trim(),
       don_vi: String(raw.don_vi || existing?.don_vi || ''),
       so_luong_cu: soLuongCu,
       so_luong_thay_doi: delta,

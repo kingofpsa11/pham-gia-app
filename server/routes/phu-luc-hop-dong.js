@@ -25,6 +25,18 @@ function shapePhuLuc(row, chiTiet) {
   return shaped;
 }
 
+function loadPhuLucChiTiet(phuLucId) {
+  return query(
+    `SELECT plct.*, hdct.vat_tu_id AS vat_tu_id, vt.ma_vat_tu AS ma_vat_tu
+     FROM phu_luc_hop_dong_chi_tiet plct
+     LEFT JOIN hop_dong_chi_tiet hdct ON hdct.id = plct.hop_dong_chi_tiet_id
+     LEFT JOIN vat_tu vt ON vt.id = hdct.vat_tu_id
+     WHERE plct.phu_luc_id = ?
+     ORDER BY plct.id`,
+    [phuLucId],
+  );
+}
+
 router.get('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
   try {
     const hopDongId = Number(req.params.hopDongId);
@@ -52,10 +64,7 @@ router.get('/phu-luc-hop-dong/:id', async (req, res) => {
       [id],
     );
     if (!row) return res.status(404).json({ error: 'Không tìm thấy phụ lục' });
-    const chiTiet = await query(
-      'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
-      [id],
-    );
+    const chiTiet = await loadPhuLucChiTiet(id);
     return res.json({ data: shapePhuLuc(row, chiTiet) });
   } catch (err) {
     return dbErrorResponse(res, err, 'Không thể tải phụ lục hợp đồng');
@@ -142,11 +151,13 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
           const ins = await q(
             conn,
             `INSERT INTO hop_dong_chi_tiet
-              (hop_dong_id, ten_san_pham, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              (hop_dong_id, ten_san_pham, vat_tu_id, ten_theo_vat_tu, don_vi, so_luong, don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               hopDongId,
               line.ten_san_pham,
+              Number(line.vat_tu_id) > 0 ? Number(line.vat_tu_id) : null,
+              String(line.ten_theo_vat_tu || line.ten_san_pham || '').trim() || null,
               line.don_vi,
               line.so_luong_moi,
               line.don_gia_von,
@@ -189,10 +200,7 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
 
     await syncHopDongTrangThaiGiaoHang(hopDongId);
     const row = await queryOne('SELECT * FROM phu_luc_hop_dong WHERE id = ?', [created]);
-    const chiTiet = await query(
-      'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
-      [created],
-    );
+    const chiTiet = await loadPhuLucChiTiet(created);
     return res.json({ data: shapePhuLuc(row, chiTiet) });
   } catch (err) {
     if (err.status === 404) return res.status(404).json({ error: err.message });
@@ -326,10 +334,7 @@ router.put('/phu-luc-hop-dong/:id', async (req, res) => {
        WHERE pl.id = ?`,
       [id],
     );
-    const chiTiet = await query(
-      'SELECT * FROM phu_luc_hop_dong_chi_tiet WHERE phu_luc_id = ? ORDER BY id',
-      [id],
-    );
+    const chiTiet = await loadPhuLucChiTiet(id);
     return res.json({ data: shapePhuLuc(row, chiTiet) });
   } catch (err) {
     if (err.status === 404) return res.status(404).json({ error: err.message });

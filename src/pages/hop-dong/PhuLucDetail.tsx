@@ -284,6 +284,7 @@ export default function PhuLucDetail() {
               <table className="w-full">
                 <thead>
                   <tr>
+                    <th className="table-header">Mã</th>
                     <th className="table-header">Tên sản phẩm</th>
                     <th className="table-header">Đơn vị</th>
                     <th className="table-header text-right">Số lượng</th>
@@ -310,6 +311,7 @@ export default function PhuLucDetail() {
                     const laiPct = calcLaiPhanTramTuGiaBan(giaBan, giaVon);
                     return (
                       <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
+                        <td className="table-cell text-gray-600 whitespace-nowrap">{ct.ma_vat_tu || '—'}</td>
                         <td className="table-cell font-medium text-gray-900">
                           {editing ? (
                             <input
