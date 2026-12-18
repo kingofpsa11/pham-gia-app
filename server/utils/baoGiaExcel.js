@@ -326,34 +326,80 @@ function getMergedColWidth(sheetXml, colStart, colEnd) {
   return total;
 }
 
-function ensureWrapTextStyleIdx(stylesXml, baseStyleIdx) {
-  const boxed = ensureFullBoxBorderId(stylesXml);
-  stylesXml = boxed.stylesXml;
-  const xfs = parseCellXfs(stylesXml);
-  const baseEntry = xfs[parseInt(baseStyleIdx, 10)];
-  if (!baseEntry) return { stylesXml, styleIdx: baseStyleIdx };
+function borderIdOfStyle(stylesXml, styleIdx) {
+  const xf = parseCellXfs(stylesXml)[parseInt(styleIdx, 10)];
+  return (xf?.attrs.match(/\bborderId="(\d+)"/) || [])[1] || '';
+}
 
-  let attrs = baseEntry.attrs;
-  if (/borderId="\d+"/.test(attrs)) attrs = attrs.replace(/borderId="\d+"/, `borderId="${boxed.borderId}"`);
-  else attrs += ` borderId="${boxed.borderId}"`;
-  if (!attrs.includes('applyBorder')) attrs += ' applyBorder="1"';
-  else attrs = attrs.replace(/applyBorder="0"/, 'applyBorder="1"');
-  if (!attrs.includes('applyAlignment')) attrs += ' applyAlignment="1"';
-  else attrs = attrs.replace('applyAlignment="0"', 'applyAlignment="1"');
+function borderIsFullBox(stylesXml, borderId) {
+  const xml = parseBorderItems(stylesXml)[parseInt(borderId, 10)] || '';
+  return ['left', 'right', 'top', 'bottom'].every((side) => borderSideStyle(xml, side));
+}
 
-  const newXf = `<xf ${attrs}><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`;
-  const count = parseInt((stylesXml.match(/<cellXfs count="(\d+)"/) || [])[1], 10) || xfs.length;
+function appendCellXf(stylesXml, xfXml) {
+  const count = parseInt((stylesXml.match(/<cellXfs count="(\d+)"/) || [])[1], 10) || parseCellXfs(stylesXml).length;
   const updated = stylesXml
-    .replace('</cellXfs>', `${newXf}</cellXfs>`)
+    .replace('</cellXfs>', `${xfXml}</cellXfs>`)
     .replace(/<cellXfs count="\d+"/, `<cellXfs count="${count + 1}"`);
-
   return { stylesXml: updated, styleIdx: String(count) };
 }
 
+function withBorderAttrs(attrs, borderId) {
+  let next = attrs;
+  if (/borderId="\d+"/.test(next)) next = next.replace(/borderId="\d+"/, `borderId="${borderId}"`);
+  else next += ` borderId="${borderId}"`;
+  if (!next.includes('applyBorder')) next += ' applyBorder="1"';
+  else next = next.replace(/applyBorder="0"/, 'applyBorder="1"');
+  return next;
+}
+
+/** Viền đủ bốn cạnh, cùng bản ghi với cột Đơn vị khi cột đó đã có khung. */
+function ensureWrapTextStyleIdx(stylesXml, baseStyleIdx, preferredBorderId = '') {
+  const usePreferred = preferredBorderId && borderIsFullBox(stylesXml, preferredBorderId);
+  const boxed = usePreferred
+    ? { stylesXml, borderId: preferredBorderId }
+    : ensureFullBoxBorderId(stylesXml);
+  stylesXml = boxed.stylesXml;
+  const xfs = parseCellXfs(stylesXml);
+  const baseEntry = xfs[parseInt(baseStyleIdx, 10)];
+  if (!baseEntry) return { stylesXml, styleIdx: baseStyleIdx, borderId: boxed.borderId };
+
+  let attrs = withBorderAttrs(baseEntry.attrs, boxed.borderId);
+  if (!attrs.includes('applyAlignment')) attrs += ' applyAlignment="1"';
+  else attrs = attrs.replace('applyAlignment="0"', 'applyAlignment="1"');
+
+  const added = appendCellXf(
+    stylesXml,
+    `<xf ${attrs}><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`,
+  );
+  return { ...added, borderId: boxed.borderId };
+}
+
+function cloneStyleWithBorder(stylesXml, baseStyleIdx, borderId) {
+  const base = parseCellXfs(stylesXml)[parseInt(baseStyleIdx, 10)];
+  if (!base || !borderId) return { stylesXml, styleIdx: baseStyleIdx };
+  const attrs = withBorderAttrs(base.attrs, borderId);
+  const xfXml = base.body ? `<xf ${attrs}>${base.body}</xf>` : `<xf ${attrs}/>`;
+  return appendCellXf(stylesXml, xfXml);
+}
+
+function hiddenColSet(sheetXml) {
+  const set = new Set();
+  for (const m of sheetXml.matchAll(/<col\b([^>]*)\/?>/g)) {
+    if (!/\bhidden="1"/.test(m[1])) continue;
+    const min = parseInt((m[1].match(/\bmin="(\d+)"/) || [])[1], 10);
+    const max = parseInt((m[1].match(/\bmax="(\d+)"/) || [])[1], 10);
+    if (!min || !max) continue;
+    for (let n = min; n <= max; n += 1) set.add(n);
+  }
+  return set;
+}
+
 function estimateRowHeight(textLen, totalColWidth) {
-  const charsPerLine = Math.max(12, Math.floor(totalColWidth * 0.85));
+  const charsPerLine = Math.max(8, Math.floor(totalColWidth * 0.7));
   const lines = Math.max(1, Math.ceil(textLen / charsPerLine));
-  return Math.min(120, Math.max(15, lines * 15));
+  if (lines <= 1) return 15;
+  return Math.min(160, lines * 18);
 }
 
 function applyRowHeight(openTag, height) {
@@ -392,6 +438,10 @@ function buildItemRow(templateXml, newRowNum, ssReplace, numericReplace, formula
       parts.push(`<c r="${newRef}"${s}><v>${numericReplace[cell.col]}</v></c>`);
     } else if (ssReplace[cell.col] !== undefined) {
       parts.push(`<c r="${newRef}"${s} t="s"><v>${ssReplace[cell.col]}</v></c>`);
+    } else if (styleOverride[cell.col] !== undefined) {
+      let xml = cell.fullXml.replace(/\br="[A-Z]+\d+"/, `r="${newRef}"`).replace(/\s+s="\d+"/, '');
+      if (s) xml = xml.replace(/<c\b/, `<c${s}`);
+      parts.push(xml);
     } else {
       parts.push(cell.fullXml.replace(/\br="[A-Z]+\d+"/, `r="${newRef}"`));
     }
@@ -657,7 +707,12 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
 
   const templateCells = parseCells(templateRow.xml);
   const tenTemplateStyle = templateCells.find((c) => c.col === COL_TEN)?.styleIdx || '';
-  const wrapTenStyle = ensureWrapTextStyleIdx(stylesXmlOrig, tenTemplateStyle);
+  const donViStyle = templateCells.find((c) => c.col === COL_DVT)?.styleIdx || '';
+  const wrapTenStyle = ensureWrapTextStyleIdx(
+    stylesXmlOrig,
+    tenTemplateStyle,
+    borderIdOfStyle(stylesXmlOrig, donViStyle),
+  );
   let stylesXmlOut = wrapTenStyle.stylesXml;
 
   // Style thuế: giữ border/font của ô {{thue_suat}} trong mẫu, chỉ đổi numFmt sang %
@@ -686,6 +741,15 @@ export async function generateBaoGiaExcel(baoGiaId, mauKey) {
   const mergeSpan = getMergeSpanForCol(sheetXmlOrig, COL_TEN, tmplRowNum);
   for (let n = colToNum(mergeSpan.colStart); n <= colToNum(mergeSpan.colEnd); n += 1) {
     thueStyleOverride[numToCol(n)] = wrapTenStyle.styleIdx;
+  }
+  const hiddenCols = hiddenColSet(sheetXmlOrig);
+  for (let n = colToNum(mergeSpan.colEnd) + 1; n < colToNum(COL_DVT); n += 1) {
+    if (!hiddenCols.has(n)) break;
+    const col = numToCol(n);
+    const baseIdx = templateCells.find((c) => c.col === col)?.styleIdx || tenTemplateStyle;
+    const cloned = cloneStyleWithBorder(stylesXmlOut, baseIdx, wrapTenStyle.borderId);
+    stylesXmlOut = cloned.stylesXml;
+    thueStyleOverride[col] = cloned.styleIdx;
   }
   const tenColWidth = getMergedColWidth(sheetXmlOrig, mergeSpan.colStart, mergeSpan.colEnd);
   const numItems = items.length;
