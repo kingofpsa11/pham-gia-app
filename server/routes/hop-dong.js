@@ -87,7 +87,7 @@ async function attachDriveFolders(req, hopDongId, { forceNew = false } = {}) {
     const row = await loadHopDongJoined(hopDongId);
     return {
       data: row ? shapeHopDong(row) : null,
-      warning: err.message || 'KhÃ´ng táº¡o Ä‘Æ°á»£c thÆ° má»¥c Google Drive',
+      warning: err.message || 'Không tạo được thư mục Google Drive',
     };
   }
 }
@@ -289,7 +289,7 @@ router.get('/hop-dong', async (req, res) => {
       sort_dir: sortDir.toLowerCase(),
     });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº£i há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể tải hợp đồng');
   }
 });
 
@@ -299,7 +299,7 @@ router.get('/hop-dong/so-tiep-theo', async (req, res) => {
     const so = await nextSoHopDongBan(query, nam);
     return res.json({ data: { so, nam } });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ láº¥y sá»‘ há»£p Ä‘á»“ng tiáº¿p theo');
+    return dbErrorResponse(res, err, 'Không thể lấy số hợp đồng tiếp theo');
   }
 });
 
@@ -312,7 +312,7 @@ router.get('/hop-dong/kiem-tra-so', async (req, res) => {
     const row = await findHopDongTrungSo(queryOne, so, nam, excludeId);
     return res.json({ exists: !!row, data: row || null });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ kiá»ƒm tra sá»‘ há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể kiểm tra số hợp đồng');
   }
 });
 
@@ -321,7 +321,7 @@ router.patch('/hop-dong/:id/trang-thai', async (req, res) => {
     const id = req.params.id;
     const trangThai = req.body?.trang_thai;
     if (!trangThai) {
-      return res.status(400).json({ error: 'Thiáº¿u tráº¡ng thÃ¡i há»£p Ä‘á»“ng' });
+      return res.status(400).json({ error: 'Thiếu trạng thái hợp đồng' });
     }
     const existing = await queryOne('SELECT id FROM hop_dong WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ error: 'Not found' });
@@ -331,7 +331,7 @@ router.patch('/hop-dong/:id/trang-thai', async (req, res) => {
     const chiTiet = await loadThanhPhanForChiTiet(chiTietRaw);
     return res.json({ data: shapeHopDong(updated, chiTiet) });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ cáº­p nháº­t tráº¡ng thÃ¡i há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể cập nhật trạng thái hợp đồng');
   }
 });
 
@@ -344,7 +344,7 @@ router.get('/hop-dong/:id', async (req, res) => {
     const chiTiet = await loadThanhPhanForChiTiet(chiTietRaw);
     return res.json({ data: shapeHopDong(hd, chiTiet) });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº£i há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể tải hợp đồng');
   }
 });
 
@@ -448,7 +448,7 @@ router.post('/hop-dong', async (req, res) => {
         error: messageHopDongTrung(String(req.body?.so_hop_dong || '').trim(), nam),
       });
     }
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº¡o há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể tạo hợp đồng');
   }
 });
 
@@ -577,7 +577,7 @@ router.put('/hop-dong/:id', async (req, res) => {
         error: messageHopDongTrung(String(req.body?.so_hop_dong || '').trim(), nam),
       });
     }
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ cáº­p nháº­t há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể cập nhật hợp đồng');
   }
 });
 
@@ -601,7 +601,7 @@ router.post('/hop-dong/:id/tao-folder', async (req, res) => {
       drive_warning: attached.warning || null,
     });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ táº¡o thÆ° má»¥c Google Drive');
+    return dbErrorResponse(res, err, 'Không thể tạo thư mục Google Drive');
   }
 });
 
@@ -620,7 +620,7 @@ router.delete('/hop-dong/:id', async (req, res) => {
     await query('DELETE FROM hop_dong WHERE id = ?', [id]);
     return res.json({ success: true });
   } catch (err) {
-    return dbErrorResponse(res, err, 'KhÃ´ng thá»ƒ xÃ³a há»£p Ä‘á»“ng');
+    return dbErrorResponse(res, err, 'Không thể xóa hợp đồng');
   }
 });
 
