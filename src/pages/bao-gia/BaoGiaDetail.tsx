@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { baoGiaApi, tepDinhKemApi } from '../../lib/api';
+import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import {
@@ -180,13 +181,8 @@ export default function BaoGiaDetail() {
     if (!baoGia) return;
     setExporting(true);
     try {
-      const token = localStorage.getItem('token');
-      const resp = await fetch('/api/xuat-bao-gia-excel', {
+      const resp = await apiFetch('/api/xuat-bao-gia-excel', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
         body: JSON.stringify({
           bao_gia_id: baoGia.id,
           mau_key: mauKey(baoGia.mau_bao_gia),
@@ -196,6 +192,20 @@ export default function BaoGiaDetail() {
         const err = await resp.json().catch(() => ({ error: 'Lỗi không xác định' }));
         throw new Error(err.message || err.error || 'Xuất Excel thất bại');
       }
+
+      const contentType = resp.headers.get('Content-Type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await resp.json();
+        if (data.savedToDrive || data.driveLink) {
+          setDriveLink(data.driveLink || null);
+          addToast('success', 'Đã lưu báo giá Excel vào Drive / Đầu ra');
+          return;
+        }
+        throw new Error(data.message || data.error || 'Xuất Excel thất bại');
+      }
+
+      const driveWarningRaw = resp.headers.get('X-Drive-Warning');
+      const driveWarning = driveWarningRaw ? decodeURIComponent(driveWarningRaw) : '';
       const blob = await resp.blob();
       const fileName = `${baoGia.so_bao_gia}.xlsx`;
       const url = URL.createObjectURL(blob);
@@ -204,15 +214,9 @@ export default function BaoGiaDetail() {
       a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
-
-      const link = resp.headers.get('X-Drive-Link');
-      if (link) {
-        setDriveLink(link);
-        addToast('success', 'Đã tải file Excel (.xlsx) và lưu bản sao lên Google Drive');
-      } else {
-        setDriveLink(null);
-        addToast('success', 'Xuất file Excel thành công');
-      }
+      setDriveLink(null);
+      addToast('success', 'Xuất file Excel thành công');
+      if (driveWarning) addToast('error', driveWarning);
     } catch (err: any) {
       console.error('Loi xuat excel:', err);
       addToast('error', err.message || 'Không thể xuất file Excel');
