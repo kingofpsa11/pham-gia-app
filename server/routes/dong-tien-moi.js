@@ -70,6 +70,48 @@ function nhaCungCapIdVal(body) {
   return n > 0 ? n : null;
 }
 
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj || {}, key);
+}
+
+function nullableStringVal(value) {
+  return value == null ? null : (String(value).trim() || null);
+}
+
+function nullableNumberVal(value) {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function mergeDongTienUpdate(existing = {}, body = {}) {
+  const pick = (key) => (hasOwn(body, key) ? body[key] : existing[key]);
+  return {
+    ngay_giao_dich: parseNgayGiaoDich(pick('ngay_giao_dich')),
+    loai_giao_dich: pick('loai_giao_dich'),
+    chieu_tien: nullableStringVal(pick('chieu_tien')),
+    tai_khoan_tien_id: pick('tai_khoan_tien_id'),
+    tai_khoan_nhan_id: nullableNumberVal(pick('tai_khoan_nhan_id')),
+    so_tien: Number(pick('so_tien')) || 0,
+    doi_tuong_id: nullableNumberVal(pick('doi_tuong_id')),
+    khach_hang_id: nullableNumberVal(pick('khach_hang_id')),
+    nha_cung_cap_id: nullableNumberVal(pick('nha_cung_cap_id')),
+    don_vi_san_xuat: donViSanXuatVal({ don_vi_san_xuat: pick('don_vi_san_xuat') }),
+    hop_dong_id: nullableNumberVal(pick('hop_dong_id')),
+    hop_dong_mua_id: nullableNumberVal(pick('hop_dong_mua_id')),
+    hang_muc_thu_chi_id: nullableNumberVal(pick('hang_muc_thu_chi_id')),
+    mo_ta_giao_dich: nullableStringVal(pick('mo_ta_giao_dich')),
+    so_tai_khoan_doi_ung: nullableStringVal(pick('so_tai_khoan_doi_ung')),
+    ten_tai_khoan_doi_ung: nullableStringVal(pick('ten_tai_khoan_doi_ung')),
+    so_du_sau_giao_dich: hasOwn(body, 'so_du_sau_giao_dich')
+      ? (body.so_du_sau_giao_dich ?? null)
+      : (existing.so_du_sau_giao_dich ?? null),
+    ma_giao_dich_ngan_hang: nullableStringVal(pick('ma_giao_dich_ngan_hang')),
+    ghi_chu: nullableStringVal(pick('ghi_chu')),
+    trang_thai: nullableStringVal(pick('trang_thai')) || 'hoan_thanh',
+  };
+}
+
 router.get('/dong-tien-moi/hang-muc-hay-dung', async (req, res) => {
   try {
     const rows = await query(
@@ -350,9 +392,10 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
         if (tpErr) throw new Error(tpErr);
 
         if (item.id) {
-          const exists = await queryOne('SELECT id, hop_dong_id FROM dong_tien_moi WHERE id = ?', [item.id]);
+          const exists = await queryOne('SELECT * FROM dong_tien_moi WHERE id = ?', [item.id]);
           if (!exists) throw new Error(`Không tìm thấy ID ${item.id}`);
-          hopDongIds.push(exists.hop_dong_id, item.hop_dong_id);
+          const merged = mergeDongTienUpdate(exists, item);
+          hopDongIds.push(exists.hop_dong_id, merged.hop_dong_id);
 
           await query(
             `UPDATE dong_tien_moi SET
@@ -362,25 +405,25 @@ router.post('/dong-tien-moi/bulk-update', async (req, res) => {
               so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=?
              WHERE id=?`,
             [
-              ngayGD,
-              item.loai_giao_dich,
-              item.chieu_tien || null,
-              item.tai_khoan_tien_id,
-              item.tai_khoan_nhan_id || null,
-              soTien,
-              item.hang_muc_thu_chi_id || null,
-              item.mo_ta_giao_dich || null,
-              item.khach_hang_id || null,
-              nhaCungCapIdVal(item),
-              donViSanXuatVal(item),
-              item.hop_dong_id || null,
-              item.hop_dong_mua_id || null,
-              item.so_tai_khoan_doi_ung || null,
-              item.ten_tai_khoan_doi_ung || null,
-              item.so_du_sau_giao_dich ?? null,
-              item.ma_giao_dich_ngan_hang || null,
-              item.ghi_chu || null,
-              item.trang_thai || 'hoan_thanh',
+              merged.ngay_giao_dich,
+              merged.loai_giao_dich,
+              merged.chieu_tien,
+              merged.tai_khoan_tien_id,
+              merged.tai_khoan_nhan_id,
+              merged.so_tien,
+              merged.hang_muc_thu_chi_id,
+              merged.mo_ta_giao_dich,
+              merged.khach_hang_id,
+              merged.nha_cung_cap_id,
+              merged.don_vi_san_xuat,
+              merged.hop_dong_id,
+              merged.hop_dong_mua_id,
+              merged.so_tai_khoan_doi_ung,
+              merged.ten_tai_khoan_doi_ung,
+              merged.so_du_sau_giao_dich,
+              merged.ma_giao_dich_ngan_hang,
+              merged.ghi_chu,
+              merged.trang_thai,
               item.id,
             ]
           );
@@ -435,37 +478,38 @@ router.put('/dong-tien-moi/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
-    const tpErr = await assertTpBankFields(body);
+    const prev = await queryOne('SELECT * FROM dong_tien_moi WHERE id = ?', [id]);
+    if (!prev) return res.status(404).json({ error: 'Not found' });
+    const merged = mergeDongTienUpdate(prev, body);
+    const tpErr = await assertTpBankFields(merged);
     if (tpErr) return res.status(400).json({ error: tpErr });
-    const prev = await queryOne('SELECT hop_dong_id FROM dong_tien_moi WHERE id = ?', [id]);
-    const ngayGD = parseNgayGiaoDich(body.ngay_giao_dich);
     await query(
       `UPDATE dong_tien_moi SET ngay_giao_dich=?, loai_giao_dich=?, chieu_tien=?, tai_khoan_tien_id=?, tai_khoan_nhan_id=?, so_tien=?, doi_tuong_id=?, khach_hang_id=?, nha_cung_cap_id=?, don_vi_san_xuat=?, hop_dong_id=?, hop_dong_mua_id=?, hang_muc_thu_chi_id=?, mo_ta_giao_dich=?, so_tai_khoan_doi_ung=?, ten_tai_khoan_doi_ung=?, so_du_sau_giao_dich=?, ma_giao_dich_ngan_hang=?, ghi_chu=?, trang_thai=? WHERE id=?`,
       [
-        ngayGD,
-        body.loai_giao_dich,
-        body.chieu_tien || null,
-        body.tai_khoan_tien_id,
-        body.tai_khoan_nhan_id || null,
-        Number(body.so_tien) || 0,
-        body.doi_tuong_id || null,
-        body.khach_hang_id || null,
-        nhaCungCapIdVal(body),
-        donViSanXuatVal(body),
-        body.hop_dong_id || null,
-        body.hop_dong_mua_id || null,
-        body.hang_muc_thu_chi_id || null,
-        body.mo_ta_giao_dich || null,
-        body.so_tai_khoan_doi_ung || null,
-        body.ten_tai_khoan_doi_ung || null,
-        body.so_du_sau_giao_dich ?? null,
-        body.ma_giao_dich_ngan_hang ?? null,
-        body.ghi_chu || null,
-        body.trang_thai || 'hoan_thanh',
+        merged.ngay_giao_dich,
+        merged.loai_giao_dich,
+        merged.chieu_tien,
+        merged.tai_khoan_tien_id,
+        merged.tai_khoan_nhan_id,
+        merged.so_tien,
+        merged.doi_tuong_id,
+        merged.khach_hang_id,
+        merged.nha_cung_cap_id,
+        merged.don_vi_san_xuat,
+        merged.hop_dong_id,
+        merged.hop_dong_mua_id,
+        merged.hang_muc_thu_chi_id,
+        merged.mo_ta_giao_dich,
+        merged.so_tai_khoan_doi_ung,
+        merged.ten_tai_khoan_doi_ung,
+        merged.so_du_sau_giao_dich,
+        merged.ma_giao_dich_ngan_hang,
+        merged.ghi_chu,
+        merged.trang_thai,
         id,
       ]
     );
-    await syncHopDongIds([prev?.hop_dong_id, body.hop_dong_id]);
+    await syncHopDongIds([prev?.hop_dong_id, merged.hop_dong_id]);
     const updated = await queryOne('SELECT * FROM dong_tien_moi WHERE id = ?', [id]);
     return res.json({ data: updated });
   } catch (err) {

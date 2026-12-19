@@ -29,6 +29,23 @@ function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
 }
 
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj || {}, key);
+}
+
+export function mergePhieuGiaoHangUpdate(existing = {}, body = {}, { khachHangId, giaTriGhiNo } = {}) {
+  const pick = (key) => (hasOwn(body, key) ? body[key] : existing[key]);
+  return {
+    so_phieu: pick('so_phieu'),
+    ngay_giao: pick('ngay_giao'),
+    khach_hang_id: khachHangId ?? pick('khach_hang_id') ?? null,
+    hop_dong_id: pick('hop_dong_id') ?? null,
+    gia_tri_ghi_no: giaTriGhiNo ?? pick('gia_tri_ghi_no') ?? 0,
+    noi_dung: hasOwn(body, 'noi_dung') ? (body.noi_dung || '') : (existing.noi_dung || ''),
+    nguoi_tao: hasOwn(body, 'nguoi_tao') ? (body.nguoi_tao || '') : (existing.nguoi_tao || ''),
+  };
+}
+
 const PGH_JOIN_SELECT = `
   SELECT pgh.*, kh.ten_cong_ty,
          hd.so_hop_dong, hd.ten_du_an, hd.khach_hang_id AS hd_khach_hang_id
@@ -269,27 +286,32 @@ router.put('/phieu-giao-hang/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
-    const prev = await queryOne('SELECT hop_dong_id FROM phieu_giao_hang WHERE id = ?', [id]);
-    if (!body.hop_dong_id) {
+    const prev = await queryOne('SELECT * FROM phieu_giao_hang WHERE id = ?', [id]);
+    if (!prev) return res.status(404).json({ error: 'Not found' });
+    const requestedHopDongId = hasOwn(body, 'hop_dong_id') ? body.hop_dong_id : prev.hop_dong_id;
+    if (!requestedHopDongId) {
       return res.status(400).json({ error: 'Phiếu giao hàng phải liên kết với hợp đồng' });
     }
-    const khachHangId = body.khach_hang_id || await khachHangIdFromHopDong(body.hop_dong_id);
-    const giaTriGhiNo = body.chi_tiet?.length
-      ? await calcGiaTriGhiNoFromChiTiet(body.chi_tiet, body.hop_dong_id)
-      : 0;
+    const khachHangId = hasOwn(body, 'khach_hang_id')
+      ? (body.khach_hang_id || await khachHangIdFromHopDong(requestedHopDongId))
+      : (prev.khach_hang_id || await khachHangIdFromHopDong(requestedHopDongId));
+    const giaTriGhiNo = hasOwn(body, 'chi_tiet')
+      ? (body.chi_tiet?.length ? await calcGiaTriGhiNoFromChiTiet(body.chi_tiet, requestedHopDongId) : 0)
+      : (hasOwn(body, 'gia_tri_ghi_no') ? body.gia_tri_ghi_no : prev.gia_tri_ghi_no);
+    const merged = mergePhieuGiaoHangUpdate(prev, body, { khachHangId, giaTriGhiNo });
 
     await query(
       `UPDATE phieu_giao_hang
        SET so_phieu=?, ngay_giao=?, khach_hang_id=?, hop_dong_id=?, gia_tri_ghi_no=?, noi_dung=?, nguoi_tao=?
        WHERE id=?`,
       [
-        body.so_phieu,
-        body.ngay_giao,
-        khachHangId,
-        body.hop_dong_id || null,
-        giaTriGhiNo,
-        body.noi_dung || '',
-        body.nguoi_tao || '',
+        merged.so_phieu,
+        merged.ngay_giao,
+        merged.khach_hang_id,
+        merged.hop_dong_id,
+        merged.gia_tri_ghi_no,
+        merged.noi_dung,
+        merged.nguoi_tao,
         id,
       ]
     );
@@ -319,8 +341,8 @@ router.put('/phieu-giao-hang/:id', async (req, res) => {
       await applyXuatKhoForPgh(Number(id), savedCt, { allowNegative: true });
     }
 
-    await syncHopDongTrangThaiGiaoHang(body.hop_dong_id);
-    if (prev?.hop_dong_id && Number(prev.hop_dong_id) !== Number(body.hop_dong_id)) {
+    await syncHopDongTrangThaiGiaoHang(merged.hop_dong_id);
+    if (prev?.hop_dong_id && Number(prev.hop_dong_id) !== Number(merged.hop_dong_id)) {
       await syncHopDongTrangThaiGiaoHang(prev.hop_dong_id);
     }
     const updated = await queryOne('SELECT * FROM phieu_giao_hang WHERE id = ?', [id]);
