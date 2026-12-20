@@ -969,6 +969,44 @@ export async function ensureSchema() {
     }
   }
 
+  // Khách hàng: nhiều email, giữ nguyên cột email cũ làm email chính
+  {
+    const patchKey = 'khach_hang_email_v1';
+    const patched = await queryOne(
+      `SELECT patch_key FROM app_schema_patches WHERE patch_key = ?`,
+      [patchKey],
+    );
+    if (!patched) {
+      const khTable = await queryOne(
+        `SELECT TABLE_NAME AS name FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND TABLE_NAME = 'khach_hang'`,
+      );
+      if (khTable) {
+        await query(
+          `CREATE TABLE IF NOT EXISTS khach_hang_email (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            khach_hang_id INT NOT NULL,
+            email VARCHAR(255) NOT NULL,
+            thu_tu INT NOT NULL DEFAULT 0,
+            KEY idx_khe_kh (khach_hang_id)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+        );
+        await query(
+          `INSERT INTO khach_hang_email (khach_hang_id, email, thu_tu)
+           SELECT kh.id, TRIM(kh.email), 0
+           FROM khach_hang kh
+           WHERE kh.email IS NOT NULL
+             AND TRIM(kh.email) <> ''
+             AND NOT EXISTS (
+               SELECT 1 FROM khach_hang_email e WHERE e.khach_hang_id = kh.id
+             )`,
+        );
+        console.log('Schema: created khach_hang_email and copied existing customer emails');
+      }
+      await query(`INSERT INTO app_schema_patches (patch_key) VALUES (?)`, [patchKey]);
+    }
+  }
+
   const { syncAllHopDongTrangThaiGiaoHang } = await import('./hopDongTrangThai.js');
   await syncAllHopDongTrangThaiGiaoHang();
 }
