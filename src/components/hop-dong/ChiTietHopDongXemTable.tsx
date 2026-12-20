@@ -77,22 +77,22 @@ export default function ChiTietHopDongXemTable({
         })}
       </div>
       <div className="hidden md:block overflow-x-hidden">
-        <table className="chi-tiet-compact chi-tiet-spaced !text-[12px] [&_th]:!text-[11px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[12px] [&_td]:!px-0.5">
+        <table className="chi-tiet-compact chi-tiet-spaced !text-[13px] [&_th]:!text-[13px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[13px] [&_td]:!px-0.5">
           <colgroup>
-            <col className="w-[6.6%]" />
-            <col className="w-[12.4%]" />
-            <col className="w-[12.4%]" />
-            <col className="w-[4.4%]" />
-            <col className="w-[4.6%]" />
-            <col className="w-[7.8%]" />
-            <col className="w-[7.8%]" />
-            <col className="w-[6.8%]" />
-            <col className="w-[7.8%]" />
+            <col className="w-[6.2%]" />
+            <col className="w-[14.1%]" />
+            <col className="w-[14.1%]" />
             <col className="w-[4.2%]" />
+            <col className="w-[4.6%]" />
+            <col className="w-[7.2%]" />
+            <col className="w-[7.2%]" />
+            <col className="w-[6.2%]" />
+            <col className="w-[7.2%]" />
+            <col className="w-[4.4%]" />
             <col className="w-[4.8%]" />
-            <col className="w-[7.8%]" />
-            <col className="w-[9%]" />
-            <col className="w-[3.6%]" />
+            <col className="w-[7.2%]" />
+            <col className="w-[8.8%]" />
+            <col className="w-[3.8%]" />
           </colgroup>
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200">
@@ -138,7 +138,7 @@ export default function ChiTietHopDongXemTable({
                   <td className="chi-tiet-name font-medium text-gray-900">
                     <div>{ct.ten_san_pham || '—'}</div>
                     {ct.ghi_chu_dong ? (
-                      <div className="text-[11px] font-semibold text-primary-700 mt-0.5">{ct.ghi_chu_dong}</div>
+                      <div className="text-[12px] font-semibold text-primary-700 mt-0.5 leading-snug">{ct.ghi_chu_dong}</div>
                     ) : null}
                   </td>
                   <td className="text-center text-gray-500">{ct.don_vi}</td>
