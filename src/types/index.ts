@@ -5,6 +5,7 @@ export interface KhachHang {
   dia_chi?: string;
   dien_thoai?: string;
   email?: string;
+  emails?: string[];
   tai_khoan_ngan_hang?: string;
   nguoi_dai_dien?: string;
   chuc_vu?: string;

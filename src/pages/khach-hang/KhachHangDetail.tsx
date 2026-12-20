@@ -21,6 +21,8 @@ import {
   CreditCard,
   User,
 } from 'lucide-react';
+import KhachHangEmailFields from '../../components/khach-hang/KhachHangEmailFields';
+import { cleanedEmails, emailsForForm, emailsFromKhachHang } from '../../lib/khachHangEmails';
 import type {
   KhachHang,
   BaoGia,
@@ -35,7 +37,7 @@ interface FormValues {
   ma_so_thue: string;
   dia_chi: string;
   dien_thoai: string;
-  email: string;
+  emails: string[];
   tai_khoan_ngan_hang: string;
   nguoi_dai_dien: string;
   chuc_vu: string;
@@ -46,7 +48,7 @@ const emptyForm: FormValues = {
   ma_so_thue: '',
   dia_chi: '',
   dien_thoai: '',
-  email: '',
+  emails: [''],
   tai_khoan_ngan_hang: '',
   nguoi_dai_dien: '',
   chuc_vu: '',
@@ -184,7 +186,7 @@ export default function KhachHangDetail() {
       ma_so_thue: khachHang.ma_so_thue || '',
       dia_chi: khachHang.dia_chi || '',
       dien_thoai: khachHang.dien_thoai || '',
-      email: khachHang.email || '',
+      emails: emailsForForm(khachHang),
       tai_khoan_ngan_hang: khachHang.tai_khoan_ngan_hang || '',
       nguoi_dai_dien: khachHang.nguoi_dai_dien || '',
       chuc_vu: khachHang.chuc_vu || '',
@@ -223,7 +225,8 @@ export default function KhachHangDetail() {
         ma_so_thue: maSoThue || null,
         dia_chi: form.dia_chi.trim() || null,
         dien_thoai: form.dien_thoai.trim() || null,
-        email: form.email.trim() || null,
+        email: cleanedEmails(form.emails)[0] || null,
+        emails: cleanedEmails(form.emails),
         tai_khoan_ngan_hang: form.tai_khoan_ngan_hang.trim() || null,
         nguoi_dai_dien: form.nguoi_dai_dien.trim() || null,
         chuc_vu: form.chuc_vu.trim() || null,
@@ -340,14 +343,18 @@ export default function KhachHangDetail() {
               </div>
             )}
 
-            {khachHang.email && (
+            {emailsFromKhachHang(khachHang).length > 0 && (
               <div className="flex items-start gap-3">
                 <div className="flex-shrink-0 w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center">
                   <Mail className="w-4 h-4 text-red-600" />
                 </div>
                 <div>
                   <p className="text-xs font-medium text-gray-500">Email</p>
-                  <p className="text-sm font-semibold text-gray-900">{khachHang.email}</p>
+                  <div className="space-y-0.5">
+                    {emailsFromKhachHang(khachHang).map((email) => (
+                      <p key={email} className="text-sm font-semibold text-gray-900">{email}</p>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -740,29 +747,21 @@ export default function KhachHangDetail() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Điện thoại</label>
-              <input
-                type="text"
-                value={form.dien_thoai}
-                onChange={(e) => setForm((f) => ({ ...f, dien_thoai: e.target.value }))}
-                className="input-field w-full"
-                placeholder="Nhập số điện thoại"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                className="input-field w-full"
-                placeholder="Nhập email"
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Điện thoại</label>
+            <input
+              type="text"
+              value={form.dien_thoai}
+              onChange={(e) => setForm((f) => ({ ...f, dien_thoai: e.target.value }))}
+              className="input-field w-full"
+              placeholder="Nhập số điện thoại"
+            />
           </div>
+
+          <KhachHangEmailFields
+            emails={form.emails}
+            onChange={(emails) => setForm((f) => ({ ...f, emails }))}
+          />
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Tài khoản ngân hàng</label>

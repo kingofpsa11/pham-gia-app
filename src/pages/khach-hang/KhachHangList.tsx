@@ -9,6 +9,8 @@ import Pagination from '../../components/ui/Pagination';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
 import { Plus, Pencil, Trash2, Users } from 'lucide-react';
+import KhachHangEmailFields from '../../components/khach-hang/KhachHangEmailFields';
+import { cleanedEmails, emailsForForm } from '../../lib/khachHangEmails';
 import type { KhachHang } from '../../types';
 
 const PAGE_SIZE = 10;
@@ -18,7 +20,7 @@ interface FormValues {
   ma_so_thue: string;
   dia_chi: string;
   dien_thoai: string;
-  email: string;
+  emails: string[];
   tai_khoan_ngan_hang: string;
   nguoi_dai_dien: string;
   chuc_vu: string;
@@ -29,7 +31,7 @@ const emptyForm: FormValues = {
   ma_so_thue: '',
   dia_chi: '',
   dien_thoai: '',
-  email: '',
+  emails: [''],
   tai_khoan_ngan_hang: '',
   nguoi_dai_dien: '',
   chuc_vu: '',
@@ -87,17 +89,24 @@ export default function KhachHangList() {
     setModalOpen(true);
   }
 
-  function openEditModal(kh: KhachHang) {
+  async function openEditModal(kh: KhachHang) {
     setEditingId(kh.id);
+    let source = kh;
+    try {
+      const result = await khachHangApi.get(kh.id);
+      if (result.data) source = result.data as KhachHang;
+    } catch (err) {
+      console.error('Lỗi tải email khách hàng:', err);
+    }
     setForm({
-      ten_cong_ty: kh.ten_cong_ty || '',
-      ma_so_thue: kh.ma_so_thue || '',
-      dia_chi: kh.dia_chi || '',
-      dien_thoai: kh.dien_thoai || '',
-      email: kh.email || '',
-      tai_khoan_ngan_hang: kh.tai_khoan_ngan_hang || '',
-      nguoi_dai_dien: kh.nguoi_dai_dien || '',
-      chuc_vu: kh.chuc_vu || '',
+      ten_cong_ty: source.ten_cong_ty || '',
+      ma_so_thue: source.ma_so_thue || '',
+      dia_chi: source.dia_chi || '',
+      dien_thoai: source.dien_thoai || '',
+      emails: emailsForForm(source),
+      tai_khoan_ngan_hang: source.tai_khoan_ngan_hang || '',
+      nguoi_dai_dien: source.nguoi_dai_dien || '',
+      chuc_vu: source.chuc_vu || '',
     });
     setModalOpen(true);
   }
@@ -128,12 +137,14 @@ export default function KhachHangList() {
         }
       }
 
+      const emails = cleanedEmails(form.emails);
       const payload = {
         ten_cong_ty: form.ten_cong_ty.trim(),
         ma_so_thue: maSoThue || null,
         dia_chi: form.dia_chi.trim() || null,
         dien_thoai: form.dien_thoai.trim() || null,
-        email: form.email.trim() || null,
+        email: emails[0] || null,
+        emails,
         tai_khoan_ngan_hang: form.tai_khoan_ngan_hang.trim() || null,
         nguoi_dai_dien: form.nguoi_dai_dien.trim() || null,
         chuc_vu: form.chuc_vu.trim() || null,
@@ -327,29 +338,21 @@ export default function KhachHangList() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Điện thoại</label>
-              <input
-                type="text"
-                value={form.dien_thoai}
-                onChange={(e) => setForm((f) => ({ ...f, dien_thoai: e.target.value }))}
-                className="input-field w-full"
-                placeholder="Nhập số điện thoại"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                className="input-field w-full"
-                placeholder="Nhập email"
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Điện thoại</label>
+            <input
+              type="text"
+              value={form.dien_thoai}
+              onChange={(e) => setForm((f) => ({ ...f, dien_thoai: e.target.value }))}
+              className="input-field w-full"
+              placeholder="Nhập số điện thoại"
+            />
           </div>
+
+          <KhachHangEmailFields
+            emails={form.emails}
+            onChange={(emails) => setForm((f) => ({ ...f, emails }))}
+          />
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Tài khoản ngân hàng</label>
