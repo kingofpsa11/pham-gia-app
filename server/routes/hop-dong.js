@@ -104,6 +104,73 @@ function nhaCungCapId(ct) {
   return n > 0 ? n : null;
 }
 
+const GIAO_HANG_EPS = 0.0001;
+
+/**
+ * Gắn số tiền khách đã trả và tình trạng giao hàng cho danh sách HĐ bán.
+ * Tiền: tổng thu trên dong_tien_moi gắn hop_dong_id (thu, hoặc CK nội bộ chiều thu).
+ * Giao: so số lượng đã giao trên phiếu giao với số lượng từng dòng HĐ.
+ */
+async function attachHopDongListThanhToanVaGiaoHang(rows, ids, placeholders) {
+  const paidRows = await query(
+    `SELECT hop_dong_id, COALESCE(SUM(so_tien), 0) AS da_thanh_toan
+     FROM dong_tien_moi
+     WHERE hop_dong_id IN (${placeholders})
+       AND (
+         loai_giao_dich = 'thu'
+         OR (loai_giao_dich = 'chuyen_khoan_noi_bo' AND chieu_tien = 'thu')
+       )
+     GROUP BY hop_dong_id`,
+    ids,
+  );
+  const paidByHd = new Map();
+  for (const r of paidRows || []) {
+    paidByHd.set(Number(r.hop_dong_id), Number(r.da_thanh_toan) || 0);
+  }
+
+  const giaoRows = await query(
+    `SELECT hdct.hop_dong_id, hdct.id, hdct.so_luong,
+            COALESCE(SUM(pghct.so_luong_giao), 0) AS da_giao
+     FROM hop_dong_chi_tiet hdct
+     LEFT JOIN phieu_giao_hang_chi_tiet pghct ON pghct.hop_dong_chi_tiet_id = hdct.id
+     WHERE hdct.hop_dong_id IN (${placeholders})
+     GROUP BY hdct.hop_dong_id, hdct.id, hdct.so_luong`,
+    ids,
+  );
+  const linesByHd = new Map();
+  for (const line of giaoRows || []) {
+    const hdId = Number(line.hop_dong_id);
+    const list = linesByHd.get(hdId) || [];
+    list.push(line);
+    linesByHd.set(hdId, list);
+  }
+
+  for (const row of rows) {
+    const hdId = Number(row.id);
+    row.da_thanh_toan = paidByHd.get(hdId) || 0;
+    row.tinh_trang_giao_hang = tinhTrangGiaoHangTuDong(linesByHd.get(hdId) || []);
+  }
+}
+
+function tinhTrangGiaoHangTuDong(lines) {
+  if (!lines.length) return '';
+  let tongGiao = 0;
+  let conThieu = false;
+  let coDongCanGiao = false;
+  for (const line of lines) {
+    const soLuong = Number(line.so_luong) || 0;
+    const daGiao = Number(line.da_giao) || 0;
+    tongGiao += daGiao;
+    if (soLuong > GIAO_HANG_EPS) {
+      coDongCanGiao = true;
+      if (daGiao + GIAO_HANG_EPS < soLuong) conThieu = true;
+    }
+  }
+  if (tongGiao <= GIAO_HANG_EPS) return '';
+  if (!coDongCanGiao || !conThieu) return 'Giao hết';
+  return 'Giao 1 phần';
+}
+
 async function replaceThanhPhan(hdctId, items) {
   await query('DELETE FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?', [hdctId]);
   for (const tp of items || []) {
@@ -203,6 +270,35 @@ router.get('/hop-dong', async (req, res) => {
       FROM hop_dong_chi_tiet hdct
       WHERE hdct.hop_dong_id = hd.id
     )`;
+    const daThanhToanExpr = `(
+      SELECT COALESCE(SUM(dt.so_tien), 0)
+      FROM dong_tien_moi dt
+      WHERE dt.hop_dong_id = hd.id
+        AND (
+          dt.loai_giao_dich = 'thu'
+          OR (dt.loai_giao_dich = 'chuyen_khoan_noi_bo' AND dt.chieu_tien = 'thu')
+        )
+    )`;
+    const tinhTrangGiaoHangExpr = `(
+      SELECT CASE
+        WHEN COALESCE(SUM(COALESCE(giao.da_giao, 0)), 0) <= 0.0001 THEN 0
+        WHEN SUM(
+          CASE
+            WHEN COALESCE(hdct.so_luong, 0) > 0.0001
+             AND COALESCE(giao.da_giao, 0) + 0.0001 < COALESCE(hdct.so_luong, 0)
+            THEN 1 ELSE 0
+          END
+        ) = 0 THEN 2
+        ELSE 1
+      END
+      FROM hop_dong_chi_tiet hdct
+      LEFT JOIN (
+        SELECT hop_dong_chi_tiet_id, COALESCE(SUM(so_luong_giao), 0) AS da_giao
+        FROM phieu_giao_hang_chi_tiet
+        GROUP BY hop_dong_chi_tiet_id
+      ) giao ON giao.hop_dong_chi_tiet_id = hdct.id
+      WHERE hdct.hop_dong_id = hd.id
+    )`;
     const sortMap = {
       so_hop_dong: 'hd.so_hop_dong',
       ngay_hop_dong: 'UNIX_TIMESTAMP(hd.ngay_hop_dong)',
@@ -211,6 +307,8 @@ router.get('/hop-dong', async (req, res) => {
       trang_thai: trangThaiOrder,
       tong_gia_tri: tongGiaTriExpr,
       phi_van_chuyen: 'hd.phi_van_chuyen',
+      da_thanh_toan: daThanhToanExpr,
+      tinh_trang_giao_hang: tinhTrangGiaoHangExpr,
     };
     const sortBy = sortByRaw in sortMap ? sortByRaw : 'ngay_hop_dong';
     const sortExpr = sortMap[sortBy];
@@ -278,6 +376,8 @@ router.get('/hop-dong', async (req, res) => {
           row.phi_van_chuyen
         );
       }
+
+      await attachHopDongListThanhToanVaGiaoHang(rows, ids, placeholders);
     }
 
     return res.json({
