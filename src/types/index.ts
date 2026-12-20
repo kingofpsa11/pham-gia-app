@@ -130,6 +130,7 @@ export interface PhuLucHopDongChiTiet {
   /** Sản phẩm trong danh mục, nếu dòng được chọn từ danh mục */
   vat_tu_id?: number | null;
   ma_vat_tu?: string | null;
+  ten_theo_vat_tu?: string | null;
   don_vi: string;
   so_luong_cu: number;
   so_luong_thay_doi: number;

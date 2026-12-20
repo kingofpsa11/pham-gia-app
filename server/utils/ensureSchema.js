@@ -1007,6 +1007,45 @@ export async function ensureSchema() {
     }
   }
 
+  const plctVatTuPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'phu_luc_chi_tiet_vat_tu_v1'`,
+  );
+  if (!plctVatTuPatch) {
+    const tableExists = await queryOne(
+      `SELECT TABLE_NAME AS name FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND TABLE_NAME = 'phu_luc_hop_dong_chi_tiet'`,
+    );
+    if (tableExists) {
+      const vatTuCol = await queryOne(
+        `SELECT COLUMN_NAME AS name FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'phu_luc_hop_dong_chi_tiet'
+           AND COLUMN_NAME = 'vat_tu_id'`,
+      );
+      if (!vatTuCol) {
+        await query(
+          `ALTER TABLE phu_luc_hop_dong_chi_tiet
+           ADD COLUMN vat_tu_id INT NULL DEFAULT NULL AFTER ten_san_pham`,
+        );
+        console.log('Schema: added phu_luc_hop_dong_chi_tiet.vat_tu_id');
+      }
+      const tenVtCol = await queryOne(
+        `SELECT COLUMN_NAME AS name FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'phu_luc_hop_dong_chi_tiet'
+           AND COLUMN_NAME = 'ten_theo_vat_tu'`,
+      );
+      if (!tenVtCol) {
+        await query(
+          `ALTER TABLE phu_luc_hop_dong_chi_tiet
+           ADD COLUMN ten_theo_vat_tu VARCHAR(500) NULL DEFAULT NULL AFTER vat_tu_id`,
+        );
+        console.log('Schema: added phu_luc_hop_dong_chi_tiet.ten_theo_vat_tu');
+      }
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('phu_luc_chi_tiet_vat_tu_v1')`);
+  }
+
   const { syncAllHopDongTrangThaiGiaoHang } = await import('./hopDongTrangThai.js');
   await syncAllHopDongTrangThaiGiaoHang();
 }
