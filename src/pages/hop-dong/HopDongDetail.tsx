@@ -10,7 +10,6 @@ import {
   formatDate,
   formatDateTime,
   formatNumber,
-  formatPercent,
   cheDoVanChuyenLabel,
   calcLoiNhuanGop,
   applyVanChuyenToChiTiet,
@@ -23,6 +22,12 @@ import {
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
 import LoiNhuanGopSummary from '../../components/shared/LoiNhuanGopSummary';
+import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemTable';
+import {
+  chiTietHopDongGoc,
+  chiTietPhuLucDeXem,
+  type PhuLucKemChiTiet,
+} from '../../lib/hopDongPhuLucChiTiet';
 import HopDongForm from './HopDongForm';
 import PhieuGiaoHangForm from '../phieu-giao-hang/PhieuGiaoHangForm';
 import {
@@ -50,7 +55,6 @@ import type {
   KhachHang,
   PhieuGiaoHang,
   DongTienMoi,
-  PhuLucHopDong,
 } from '../../types';
 
 async function handleWordExportResponse(resp: Response, fallbackFileName: string) {
@@ -143,7 +147,7 @@ export default function HopDongDetail() {
   const [chiTiet, setChiTiet] = useState<HopDongChiTiet[]>([]);
   const [phieuGiaoList, setPhieuGiaoList] = useState<PhieuGiaoHang[]>([]);
   const [dongTienList, setDongTienList] = useState<DongTienMoi[]>([]);
-  const [phuLucList, setPhuLucList] = useState<PhuLucHopDong[]>([]);
+  const [phuLucList, setPhuLucList] = useState<PhuLucKemChiTiet[]>([]);
   const [congNo, setCongNo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
@@ -257,7 +261,7 @@ export default function HopDongDetail() {
 
       let pghRows: PhieuGiaoHang[] = [];
       let dtRows: DongTienMoi[] = [];
-      let plRows: PhuLucHopDong[] = [];
+      let plRows: PhuLucKemChiTiet[] = [];
 
       try {
         const pghRes = await phieuGiaoHangApi.byHopDong(hdId);
@@ -275,7 +279,7 @@ export default function HopDongDetail() {
 
       try {
         const plRes = await phuLucHopDongApi.listByHopDong(hdId);
-        plRows = (plRes.data as PhuLucHopDong[]) || [];
+        plRows = (plRes.data as PhuLucKemChiTiet[]) || [];
       } catch (e) {
         console.error('Loi tai phu luc:', e);
       }
@@ -496,6 +500,8 @@ export default function HopDongDetail() {
     cheDoVC,
     phiVC
   );
+  const chiTietGoc = chiTietHopDongGoc(chiTiet, phuLucList);
+  const chiTietPhuLuc = chiTietPhuLucDeXem(phuLucList);
   const profitRows = withVCChiTiet.map((ct) => ({
     so_luong: ct.so_luong,
     gia_ban_thuc_te: giaBanThuanChoLoiNhuan(ct, cheDoVC),
@@ -885,142 +891,26 @@ export default function HopDongDetail() {
           </button>
         </div>
         <div className="card-body p-0">
-          {chiTiet.length === 0 ? (
-            <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">Chưa có sản phẩm nào</p>
-          ) : (
-            <>
-              <div className="md:hidden divide-y divide-gray-100">
-                {withVCChiTiet.map((ct, idx) => {
-                  const sl = Number(ct.so_luong || 0);
-                  const giaHD = Number(ct.gia_hop_dong || 0);
-                  const thanhTien = sl * giaHD;
-                  const giaBan = giaBanThuanChoLoiNhuan(ct, cheDoVC);
-                  const giaVon = Number(ct.don_gia_von || 0);
-                  const laiThucTe = sl * (giaBan - giaVon);
-                  return (
-                    <div key={ct.id || idx} className="px-3 py-2.5 space-y-1.5">
-                      <p className="text-sm font-semibold text-gray-900 break-words leading-snug">
-                        {idx + 1}. {ct.ten_san_pham}
-                      </p>
-                      <div className="space-y-1 text-xs">
-                        <div className="flex justify-between gap-2">
-                          <span className="text-gray-500 shrink-0">SL / ĐV</span>
-                          <span className="font-medium text-gray-800 text-right">
-                            {formatNumber(ct.so_luong)} {ct.don_vi}
-                          </span>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-gray-500 shrink-0">Giá HĐ</span>
-                          <span className="font-medium text-blue-700 text-right">{formatVND(giaHD)}</span>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-gray-500 shrink-0">Thành tiền</span>
-                          <span className="font-semibold text-gray-900 text-right">{formatVND(thanhTien)}</span>
-                        </div>
-                        <div className="flex justify-between gap-2">
-                          <span className="text-gray-500 shrink-0">Lãi thực tế</span>
-                          <span className={`font-semibold text-right ${laiThucTe >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                            {formatVND(laiThucTe)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="hidden md:block overflow-x-hidden">
-                <table className="chi-tiet-compact chi-tiet-spaced !text-[12px] [&_th]:!text-[11px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[12px] [&_td]:!px-0.5">
-                  <colgroup>
-                    <col className="w-[6.6%]" />
-                    <col className="w-[12.4%]" />
-                    <col className="w-[12.4%]" />
-                    <col className="w-[4.4%]" />
-                    <col className="w-[4.6%]" />
-                    <col className="w-[7.8%]" />
-                    <col className="w-[7.8%]" />
-                    <col className="w-[6.8%]" />
-                    <col className="w-[7.8%]" />
-                    <col className="w-[4.2%]" />
-                    <col className="w-[4.8%]" />
-                    <col className="w-[7.8%]" />
-                    <col className="w-[9%]" />
-                    <col className="w-[3.6%]" />
-                  </colgroup>
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-200">
-                      <th className="text-left text-gray-600">Mã VT</th>
-                      <th className="text-left text-gray-600">Tên sản phẩm</th>
-                      <th className="text-left text-gray-600">Tên sản phẩm trên hợp đồng</th>
-                      <th className="text-center text-gray-600">Đơn vị</th>
-                      <th className="text-right text-gray-600">Số lượng</th>
-                      <th className="text-right text-gray-600">Đơn giá vốn</th>
-                      <th className="text-right text-gray-600">Giá bán (chưa VC)</th>
-                      <th className="text-right text-gray-600">VC phân bổ</th>
-                      <th className="text-right text-gray-600">Giá bán (gồm VC)</th>
-                      <th className="text-right text-gray-600">Lãi (%)</th>
-                      <th className="text-right text-gray-600">Chênh lệch (%)</th>
-                      <th className="text-right text-gray-600">Giá hợp đồng</th>
-                      <th className="text-right text-gray-600">Thành tiền</th>
-                      <th className="text-right text-gray-600">VAT</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {withVCChiTiet.map((ct) => {
-                      const sl = Number(ct.so_luong || 0);
-                      const giaHD = Number(ct.gia_hop_dong || 0);
-                      const giaChua =
-                        Number((ct as { gia_ban_chua_van_chuyen?: number }).gia_ban_chua_van_chuyen) ||
-                        Number(ct.gia_ban_thuc_te) ||
-                        0;
-                      const vcPhanBo = Number(ct.chi_phi_van_chuyen_phan_bo) || 0;
-                      const giaBanCoVc = Number(ct.gia_ban_thuc_te) || giaChua;
-                      const giaBan = giaBanThuanChoLoiNhuan(ct, cheDoVC);
-                      const giaVon = Number(ct.don_gia_von || 0);
-                      const thanhTien = sl * giaHD;
-                      const laiDonGia = giaBan - giaVon;
-                      const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
-                      return (
-                        <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                          <td className="chi-tiet-name align-middle font-medium text-slate-600">
-                            {(ct as { ma_vat_tu?: string }).ma_vat_tu || '—'}
-                          </td>
-                          <td className="chi-tiet-name text-gray-700">
-                            {(ct as { ten_theo_vat_tu?: string }).ten_theo_vat_tu || '—'}
-                          </td>
-                          <td className="chi-tiet-name font-medium text-gray-900">
-                            {ct.ten_san_pham || '—'}
-                          </td>
-                          <td className="text-center text-gray-500">{ct.don_vi}</td>
-                          <td className="num-col">{formatNumber(ct.so_luong)}</td>
-                          <td className="num-col">{formatVND(ct.don_gia_von)}</td>
-                          <td className="num-col">{formatVND(giaChua)}</td>
-                          <td className="num-col text-orange-600">
-                            {cheDoVC === 1 && vcPhanBo > 0 ? formatVND(vcPhanBo) : '—'}
-                          </td>
-                          <td className="num-col font-semibold text-blue-700">
-                            {formatVND(giaBanCoVc)}
-                          </td>
-                          <td
-                            className={`num-col font-medium ${
-                              laiPct >= 0 ? 'text-green-600' : 'text-red-500'
-                            }`}
-                          >
-                            {laiPct}%
-                          </td>
-                          <td className="num-col">{formatPercent(ct.chenh_lech_phan_tram)}</td>
-                          <td className="num-col">{formatVND(ct.gia_hop_dong)}</td>
-                          <td className="num-col font-semibold text-gray-900">
-                            {formatVND(thanhTien)}
-                          </td>
-                          <td className="num-col">{formatPercent(ct.thue_suat)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
+          <ChiTietHopDongXemTable
+            rows={chiTietGoc}
+            cheDoVC={cheDoVC}
+            phiVC={phiVC}
+            emptyText="Chưa có sản phẩm nào"
+          />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-header">
+          <h2 className="text-lg font-semibold text-gray-900">Chi tiết phụ lục</h2>
+        </div>
+        <div className="card-body p-0">
+          <ChiTietHopDongXemTable
+            rows={chiTietPhuLuc}
+            cheDoVC={cheDoVC}
+            phiVC={phiVC}
+            emptyText="Chưa có dòng phụ lục"
+          />
         </div>
       </div>
 

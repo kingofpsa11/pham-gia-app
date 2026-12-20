@@ -25,16 +25,40 @@ function shapePhuLuc(row, chiTiet) {
   return shaped;
 }
 
+const PHU_LUC_CHI_TIET_SELECT = `
+  SELECT plct.*,
+         COALESCE(plct.vat_tu_id, hdct.vat_tu_id) AS vat_tu_id,
+         COALESCE(NULLIF(TRIM(plct.ten_theo_vat_tu), ''), hdct.ten_theo_vat_tu, vt.ten_vat_tu) AS ten_theo_vat_tu,
+         vt.ma_vat_tu AS ma_vat_tu
+  FROM phu_luc_hop_dong_chi_tiet plct
+  LEFT JOIN hop_dong_chi_tiet hdct ON hdct.id = plct.hop_dong_chi_tiet_id
+  LEFT JOIN vat_tu vt ON vt.id = COALESCE(plct.vat_tu_id, hdct.vat_tu_id)
+`;
+
 function loadPhuLucChiTiet(phuLucId) {
   return query(
-    `SELECT plct.*, hdct.vat_tu_id AS vat_tu_id, vt.ma_vat_tu AS ma_vat_tu
-     FROM phu_luc_hop_dong_chi_tiet plct
-     LEFT JOIN hop_dong_chi_tiet hdct ON hdct.id = plct.hop_dong_chi_tiet_id
-     LEFT JOIN vat_tu vt ON vt.id = hdct.vat_tu_id
+    `${PHU_LUC_CHI_TIET_SELECT}
      WHERE plct.phu_luc_id = ?
      ORDER BY plct.id`,
     [phuLucId],
   );
+}
+
+async function loadPhuLucChiTietByHopDong(hopDongId) {
+  const rows = await query(
+    `${PHU_LUC_CHI_TIET_SELECT}
+     JOIN phu_luc_hop_dong pl ON pl.id = plct.phu_luc_id
+     WHERE pl.hop_dong_id = ?
+     ORDER BY plct.phu_luc_id, plct.id`,
+    [hopDongId],
+  );
+  const byPl = new Map();
+  for (const row of rows) {
+    const key = Number(row.phu_luc_id);
+    if (!byPl.has(key)) byPl.set(key, []);
+    byPl.get(key).push(row);
+  }
+  return byPl;
 }
 
 router.get('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
@@ -46,7 +70,10 @@ router.get('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
       `SELECT * FROM phu_luc_hop_dong WHERE hop_dong_id = ? ORDER BY id ASC`,
       [hopDongId],
     );
-    return res.json({ data: rows });
+    const chiTietByPl = await loadPhuLucChiTietByHopDong(hopDongId);
+    return res.json({
+      data: rows.map((row) => shapePhuLuc(row, chiTietByPl.get(Number(row.id)) || [])),
+    });
   } catch (err) {
     return dbErrorResponse(res, err, 'Không thể tải phụ lục hợp đồng');
   }
@@ -173,15 +200,17 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
         await q(
           conn,
           `INSERT INTO phu_luc_hop_dong_chi_tiet
-            (phu_luc_id, hop_dong_chi_tiet_id, loai, ten_san_pham, don_vi,
+            (phu_luc_id, hop_dong_chi_tiet_id, loai, ten_san_pham, vat_tu_id, ten_theo_vat_tu, don_vi,
              so_luong_cu, so_luong_thay_doi, so_luong_moi,
              don_gia_von, gia_ban_thuc_te, thue_suat, chenh_lech_phan_tram, gia_hop_dong)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             phuLucId,
             hdctId,
             line.loai,
             line.ten_san_pham,
+            Number(line.vat_tu_id) > 0 ? Number(line.vat_tu_id) : null,
+            String(line.ten_theo_vat_tu || line.ten_san_pham || '').trim() || null,
             line.don_vi,
             line.so_luong_cu,
             line.so_luong_thay_doi,

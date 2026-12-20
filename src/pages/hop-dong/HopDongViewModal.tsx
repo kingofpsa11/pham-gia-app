@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { hopDongApi } from '../../lib/api';
+import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
+import { chiTietHopDongGoc, type PhuLucKemChiTiet } from '../../lib/hopDongPhuLucChiTiet';
 import { useToastStore } from '../../store/toast';
 import {
   formatDate,
@@ -43,17 +44,20 @@ export default function HopDongViewModal({
     }
     let cancelled = false;
     setLoading(true);
-    hopDongApi
-      .get(hopDongId)
-      .then(({ data }) => {
+    Promise.all([
+      hopDongApi.get(hopDongId),
+      phuLucHopDongApi.listByHopDong(hopDongId).catch(() => ({ data: [] })),
+    ])
+      .then(([hdRes, plRes]) => {
         if (cancelled) return;
+        const data = hdRes.data;
         if (!data) {
           addToast('error', 'Không tìm thấy hợp đồng bán');
           onOpenChange(false);
           return;
         }
         setHd(data);
-        setChiTiet(data.chi_tiet || []);
+        setChiTiet(chiTietHopDongGoc(data.chi_tiet || [], (plRes.data || []) as PhuLucKemChiTiet[]));
       })
       .catch(() => {
         if (cancelled) return;

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { phuLucHopDongApi } from '../../lib/api';
+import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
 import { calcGiaBanGoiY, calcLaiPhanTramTuGiaBan, formatDate, formatNumber, formatPercent, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
+import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemTable';
+import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
 import { ArrowLeft, FileText, Pencil, Trash2, X } from 'lucide-react';
 import type { PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
 
@@ -37,6 +39,8 @@ export default function PhuLucDetail() {
   const [draftNgayKy, setDraftNgayKy] = useState('');
   const [draftLyDo, setDraftLyDo] = useState('');
   const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
+  const [cheDoVC, setCheDoVC] = useState(0);
+  const [phiVC, setPhiVC] = useState(0);
 
   useEffect(() => {
     if (!plId) return;
@@ -50,6 +54,14 @@ export default function PhuLucDetail() {
           return;
         }
         setPl(res.data);
+        try {
+          const hdRes = await hopDongApi.get(Number(res.data.hop_dong_id || id));
+          setCheDoVC(Number(hdRes.data?.che_do_van_chuyen ?? 0));
+          setPhiVC(Number(hdRes.data?.phi_van_chuyen || 0));
+        } catch {
+          setCheDoVC(0);
+          setPhiVC(0);
+        }
       } catch {
         addToast('error', 'Không thể tải phụ lục');
       } finally {
@@ -279,6 +291,13 @@ export default function PhuLucDetail() {
         <div className="card-body p-0">
           {chiTiet.length === 0 ? (
             <p className="px-6 py-4 text-sm text-gray-500">Chưa có sản phẩm nào</p>
+          ) : !editing ? (
+            <ChiTietHopDongXemTable
+              rows={chiTiet.map(dongPhuLucSangChiTietXem)}
+              cheDoVC={cheDoVC}
+              phiVC={phiVC}
+              emptyText="Chưa có sản phẩm nào"
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
