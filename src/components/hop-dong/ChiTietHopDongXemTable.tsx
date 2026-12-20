@@ -79,20 +79,19 @@ export default function ChiTietHopDongXemTable({
       <div className="hidden md:block overflow-x-hidden">
         <table className="chi-tiet-compact chi-tiet-spaced !text-[13px] [&_th]:!text-[13px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[13px] [&_td]:!px-0.5">
           <colgroup>
-            <col className="w-[6.2%]" />
-            <col className="w-[14.1%]" />
-            <col className="w-[14.1%]" />
-            <col className="w-[4.2%]" />
-            <col className="w-[4.6%]" />
-            <col className="w-[7.2%]" />
-            <col className="w-[7.2%]" />
-            <col className="w-[6.2%]" />
-            <col className="w-[7.2%]" />
-            <col className="w-[4.4%]" />
-            <col className="w-[4.8%]" />
-            <col className="w-[7.2%]" />
-            <col className="w-[8.8%]" />
-            <col className="w-[3.8%]" />
+            <col className="w-[6.6%]" />
+            <col className="w-[15%]" />
+            <col className="w-[15%]" />
+            <col className="w-[4.5%]" />
+            <col className="w-[4.9%]" />
+            <col className="w-[7.7%]" />
+            <col className="w-[7.7%]" />
+            <col className="w-[7.7%]" />
+            <col className="w-[4.7%]" />
+            <col className="w-[5.1%]" />
+            <col className="w-[7.7%]" />
+            <col className="w-[9.4%]" />
+            <col className="w-[4%]" />
           </colgroup>
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200">
@@ -103,7 +102,6 @@ export default function ChiTietHopDongXemTable({
               <th className="text-right text-gray-600">Số lượng</th>
               <th className="text-right text-gray-600">Đơn giá vốn</th>
               <th className="text-right text-gray-600">Giá bán (chưa VC)</th>
-              <th className="text-right text-gray-600">VC phân bổ</th>
               <th className="text-right text-gray-600">Giá bán (gồm VC)</th>
               <th className="text-right text-gray-600">Lãi (%)</th>
               <th className="text-right text-gray-600">Chênh lệch (%)</th>
@@ -120,7 +118,6 @@ export default function ChiTietHopDongXemTable({
                 Number(ct.gia_ban_chua_van_chuyen) ||
                 Number(ct.gia_ban_thuc_te) ||
                 0;
-              const vcPhanBo = Number(ct.chi_phi_van_chuyen_phan_bo) || 0;
               const giaBanCoVc = Number(ct.gia_ban_thuc_te) || giaChua;
               const giaBan = giaBanThuanChoLoiNhuan(ct, cheDoVC);
               const giaVon = Number(ct.don_gia_von || 0);
@@ -145,9 +142,6 @@ export default function ChiTietHopDongXemTable({
                   <td className="num-col">{formatNumber(ct.so_luong)}</td>
                   <td className="num-col">{formatVND(ct.don_gia_von)}</td>
                   <td className="num-col">{formatVND(giaChua)}</td>
-                  <td className="num-col text-orange-600">
-                    {cheDoVC === 1 && vcPhanBo > 0 ? formatVND(vcPhanBo) : '—'}
-                  </td>
                   <td className="num-col font-semibold text-blue-700">
                     {formatVND(giaBanCoVc)}
                   </td>
