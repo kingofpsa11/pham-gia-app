@@ -370,18 +370,18 @@ export default function HopDongList() {
                       <span className="text-gray-500">{formatDate(hd.ngay_hop_dong)}</span>
                       <span className="font-semibold text-gray-900">{formatVND(hd.tong_gia_tri)}</span>
                     </div>
-                    <div className="mt-2 flex items-center justify-between gap-2 text-sm">
-                      <span className="text-gray-500">Đã thanh toán</span>
-                      <span className="font-medium text-gray-900">{formatVND(hd.da_thanh_toan)}</span>
-                    </div>
                     {hd.tinh_trang_giao_hang ? (
-                      <div className="mt-1 flex items-center justify-between gap-2 text-sm">
+                      <div className="mt-2 flex items-center justify-between gap-2 text-sm">
                         <span className="text-gray-500">Giao hàng</span>
                         <span className={hd.tinh_trang_giao_hang === 'Giao hết' ? 'badge-success' : 'badge-warning'}>
                           {hd.tinh_trang_giao_hang}
                         </span>
                       </div>
                     ) : null}
+                    <div className="mt-1 flex items-center justify-between gap-2 text-sm">
+                      <span className="text-gray-500">Đã thanh toán</span>
+                      <span className="font-medium text-gray-900">{formatVND(hd.da_thanh_toan)}</span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -396,8 +396,8 @@ export default function HopDongList() {
                         <SortHeader column="ten_cong_ty" label="Khách hàng" />
                         <SortHeader column="ten_du_an" label="Dự án" />
                         <SortHeader column="trang_thai" label="Trạng thái" />
-                        <SortHeader column="da_thanh_toan" label="Đã thanh toán" align="right" />
                         <SortHeader column="tinh_trang_giao_hang" label="Tình trạng giao hàng" />
+                        <SortHeader column="da_thanh_toan" label="Đã thanh toán" align="right" />
                         <SortHeader column="tong_gia_tri" label="Tổng giá trị" align="right" />
                         <th className="table-header w-20"></th>
                       </tr>
@@ -420,7 +420,6 @@ export default function HopDongList() {
                               {trangThaiHopDongLabel(hd.trang_thai)}
                             </span>
                           </td>
-                          <td className="table-cell text-right">{formatVND(hd.da_thanh_toan)}</td>
                           <td className="table-cell">
                             {hd.tinh_trang_giao_hang ? (
                               <span className={hd.tinh_trang_giao_hang === 'Giao hết' ? 'badge-success' : 'badge-warning'}>
@@ -428,6 +427,7 @@ export default function HopDongList() {
                               </span>
                             ) : null}
                           </td>
+                          <td className="table-cell text-right">{formatVND(hd.da_thanh_toan)}</td>
                           <td className="table-cell text-right font-semibold text-gray-900">
                             {formatVND(hd.tong_gia_tri)}
                           </td>
