@@ -928,104 +928,96 @@ export default function HopDongDetail() {
                   );
                 })}
               </div>
-              <div className="hidden md:block">
-                <div className="table-scroll border-0 rounded-none">
-                  <p className="table-scroll-hint px-3">Vuốt ngang để xem thêm cột</p>
-                  <table className="table-fixed text-sm w-[123.25rem]">
-                    <thead>
-                      <tr>
-                        <th className="table-header w-[6rem]">Mã VT</th>
-                        <th className="table-header w-[16rem]">Tên sản phẩm</th>
-                        <th className="table-header w-[16rem]">Tên sản phẩm trên hợp đồng</th>
-                        <th className="table-header w-[3.5rem]">Đơn vị</th>
-                        <th className="table-header text-right w-[4.5rem]">Số lượng</th>
-                        <th className="table-header text-right w-[10rem]">Đơn giá vốn</th>
-                        <th className="table-header text-right w-[10rem]">Giá bán (chưa VC)</th>
-                        <th className="table-header text-right w-[8rem]">VC phân bổ</th>
-                        <th className="table-header text-right w-[10rem]">Giá bán (gồm VC)</th>
-                        <th className="table-header text-right w-[4.5rem]">Lãi (%)</th>
-                        <th className="table-header text-right w-[5rem]">Chênh lệch (%)</th>
-                        <th className="table-header text-right w-[10rem]">Giá hợp đồng</th>
-                        <th className="table-header text-right w-[11.5rem]">Thành tiền</th>
-                        <th className="table-header text-right w-[4.25rem]">VAT</th>
-                        <th className="table-header text-right w-[11.25rem]">Lãi thực tế</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-200">
-                      {withVCChiTiet.map((ct) => {
-                        const sl = Number(ct.so_luong || 0);
-                        const giaHD = Number(ct.gia_hop_dong || 0);
-                        const giaChua =
-                          Number((ct as { gia_ban_chua_van_chuyen?: number }).gia_ban_chua_van_chuyen) ||
-                          Number(ct.gia_ban_thuc_te) ||
-                          0;
-                        const vcPhanBo = Number(ct.chi_phi_van_chuyen_phan_bo) || 0;
-                        const giaBanCoVc = Number(ct.gia_ban_thuc_te) || giaChua;
-                        const giaBan = giaBanThuanChoLoiNhuan(ct, cheDoVC);
-                        const giaVon = Number(ct.don_gia_von || 0);
-                        const thanhTien = sl * giaHD;
-                        const laiDonGia = giaBan - giaVon;
-                        const laiThucTe = sl * laiDonGia;
-                        const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
-                        return (
-                          <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
-                            <td className="table-cell text-slate-600 !px-2 whitespace-nowrap">
-                              {(ct as { ma_vat_tu?: string }).ma_vat_tu || '—'}
-                            </td>
-                            <td className="table-cell text-gray-700 !whitespace-normal break-words align-top !px-2">
-                              {(ct as { ten_theo_vat_tu?: string }).ten_theo_vat_tu || '—'}
-                            </td>
-                            <td className="table-cell font-medium text-gray-900 !whitespace-normal break-words align-top !px-2">
-                              {ct.ten_san_pham || '—'}
-                            </td>
-                            <td className="table-cell text-gray-500 text-center !px-1">{ct.don_vi}</td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatNumber(ct.so_luong)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatVND(ct.don_gia_von)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatVND(giaChua)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap text-orange-600 !px-2">
-                              {cheDoVC === 1 && vcPhanBo > 0 ? formatVND(vcPhanBo) : '—'}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap font-semibold text-blue-700 !px-2">
-                              {formatVND(giaBanCoVc)}
-                            </td>
-                            <td
-                              className={`table-cell text-right tabular-nums whitespace-nowrap font-medium !px-2 ${
-                                laiPct >= 0 ? 'text-green-600' : 'text-red-500'
-                              }`}
-                            >
-                              {laiPct}%
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatPercent(ct.chenh_lech_phan_tram)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatVND(ct.gia_hop_dong)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap font-semibold text-gray-900 !px-2">
-                              {formatVND(thanhTien)}
-                            </td>
-                            <td className="table-cell text-right tabular-nums whitespace-nowrap !px-2">
-                              {formatPercent(ct.thue_suat)}
-                            </td>
-                            <td
-                              className={`table-cell text-right tabular-nums whitespace-nowrap font-semibold !px-2 ${
-                                laiThucTe >= 0 ? 'text-green-600' : 'text-red-600'
-                              }`}
-                            >
-                              {formatVND(laiThucTe)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+              <div className="hidden md:block overflow-x-hidden">
+                <table className="chi-tiet-compact chi-tiet-spaced !text-[12px] [&_th]:!text-[11px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[12px] [&_td]:!px-0.5">
+                  <colgroup>
+                    <col className="w-[6.6%]" />
+                    <col className="w-[12.4%]" />
+                    <col className="w-[12.4%]" />
+                    <col className="w-[4.4%]" />
+                    <col className="w-[4.6%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[6.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[4.2%]" />
+                    <col className="w-[4.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-[3.6%]" />
+                  </colgroup>
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200">
+                      <th className="text-left text-gray-600">Mã VT</th>
+                      <th className="text-left text-gray-600">Tên sản phẩm</th>
+                      <th className="text-left text-gray-600">Tên sản phẩm trên hợp đồng</th>
+                      <th className="text-center text-gray-600">Đơn vị</th>
+                      <th className="text-right text-gray-600">Số lượng</th>
+                      <th className="text-right text-gray-600">Đơn giá vốn</th>
+                      <th className="text-right text-gray-600">Giá bán (chưa VC)</th>
+                      <th className="text-right text-gray-600">VC phân bổ</th>
+                      <th className="text-right text-gray-600">Giá bán (gồm VC)</th>
+                      <th className="text-right text-gray-600">Lãi (%)</th>
+                      <th className="text-right text-gray-600">Chênh lệch (%)</th>
+                      <th className="text-right text-gray-600">Giá hợp đồng</th>
+                      <th className="text-right text-gray-600">Thành tiền</th>
+                      <th className="text-right text-gray-600">VAT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {withVCChiTiet.map((ct) => {
+                      const sl = Number(ct.so_luong || 0);
+                      const giaHD = Number(ct.gia_hop_dong || 0);
+                      const giaChua =
+                        Number((ct as { gia_ban_chua_van_chuyen?: number }).gia_ban_chua_van_chuyen) ||
+                        Number(ct.gia_ban_thuc_te) ||
+                        0;
+                      const vcPhanBo = Number(ct.chi_phi_van_chuyen_phan_bo) || 0;
+                      const giaBanCoVc = Number(ct.gia_ban_thuc_te) || giaChua;
+                      const giaBan = giaBanThuanChoLoiNhuan(ct, cheDoVC);
+                      const giaVon = Number(ct.don_gia_von || 0);
+                      const thanhTien = sl * giaHD;
+                      const laiDonGia = giaBan - giaVon;
+                      const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
+                      return (
+                        <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                          <td className="chi-tiet-name align-middle font-medium text-slate-600">
+                            {(ct as { ma_vat_tu?: string }).ma_vat_tu || '—'}
+                          </td>
+                          <td className="chi-tiet-name text-gray-700">
+                            {(ct as { ten_theo_vat_tu?: string }).ten_theo_vat_tu || '—'}
+                          </td>
+                          <td className="chi-tiet-name font-medium text-gray-900">
+                            {ct.ten_san_pham || '—'}
+                          </td>
+                          <td className="text-center text-gray-500">{ct.don_vi}</td>
+                          <td className="num-col">{formatNumber(ct.so_luong)}</td>
+                          <td className="num-col">{formatVND(ct.don_gia_von)}</td>
+                          <td className="num-col">{formatVND(giaChua)}</td>
+                          <td className="num-col text-orange-600">
+                            {cheDoVC === 1 && vcPhanBo > 0 ? formatVND(vcPhanBo) : '—'}
+                          </td>
+                          <td className="num-col font-semibold text-blue-700">
+                            {formatVND(giaBanCoVc)}
+                          </td>
+                          <td
+                            className={`num-col font-medium ${
+                              laiPct >= 0 ? 'text-green-600' : 'text-red-500'
+                            }`}
+                          >
+                            {laiPct}%
+                          </td>
+                          <td className="num-col">{formatPercent(ct.chenh_lech_phan_tram)}</td>
+                          <td className="num-col">{formatVND(ct.gia_hop_dong)}</td>
+                          <td className="num-col font-semibold text-gray-900">
+                            {formatVND(thanhTien)}
+                          </td>
+                          <td className="num-col">{formatPercent(ct.thue_suat)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </>
           )}
