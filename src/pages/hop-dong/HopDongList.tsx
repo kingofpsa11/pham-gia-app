@@ -23,6 +23,8 @@ const LIST_STATE_KEY = 'hop-dong-list-state';
 interface HopDongRow extends HopDong {
   khach_hang?: KhachHang;
   tong_gia_tri?: number;
+  da_thanh_toan?: number;
+  tinh_trang_giao_hang?: string;
 }
 
 interface HopDongListState {
@@ -126,6 +128,8 @@ export default function HopDongList() {
         ...r,
         khach_hang: r.khach_hang ?? (r.ten_cong_ty ? { ten_cong_ty: r.ten_cong_ty } : undefined),
         tong_gia_tri: r.tong_gia_tri,
+        da_thanh_toan: r.da_thanh_toan,
+        tinh_trang_giao_hang: r.tinh_trang_giao_hang || '',
       }));
 
       setData(hopDongRows);
@@ -155,7 +159,7 @@ export default function HopDongList() {
     } else {
       setSortBy(column);
       setSortDir(
-        column === 'ngay_hop_dong' || column === 'tong_gia_tri' || column === 'phi_van_chuyen'
+        column === 'ngay_hop_dong' || column === 'tong_gia_tri' || column === 'da_thanh_toan'
           ? 'desc'
           : 'asc',
       );
@@ -366,13 +370,25 @@ export default function HopDongList() {
                       <span className="text-gray-500">{formatDate(hd.ngay_hop_dong)}</span>
                       <span className="font-semibold text-gray-900">{formatVND(hd.tong_gia_tri)}</span>
                     </div>
+                    <div className="mt-2 flex items-center justify-between gap-2 text-sm">
+                      <span className="text-gray-500">Đã thanh toán</span>
+                      <span className="font-medium text-gray-900">{formatVND(hd.da_thanh_toan)}</span>
+                    </div>
+                    {hd.tinh_trang_giao_hang ? (
+                      <div className="mt-1 flex items-center justify-between gap-2 text-sm">
+                        <span className="text-gray-500">Giao hàng</span>
+                        <span className={hd.tinh_trang_giao_hang === 'Giao hết' ? 'badge-success' : 'badge-warning'}>
+                          {hd.tinh_trang_giao_hang}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>
 
               <div className="desktop-only-table">
                 <div className="table-scroll">
-                  <table className="w-full">
+                  <table className="w-full hop-dong-ban-list-table">
                     <thead>
                       <tr>
                         <SortHeader column="so_hop_dong" label="Số HĐ" />
@@ -380,7 +396,8 @@ export default function HopDongList() {
                         <SortHeader column="ten_cong_ty" label="Khách hàng" />
                         <SortHeader column="ten_du_an" label="Dự án" />
                         <SortHeader column="trang_thai" label="Trạng thái" />
-                        <SortHeader column="phi_van_chuyen" label="Phí vận chuyển" align="right" />
+                        <SortHeader column="da_thanh_toan" label="Đã thanh toán" align="right" />
+                        <SortHeader column="tinh_trang_giao_hang" label="Tình trạng giao hàng" />
                         <SortHeader column="tong_gia_tri" label="Tổng giá trị" align="right" />
                         <th className="table-header w-20"></th>
                       </tr>
@@ -396,14 +413,21 @@ export default function HopDongList() {
                             <span className="font-medium text-gray-900">{hd.so_hop_dong}</span>
                           </td>
                           <td className="table-cell text-gray-500">{formatDate(hd.ngay_hop_dong)}</td>
-                          <td className="table-cell text-gray-700">{hd.khach_hang?.ten_cong_ty || '--'}</td>
-                          <td className="table-cell text-gray-700">{hd.ten_du_an || '--'}</td>
+                          <td className="table-cell text-gray-700 !whitespace-normal max-w-[12rem]">{hd.khach_hang?.ten_cong_ty || '--'}</td>
+                          <td className="table-cell text-gray-700 !whitespace-normal max-w-[12rem]">{hd.ten_du_an || '--'}</td>
                           <td className="table-cell">
                             <span className={trangThaiHopDongColor(hd.trang_thai)}>
                               {trangThaiHopDongLabel(hd.trang_thai)}
                             </span>
                           </td>
-                          <td className="table-cell text-right">{formatVND(hd.phi_van_chuyen)}</td>
+                          <td className="table-cell text-right">{formatVND(hd.da_thanh_toan)}</td>
+                          <td className="table-cell">
+                            {hd.tinh_trang_giao_hang ? (
+                              <span className={hd.tinh_trang_giao_hang === 'Giao hết' ? 'badge-success' : 'badge-warning'}>
+                                {hd.tinh_trang_giao_hang}
+                              </span>
+                            ) : null}
+                          </td>
                           <td className="table-cell text-right font-semibold text-gray-900">
                             {formatVND(hd.tong_gia_tri)}
                           </td>
