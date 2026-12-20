@@ -931,21 +931,20 @@ export default function HopDongDetail() {
               <div className="hidden md:block overflow-x-hidden">
                 <table className="chi-tiet-compact chi-tiet-spaced !text-[12px] [&_th]:!text-[11px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[12px] [&_td]:!px-0.5">
                   <colgroup>
-                    <col className="w-[6.4%]" />
-                    <col className="w-[10.2%]" />
-                    <col className="w-[10.2%]" />
-                    <col className="w-[4.2%]" />
+                    <col className="w-[6.6%]" />
+                    <col className="w-[12.4%]" />
+                    <col className="w-[12.4%]" />
                     <col className="w-[4.4%]" />
-                    <col className="w-[7.4%]" />
-                    <col className="w-[7.4%]" />
-                    <col className="w-[6.4%]" />
-                    <col className="w-[7.4%]" />
-                    <col className="w-[4%]" />
                     <col className="w-[4.6%]" />
-                    <col className="w-[7.4%]" />
-                    <col className="w-[8.6%]" />
-                    <col className="w-[3.4%]" />
-                    <col className="w-[8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[6.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[4.2%]" />
+                    <col className="w-[4.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[9%]" />
+                    <col className="w-[3.6%]" />
                   </colgroup>
                   <thead>
                     <tr className="bg-gray-50 border-b border-gray-200">
@@ -963,7 +962,6 @@ export default function HopDongDetail() {
                       <th className="text-right text-gray-600">Giá hợp đồng</th>
                       <th className="text-right text-gray-600">Thành tiền</th>
                       <th className="text-right text-gray-600">VAT</th>
-                      <th className="text-right text-gray-600">Lãi thực tế</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -980,7 +978,6 @@ export default function HopDongDetail() {
                       const giaVon = Number(ct.don_gia_von || 0);
                       const thanhTien = sl * giaHD;
                       const laiDonGia = giaBan - giaVon;
-                      const laiThucTe = sl * laiDonGia;
                       const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
                       return (
                         <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
@@ -1016,13 +1013,6 @@ export default function HopDongDetail() {
                             {formatVND(thanhTien)}
                           </td>
                           <td className="num-col">{formatPercent(ct.thue_suat)}</td>
-                          <td
-                            className={`num-col font-semibold ${
-                              laiThucTe >= 0 ? 'text-green-600' : 'text-red-600'
-                            }`}
-                          >
-                            {formatVND(laiThucTe)}
-                          </td>
                         </tr>
                       );
                     })}
