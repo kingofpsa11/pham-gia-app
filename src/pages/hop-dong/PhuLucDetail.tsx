@@ -3,7 +3,18 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
-import { calcGiaBanGoiY, calcLaiPhanTramTuGiaBan, formatDate, formatNumber, formatPercent, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
+import {
+  applyVanChuyenToChiTiet,
+  calcGiaBanGoiY,
+  formatDate,
+  formatNumber,
+  formatPercent,
+  formatVND,
+  giaBanThuanChoLoiNhuan,
+  isoToVN,
+  todayVN,
+  vnToISO,
+} from '../../lib/utils';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
@@ -299,123 +310,134 @@ export default function PhuLucDetail() {
               emptyText="Chưa có sản phẩm nào"
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
+            <div className="overflow-x-auto px-2 pb-2">
+              <table className="chi-tiet-compact chi-tiet-spaced !text-[13px] [&_th]:!text-[13px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[13px] [&_td]:!px-0.5 w-full min-w-[960px]">
                 <thead>
-                  <tr>
-                    <th className="table-header">Mã</th>
-                    <th className="table-header">Tên sản phẩm</th>
-                    <th className="table-header">Đơn vị</th>
-                    <th className="table-header text-right">Số lượng</th>
-                    <th className="table-header text-right">Đơn giá vốn</th>
-                    <th className="table-header text-right">Giá bán thực tế</th>
-                    <th className="table-header text-right">Lãi (%)</th>
-                    <th className="table-header text-right">Thuế (%)</th>
-                    <th className="table-header text-right">Chênh lệch (%)</th>
-                    <th className="table-header text-right">Giá hợp đồng</th>
-                    <th className="table-header text-right">Thành tiền</th>
-                    <th className="table-header text-right">Lãi thực tế</th>
+                  <tr className="bg-gray-50 border-b border-gray-200">
+                    <th className="text-left text-gray-600">Mã VT</th>
+                    <th className="text-left text-gray-600">Tên sản phẩm</th>
+                    <th className="text-left text-gray-600">Tên sản phẩm trên hợp đồng</th>
+                    <th className="text-center text-gray-600">Đơn vị</th>
+                    <th className="text-right text-gray-600">Số lượng</th>
+                    <th className="text-right text-gray-600">Đơn giá vốn</th>
+                    <th className="text-right text-gray-600">Giá bán (chưa VC)</th>
+                    <th className="text-right text-gray-600">Giá bán (gồm VC)</th>
+                    <th className="text-right text-gray-600">Lãi (%)</th>
+                    <th className="text-right text-gray-600">Chênh lệch (%)</th>
+                    <th className="text-right text-gray-600">Giá hợp đồng</th>
+                    <th className="text-right text-gray-600">Thành tiền</th>
+                    <th className="text-right text-gray-600">VAT</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {chiTiet.map((ct) => {
-                    const sl = Number(ct.so_luong_moi || 0);
-                    const delta = Number(ct.so_luong_thay_doi || 0);
+                <tbody>
+                  {applyVanChuyenToChiTiet(
+                    chiTiet.map((ct) => ({
+                      ...dongPhuLucSangChiTietXem(ct),
+                      gia_ban_thuc_te: Number(ct.gia_ban_thuc_te) || 0,
+                      gia_ban_chua_van_chuyen:
+                        Number(ct.gia_ban_thuc_te) || Number(ct.gia_ban_thuc_te) || 0,
+                    })),
+                    cheDoVC,
+                    phiVC,
+                  ).map((ctRow) => {
+                    const ct = chiTiet.find((r) => r.id === ctRow.id)!;
+                    const sl = Number(ct.so_luong_thay_doi || 0);
+                    const delta = sl;
                     const giaHD = Number(ct.gia_hop_dong || 0);
                     const giaBan = Number(ct.gia_ban_thuc_te || 0);
                     const giaVon = Number(ct.don_gia_von || 0);
+                    const giaChua =
+                      Number(ctRow.gia_ban_chua_van_chuyen) ||
+                      Number(ctRow.gia_ban_thuc_te) ||
+                      giaBan;
+                    const giaBanCoVc = Number(ctRow.gia_ban_thuc_te) || giaChua;
                     const thanhTien = sl * giaHD;
-                    const laiDonGia = giaBan - giaVon;
-                    const laiThucTe = sl * laiDonGia;
-                    const laiPct = calcLaiPhanTramTuGiaBan(giaBan, giaVon);
+                    const giaBanThuan = giaBanThuanChoLoiNhuan(ctRow, cheDoVC);
+                    const laiDonGia = giaBanThuan - giaVon;
+                    const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
                     return (
-                      <tr key={ct.id} className="hover:bg-gray-50 transition-colors">
-                        <td className="table-cell text-gray-600 whitespace-nowrap">{ct.ma_vat_tu || '—'}</td>
-                        <td className="table-cell font-medium text-gray-900">
-                          {editing ? (
-                            <input
-                              className="input-field w-full min-w-[180px]"
-                              value={ct.ten_san_pham}
-                              onChange={(e) => patchLine(ct.id, { ten_san_pham: e.target.value })}
-                            />
-                          ) : (
-                            <div>{ct.ten_san_pham}</div>
-                          )}
-                          <div className={`text-xs font-semibold mt-0.5 ${
-                            ct.loai === 'giam' ? 'text-red-600' : ct.loai === 'moi' ? 'text-blue-700' : 'text-green-700'
-                          }`}>
+                      <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
+                        <td className="chi-tiet-name align-middle font-medium text-slate-600">
+                          {ct.ma_vat_tu || '—'}
+                        </td>
+                        <td className="chi-tiet-name text-gray-700">{ct.ten_theo_vat_tu || '—'}</td>
+                        <td className="chi-tiet-name font-medium text-gray-900">
+                          <input
+                            className="input-field w-full min-w-[140px]"
+                            value={ct.ten_san_pham}
+                            onChange={(e) => patchLine(ct.id, { ten_san_pham: e.target.value })}
+                          />
+                          <div
+                            className={`text-[12px] font-semibold mt-0.5 leading-snug ${
+                              ct.loai === 'giam'
+                                ? 'text-red-600'
+                                : ct.loai === 'moi'
+                                  ? 'text-blue-700'
+                                  : 'text-green-700'
+                            }`}
+                          >
                             {loaiLabel[ct.loai] || ct.loai}
                             {delta !== 0 ? ` ${delta > 0 ? '+' : ''}${formatNumber(delta)}` : ''}
                           </div>
                         </td>
-                        <td className="table-cell text-gray-500">
-                          {editing ? (
-                            <input
-                              className="input-field w-20"
-                              value={ct.don_vi || ''}
-                              onChange={(e) => patchLine(ct.id, { don_vi: e.target.value })}
-                            />
-                          ) : ct.don_vi}
+                        <td className="text-center text-gray-500">
+                          <input
+                            className="input-field w-16 text-center"
+                            value={ct.don_vi || ''}
+                            onChange={(e) => patchLine(ct.id, { don_vi: e.target.value })}
+                          />
                         </td>
-                        <td className="table-cell text-right">{formatNumber(sl)}</td>
-                        <td className="table-cell text-right">
-                          {editing ? (
-                            <NumInput
-                              value={giaVon}
-                              onChange={(v) => patchLine(ct.id, { don_gia_von: v })}
-                              format="money"
-                              className="input-field w-28 text-right"
-                            />
-                          ) : formatVND(giaVon)}
+                        <td className="num-col">{formatNumber(sl)}</td>
+                        <td className="num-col">
+                          <NumInput
+                            value={giaVon}
+                            onChange={(v) => patchLine(ct.id, { don_gia_von: v })}
+                            format="money"
+                            className="input-field w-24 text-right"
+                          />
                         </td>
-                        <td className="table-cell text-right">
-                          {editing ? (
-                            <NumInput
-                              value={giaBan}
-                              onChange={(v) => patchLine(ct.id, { gia_ban_thuc_te: v })}
-                              format="money"
-                              className="input-field w-28 text-right"
-                            />
-                          ) : formatVND(giaBan)}
+                        <td className="num-col">{formatVND(giaChua)}</td>
+                        <td className="num-col">
+                          <NumInput
+                            value={giaBanCoVc}
+                            onChange={(v) => patchLine(ct.id, { gia_ban_thuc_te: v })}
+                            format="money"
+                            className="input-field w-24 text-right font-semibold text-blue-700"
+                          />
                         </td>
-                        <td className={`table-cell text-right font-medium ${laiPct >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                        <td
+                          className={`num-col font-medium ${
+                            laiPct >= 0 ? 'text-green-600' : 'text-red-500'
+                          }`}
+                        >
                           {laiPct}%
                         </td>
-                        <td className="table-cell text-right">
-                          {editing ? (
-                            <select
-                              value={Number(ct.thue_suat) || 0}
-                              onChange={(e) => patchLine(ct.id, { thue_suat: Number(e.target.value) })}
-                              className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded bg-white"
-                            >
-                              <option value={0}>0%</option>
-                              <option value={8}>8%</option>
-                              <option value={10}>10%</option>
-                            </select>
-                          ) : formatPercent(ct.thue_suat)}
+                        <td className="num-col">
+                          <NumInput
+                            value={Number(ct.chenh_lech_phan_tram) || 0}
+                            onChange={(v) => patchLine(ct.id, { chenh_lech_phan_tram: v })}
+                            className="input-field w-16 text-right"
+                          />
                         </td>
-                        <td className="table-cell text-right">
-                          {editing ? (
-                            <NumInput
-                              value={Number(ct.chenh_lech_phan_tram) || 0}
-                              onChange={(v) => patchLine(ct.id, { chenh_lech_phan_tram: v })}
-                              className="input-field w-20 text-right"
-                            />
-                          ) : formatPercent(ct.chenh_lech_phan_tram)}
+                        <td className="num-col">
+                          <NumInput
+                            value={giaHD}
+                            onChange={(v) => patchLine(ct.id, { gia_hop_dong: v })}
+                            format="money"
+                            className="input-field w-24 text-right"
+                          />
                         </td>
-                        <td className="table-cell text-right">
-                          {editing ? (
-                            <NumInput
-                              value={giaHD}
-                              onChange={(v) => patchLine(ct.id, { gia_hop_dong: v })}
-                              format="money"
-                              className="input-field w-32 text-right"
-                            />
-                          ) : formatVND(giaHD)}
-                        </td>
-                        <td className="table-cell text-right font-semibold text-gray-900">{formatVND(thanhTien)}</td>
-                        <td className={`table-cell text-right font-semibold ${laiThucTe >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {formatVND(laiThucTe)}
+                        <td className="num-col font-semibold text-gray-900">{formatVND(thanhTien)}</td>
+                        <td className="num-col">
+                          <select
+                            value={Number(ct.thue_suat) || 0}
+                            onChange={(e) => patchLine(ct.id, { thue_suat: Number(e.target.value) })}
+                            className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded bg-white"
+                          >
+                            <option value={0}>0%</option>
+                            <option value={8}>8%</option>
+                            <option value={10}>10%</option>
+                          </select>
                         </td>
                       </tr>
                     );
