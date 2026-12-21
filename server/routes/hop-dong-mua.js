@@ -65,6 +65,8 @@ router.get('/hop-dong-mua', async (req, res) => {
       .toLowerCase();
     const excludeHdnId = Number(req.query.exclude_hoa_don_nhap_id) || 0;
     const excludePnhId = Number(req.query.exclude_phieu_nhap_hang_id) || 0;
+    const sortByRaw = String(req.query.sort_by || 'ngay_ky').trim();
+    const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
     const { page, limit, offset } = parsePaging(req.query);
 
     /**
@@ -172,6 +174,29 @@ router.get('/hop-dong-mua', async (req, res) => {
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const trangThaiHoaDonOrder = `CASE
+                WHEN NOT ${sqlDaCoHoaDon} THEN 0
+                WHEN ${sqlConDongChuaXuatHet} THEN 1
+                ELSE 2
+              END`;
+    const sortMap = {
+      so_hop_dong: 'hdm.so_hop_dong',
+      ten_du_an: 'hdm.ten_du_an',
+      ngay_ky: 'UNIX_TIMESTAMP(hdm.ngay_ky)',
+      ten_nha_cung_cap: 'ncc.ten_nha_cung_cap',
+      trang_thai_hoa_don: trangThaiHoaDonOrder,
+      so_hoa_don_nhap: 'so_hoa_don_nhap',
+      so_phieu_nhap: 'so_phieu_nhap',
+      tong_gia_tri: 'hdm.tong_gia_tri',
+      ghi_chu: 'hdm.ghi_chu',
+    };
+    const sortBy = sortByRaw in sortMap ? sortByRaw : 'ngay_ky';
+    const sortExpr = sortMap[sortBy];
+    const sortDir = sortDirRaw === 'asc' ? 'ASC' : 'DESC';
+    const orderSecondary =
+      sortBy === 'ngay_ky'
+        ? 'hdm.id DESC'
+        : 'UNIX_TIMESTAMP(hdm.ngay_ky) DESC, hdm.id DESC';
     const countRow = await queryOne(
       `SELECT COUNT(*) AS total FROM hop_dong_mua hdm ${where}`,
       params
@@ -217,10 +242,17 @@ router.get('/hop-dong-mua', async (req, res) => {
               END AS trang_thai_hoa_don
        FROM hop_dong_mua hdm
        LEFT JOIN nha_cung_cap ncc ON hdm.nha_cung_cap_id = ncc.id
-       ${where} ORDER BY UNIX_TIMESTAMP(hdm.ngay_ky) DESC, hdm.id DESC ${sqlLimitOffset(limit, offset)}`,
+       ${where} ORDER BY ${sortExpr} ${sortDir}, ${orderSecondary} ${sqlLimitOffset(limit, offset)}`,
       params
     );
-    return res.json({ data: rows, total: countRow?.total || 0, page, limit });
+    return res.json({
+      data: rows,
+      total: countRow?.total || 0,
+      page,
+      limit,
+      sort_by: sortBy,
+      sort_dir: sortDir.toLowerCase(),
+    });
   } catch (err) {
     return dbErrorResponse(res, err, 'Không thể tải hợp đồng mua');
   }
