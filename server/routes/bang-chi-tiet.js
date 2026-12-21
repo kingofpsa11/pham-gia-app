@@ -5,6 +5,35 @@ import { toSqlLikePattern } from '../utils/searchLike.js';
 
 const router = Router();
 
+function parseOptionalId(raw) {
+  const n = Number(String(raw || '').trim());
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** Số lọc: chấp nhận 128, 12,5, 1.850.000, 12.5 */
+function parseOptionalNumber(raw) {
+  let s = String(raw ?? '').trim().replace(/\s/g, '');
+  if (!s) return null;
+  if (s.includes(',')) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    s = s.replace(/\./g, '');
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function pushDateRange(conditions, params, column, dateFrom, dateTo) {
+  if (dateFrom) {
+    conditions.push(`${column} >= ?`);
+    params.push(dateFrom);
+  }
+  if (dateTo) {
+    conditions.push(`${column} <= ?`);
+    params.push(dateTo);
+  }
+}
+
 /**
  * GET /api/bang-chi-tiet/hop-dong-ban
  * Toàn bộ dòng chi tiết HĐ bán (+ header HĐ, KH, mã VT).
@@ -14,6 +43,10 @@ router.get('/bang-chi-tiet/hop-dong-ban', async (req, res) => {
     const search = String(req.query.search || '').trim();
     const dateFrom = String(req.query.date_from || '').trim();
     const dateTo = String(req.query.date_to || '').trim();
+    const khachHangId = parseOptionalId(req.query.khach_hang_id);
+    const soLuong = parseOptionalNumber(req.query.so_luong);
+    const donGia = parseOptionalNumber(req.query.don_gia);
+    const soHopDong = String(req.query.so_hop_dong || '').trim();
     const conditions = [];
     const params = [];
 
@@ -25,13 +58,23 @@ router.get('/bang-chi-tiet/hop-dong-ban', async (req, res) => {
       );
       params.push(like, like, like, like, like, like);
     }
-    if (dateFrom) {
-      conditions.push('hd.ngay_hop_dong >= ?');
-      params.push(dateFrom);
+    pushDateRange(conditions, params, 'hd.ngay_hop_dong', dateFrom, dateTo);
+    if (khachHangId) {
+      conditions.push('hd.khach_hang_id = ?');
+      params.push(khachHangId);
     }
-    if (dateTo) {
-      conditions.push('hd.ngay_hop_dong <= ?');
-      params.push(dateTo);
+    if (soLuong != null) {
+      conditions.push('ABS(COALESCE(ct.so_luong, 0) - ?) < 0.0001');
+      params.push(soLuong);
+    }
+    if (donGia != null) {
+      conditions.push('ABS(COALESCE(ct.gia_hop_dong, 0) - ?) < 0.5');
+      params.push(donGia);
+    }
+    const soHdLike = toSqlLikePattern(soHopDong);
+    if (soHdLike) {
+      conditions.push('hd.so_hop_dong LIKE ?');
+      params.push(soHdLike);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -81,6 +124,10 @@ router.get('/bang-chi-tiet/hop-dong-mua', async (req, res) => {
     const search = String(req.query.search || '').trim();
     const dateFrom = String(req.query.date_from || '').trim();
     const dateTo = String(req.query.date_to || '').trim();
+    const nhaCungCapId = parseOptionalId(req.query.nha_cung_cap_id);
+    const soLuong = parseOptionalNumber(req.query.so_luong);
+    const donGia = parseOptionalNumber(req.query.don_gia);
+    const soHopDong = String(req.query.so_hop_dong || '').trim();
     const conditions = [];
     const params = [];
 
@@ -92,13 +139,23 @@ router.get('/bang-chi-tiet/hop-dong-mua', async (req, res) => {
       );
       params.push(like, like, like, like, like);
     }
-    if (dateFrom) {
-      conditions.push('hdm.ngay_ky >= ?');
-      params.push(dateFrom);
+    pushDateRange(conditions, params, 'hdm.ngay_ky', dateFrom, dateTo);
+    if (nhaCungCapId) {
+      conditions.push('hdm.nha_cung_cap_id = ?');
+      params.push(nhaCungCapId);
     }
-    if (dateTo) {
-      conditions.push('hdm.ngay_ky <= ?');
-      params.push(dateTo);
+    if (soLuong != null) {
+      conditions.push('ABS(COALESCE(ct.so_luong, 0) - ?) < 0.0001');
+      params.push(soLuong);
+    }
+    if (donGia != null) {
+      conditions.push('ABS(COALESCE(ct.don_gia, 0) - ?) < 0.5');
+      params.push(donGia);
+    }
+    const soHdLike = toSqlLikePattern(soHopDong);
+    if (soHdLike) {
+      conditions.push('hdm.so_hop_dong LIKE ?');
+      params.push(soHdLike);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
@@ -141,6 +198,10 @@ router.get('/bang-chi-tiet/hoa-don-nhap', async (req, res) => {
     const search = String(req.query.search || '').trim();
     const dateFrom = String(req.query.date_from || '').trim();
     const dateTo = String(req.query.date_to || '').trim();
+    const nhaCungCapId = parseOptionalId(req.query.nha_cung_cap_id);
+    const soLuong = parseOptionalNumber(req.query.so_luong);
+    const donGia = parseOptionalNumber(req.query.don_gia);
+    const soHopDong = String(req.query.so_hop_dong || '').trim();
     const conditions = [];
     const params = [];
 
@@ -152,13 +213,23 @@ router.get('/bang-chi-tiet/hoa-don-nhap', async (req, res) => {
       );
       params.push(like, like, like, like, like, like);
     }
-    if (dateFrom) {
-      conditions.push('hdn.ngay_nhap >= ?');
-      params.push(dateFrom);
+    pushDateRange(conditions, params, 'hdn.ngay_nhap', dateFrom, dateTo);
+    if (nhaCungCapId) {
+      conditions.push('hdn.nha_cung_cap_id = ?');
+      params.push(nhaCungCapId);
     }
-    if (dateTo) {
-      conditions.push('hdn.ngay_nhap <= ?');
-      params.push(dateTo);
+    if (soLuong != null) {
+      conditions.push('ABS(COALESCE(ct.so_luong, 0) - ?) < 0.0001');
+      params.push(soLuong);
+    }
+    if (donGia != null) {
+      conditions.push('ABS(COALESCE(ct.don_gia, 0) - ?) < 0.5');
+      params.push(donGia);
+    }
+    const soHdLike = toSqlLikePattern(soHopDong);
+    if (soHdLike) {
+      conditions.push('hdm.so_hop_dong LIKE ?');
+      params.push(soHdLike);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 

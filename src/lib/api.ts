@@ -506,14 +506,25 @@ export const vatTuApi = {
 };
 
 // ===================== BANG CHI TIET =====================
+export type BangChiTietParams = {
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  khach_hang_id?: string;
+  nha_cung_cap_id?: string;
+  so_luong?: string;
+  don_gia?: string;
+  so_hop_dong?: string;
+};
+
 export const bangChiTietApi = {
-  hopDongBan: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+  hopDongBan: (params: BangChiTietParams = {}) =>
     request<{ data: any[]; total: number }>(`/bang-chi-tiet/hop-dong-ban${buildQuery(params)}`),
 
-  hopDongMua: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+  hopDongMua: (params: BangChiTietParams = {}) =>
     request<{ data: any[]; total: number }>(`/bang-chi-tiet/hop-dong-mua${buildQuery(params)}`),
 
-  hoaDonNhap: (params: { search?: string; date_from?: string; date_to?: string } = {}) =>
+  hoaDonNhap: (params: BangChiTietParams = {}) =>
     request<{ data: any[]; total: number }>(`/bang-chi-tiet/hoa-don-nhap${buildQuery(params)}`),
 };
 
