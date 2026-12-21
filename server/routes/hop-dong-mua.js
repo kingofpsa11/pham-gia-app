@@ -4,6 +4,11 @@ import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
 import { resolveVatTuIdForChiTiet } from '../utils/vatTuResolve.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
+import {
+  loadLinkedChungTu,
+  assertCanSyncLinkedChungTu,
+  syncLinkedChungTuFromHopDongMua,
+} from '../utils/hopDongMuaSyncChungTu.js';
 
 const router = Router();
 
@@ -450,11 +455,13 @@ router.get('/hop-dong-mua/:id', async (req, res) => {
        ORDER BY UNIX_TIMESTAMP(pnh.ngay_nhap) DESC, pnh.id DESC`,
       [req.params.id],
     );
+    const linked = await loadLinkedChungTu(req.params.id);
     return res.json({
       data: {
         ...hdm,
         chi_tiet: chiTiet,
         phieu_nhap_lien_quan: phieuNhap,
+        hoa_don_lien_quan: linked.hoa_don_nhap,
       },
     });
   } catch (err) {
@@ -519,6 +526,17 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
+    const capNhatChungTu = Boolean(body.cap_nhat_chung_tu_lien_quan);
+    let oldLinesForSync = [];
+    if (capNhatChungTu && body.chi_tiet) {
+      const prepared = [];
+      for (const ct of body.chi_tiet) {
+        const vatTuId = await resolveVatTuIdForChiTiet(ct);
+        prepared.push({ ...ct, vat_tu_id: vatTuId });
+      }
+      const check = await assertCanSyncLinkedChungTu(id, prepared);
+      oldLinesForSync = check.oldLines || [];
+    }
     await query(
       `UPDATE hop_dong_mua
        SET so_hop_dong=?, ten_du_an=?, ngay_ky=?, nha_cung_cap_id=?, tong_gia_tri=?, ghi_chu=?
@@ -627,8 +645,13 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
         ]);
       }
     }
-    return res.json({ success: true });
+    let capNhat = null;
+    if (capNhatChungTu) {
+      capNhat = await syncLinkedChungTuFromHopDongMua(id, oldLinesForSync);
+    }
+    return res.json({ success: true, cap_nhat_chung_tu: capNhat });
   } catch (err) {
+    if (err?.status) return res.status(err.status).json({ error: err.message });
     return dbErrorResponse(res, err, 'Không thể cập nhật hợp đồng mua');
   }
 });
