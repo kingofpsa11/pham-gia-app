@@ -393,6 +393,8 @@ export default function BaoGiaDetail() {
                       <HardDrive className="w-3.5 h-3.5" />
                       {tenFolderHienThi}
                     </a>
+                  ) : storedFolderName || tenFolderHienThi ? (
+                    <span className="text-sm font-semibold text-gray-800">{tenFolderHienThi}</span>
                   ) : (
                     <span className="text-gray-400">Chưa tạo</span>
                   ),

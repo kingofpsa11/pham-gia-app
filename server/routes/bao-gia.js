@@ -10,7 +10,7 @@ import {
 } from '../utils/soTrungNam.js';
 import { nextSoHopDongBan } from '../utils/soChungTu.js';
 import { optionalAuth } from '../middleware/auth.js';
-import { ensureBaoGiaDriveFolders } from '../utils/baoGiaDrive.js';
+import { ensureBaoGiaDriveFolders, resolveTenFolderBaoGia } from '../utils/baoGiaDrive.js';
 import { ensureHopDongDriveFolders } from '../utils/hopDongDrive.js';
 import { copyDriveFolderContents, getValidAccessToken } from '../utils/googleDrive.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
@@ -218,6 +218,13 @@ router.post('/bao-gia', async (req, res) => {
         return res.status(409).json({ error: messageBaoGiaTrung(soBaoGia, nam) });
       }
     }
+    const khRow = await queryOne('SELECT ten_cong_ty FROM khach_hang WHERE id = ?', [body.khach_hang_id]);
+    const tenFolderDuAn = resolveTenFolderBaoGia(
+      stt,
+      khRow?.ten_cong_ty || '',
+      body.ten_du_an || '',
+      body.ten_folder_du_an,
+    );
     const result = await query(
       `INSERT INTO bao_gia (stt, so_bao_gia, ngay_bao_gia, khach_hang_id, ten_du_an, phien_ban, mau_bao_gia, che_do_van_chuyen, phi_van_chuyen, ten_folder_du_an, id_folder_du_an, hop_dong_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -231,7 +238,7 @@ router.post('/bao-gia', async (req, res) => {
         mau,
         body.che_do_van_chuyen || 0,
         body.phi_van_chuyen || 0,
-        body.ten_folder_du_an || '',
+        tenFolderDuAn,
         body.id_folder_du_an || '',
         body.hop_dong_id || null,
       ]
