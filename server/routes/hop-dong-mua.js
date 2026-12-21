@@ -26,13 +26,13 @@ async function enrichChiTietWithNhap(hdmId, chiTiet) {
      GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id`,
     [hdmId],
   );
-  const byHdmct = new Map();
+  const byHdmctVt = new Map();
   const byVatTu = new Map();
   for (const r of nhapRows) {
     const qty = Number(r.so_luong_da_nhap) || 0;
     if (r.hop_dong_mua_chi_tiet_id) {
-      const k = Number(r.hop_dong_mua_chi_tiet_id);
-      byHdmct.set(k, (byHdmct.get(k) || 0) + qty);
+      const k = `${Number(r.hop_dong_mua_chi_tiet_id)}:${Number(r.vat_tu_id) || 0}`;
+      byHdmctVt.set(k, (byHdmctVt.get(k) || 0) + qty);
     } else if (r.vat_tu_id) {
       const k = Number(r.vat_tu_id);
       byVatTu.set(k, (byVatTu.get(k) || 0) + qty);
@@ -40,9 +40,9 @@ async function enrichChiTietWithNhap(hdmId, chiTiet) {
   }
 
   return chiTiet.map((ct) => {
-    const fromLine = byHdmct.get(Number(ct.id)) || 0;
+    const fromLine = byHdmctVt.get(`${Number(ct.id)}:${Number(ct.vat_tu_id) || 0}`) || 0;
     const fromVt = ct.vat_tu_id ? byVatTu.get(Number(ct.vat_tu_id)) || 0 : 0;
-    // Ưu tiên khớp theo dòng HĐM; nếu không có thì theo vat_tu (phiếu nhập không gắn dòng)
+    // Chỉ tính phiếu cùng dòng HĐ và cùng mã vật tư; phiếu mã cũ không cộng vào dòng mã mới
     const soLuongDaNhap = fromLine > 0 ? fromLine : fromVt;
     const soLuong = Number(ct.so_luong) || 0;
     return {
@@ -82,12 +82,12 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         LEFT JOIN (
           SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
           FROM hoa_don_nhap_chi_tiet hdnct
@@ -140,12 +140,12 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         LEFT JOIN (
           SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
           FROM hoa_don_nhap_chi_tiet hdnct
@@ -164,13 +164,13 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
             ${excludePnhId > 0 ? 'AND pnh.id <> ?' : ''}
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         WHERE ct.hop_dong_mua_id = hdm.id
           AND ct.vat_tu_id IS NOT NULL
           AND ct.so_luong > COALESCE(nhap.da_nhap, 0)
@@ -302,13 +302,13 @@ router.get('/hop-dong-mua/dong-chua-nhap', async (req, res) => {
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
            ${excludePnhId > 0 ? 'AND pnh.id <> ?' : ''}
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        WHERE ct.hop_dong_mua_id = ?
        ORDER BY ct.id ASC`,
       excludePnhId > 0 ? [excludePnhId, hdmId] : [hdmId],
@@ -389,12 +389,12 @@ router.get('/hop-dong-mua/dong-chua-xuat-hoa-don', async (req, res) => {
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        LEFT JOIN (
          SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
          FROM hoa_don_nhap_chi_tiet hdnct

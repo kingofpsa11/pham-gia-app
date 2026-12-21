@@ -74,11 +74,11 @@ async function assertHdnHeaderLineConsistency(headerHdmId, chiTiet, excludeHdnId
        FROM hop_dong_mua_chi_tiet ct
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        LEFT JOIN (
          SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
          FROM hoa_don_nhap_chi_tiet hdnct
@@ -131,12 +131,12 @@ async function assertHdnQtyWithinNhap(chiTiet, excludeHdnId = null) {
        FROM hop_dong_mua_chi_tiet ct
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        LEFT JOIN (
          SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
          FROM hoa_don_nhap_chi_tiet hdnct
@@ -558,12 +558,12 @@ router.post('/hoa-don-nhap/goi-y-lien-ket', async (req, res) => {
          FROM hop_dong_mua_chi_tiet ct
          LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
          LEFT JOIN (
-           SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+           SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
            FROM phieu_nhap_hang_chi_tiet pnhct
            INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
            WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-           GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-         ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+           GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+         ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
          LEFT JOIN (
            SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
            FROM hoa_don_nhap_chi_tiet hdnct
