@@ -301,9 +301,11 @@ export default function BangChiTietPage() {
   }
 
   const tableClass =
-    'w-full table-fixed list-table-mua [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5';
+    'w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
   const wrapCell = 'table-cell !whitespace-normal break-words align-top';
-  const nowrapCell = 'table-cell whitespace-nowrap align-top';
+  const docNoCell =
+    'table-cell !whitespace-normal break-words align-top font-medium text-gray-900 leading-snug text-[12px] sm:text-[13px]';
+  const dateCell = 'table-cell whitespace-nowrap align-top text-gray-500';
   const moneyCell = 'table-cell whitespace-nowrap align-top text-right tabular-nums text-[13px]';
 
   return (
@@ -455,8 +457,8 @@ export default function BangChiTietPage() {
             {tab === 'hop-dong-ban' && (
               <table className={tableClass}>
                 <colgroup>
-                  <col style={{ width: 108 }} />
-                  <col style={{ width: 84 }} />
+                  <col style={{ width: 132 }} />
+                  <col style={{ width: 88 }} />
                   <col style={{ width: '13%' }} />
                   <col style={{ width: 78 }} />
                   <col />
@@ -483,8 +485,8 @@ export default function BangChiTietPage() {
                 <tbody className="divide-y divide-gray-200">
                   {pageRows.map((r) => (
                     <tr key={r.chi_tiet_id} className="hover:bg-gray-50">
-                      <td className={`${nowrapCell} font-medium text-gray-900`}>{r.so_hop_dong}</td>
-                      <td className={`${nowrapCell} text-gray-500`}>{formatDate(r.ngay_hop_dong)}</td>
+                      <td className={docNoCell}>{r.so_hop_dong}</td>
+                      <td className={dateCell}>{formatDate(r.ngay_hop_dong)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_cong_ty || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_theo_vat_tu || '—'}</td>
@@ -504,8 +506,8 @@ export default function BangChiTietPage() {
             {tab === 'hop-dong-mua' && (
               <table className={tableClass}>
                 <colgroup>
-                  <col style={{ width: 118 }} />
-                  <col style={{ width: 84 }} />
+                  <col style={{ width: 132 }} />
+                  <col style={{ width: 88 }} />
                   <col style={{ width: '13%' }} />
                   <col style={{ width: 78 }} />
                   <col />
@@ -532,8 +534,8 @@ export default function BangChiTietPage() {
                 <tbody className="divide-y divide-gray-200">
                   {pageRows.map((r) => (
                     <tr key={r.chi_tiet_id} className="hover:bg-gray-50">
-                      <td className={`${nowrapCell} font-medium text-gray-900`}>{r.so_hop_dong}</td>
-                      <td className={`${nowrapCell} text-gray-500`}>{formatDate(r.ngay_ky)}</td>
+                      <td className={docNoCell}>{r.so_hop_dong}</td>
+                      <td className={dateCell}>{formatDate(r.ngay_ky)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_nha_cung_cap || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
                       <td className={`${wrapCell} text-gray-900`}>{r.ten_san_pham || '—'}</td>
@@ -553,8 +555,8 @@ export default function BangChiTietPage() {
             {tab === 'hoa-don-nhap' && (
               <table className={tableClass}>
                 <colgroup>
-                  <col style={{ width: 116 }} />
-                  <col style={{ width: 84 }} />
+                  <col style={{ width: 128 }} />
+                  <col style={{ width: 88 }} />
                   <col style={{ width: '12%' }} />
                   <col style={{ width: 118 }} />
                   <col style={{ width: 76 }} />
@@ -583,8 +585,8 @@ export default function BangChiTietPage() {
                 <tbody className="divide-y divide-gray-200">
                   {pageRows.map((r) => (
                     <tr key={r.chi_tiet_id} className="hover:bg-gray-50">
-                      <td className={`${nowrapCell} font-medium text-gray-900`}>{r.so_hoa_don}</td>
-                      <td className={`${nowrapCell} text-gray-500`}>{formatDate(r.ngay_nhap)}</td>
+                      <td className={docNoCell}>{r.so_hoa_don}</td>
+                      <td className={dateCell}>{formatDate(r.ngay_nhap)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_nha_cung_cap || '—'}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.so_hop_dong_mua || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
