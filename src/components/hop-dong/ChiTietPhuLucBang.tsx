@@ -79,8 +79,10 @@ function sttBadge(index: number) {
   );
 }
 
-function textareaRows(text: string, charsPerLine = 24): number {
-  return Math.min(8, Math.max(2, Math.ceil((text || '').length / charsPerLine)));
+function textareaRows(text: string, charsPerLine = 20): number {
+  const explicitLines = ((text || '').match(/\n/g)?.length ?? 0) + 1;
+  const fromLen = Math.ceil((text || '').length / charsPerLine);
+  return Math.min(10, Math.max(3, explicitLines, fromLen));
 }
 
 /** Ô Tên SP (CSDL) — viền xanh, tự cao theo nội dung (không cắt). */
@@ -218,9 +220,9 @@ export default function ChiTietPhuLucBang({
                     <>
                       <textarea
                         value={src.ten_san_pham}
-                        rows={textareaRows(src.ten_san_pham || '', 22)}
+                        rows={textareaRows(src.ten_san_pham || '')}
                         onChange={(e) => onPatchLine(src.id, { ten_san_pham: e.target.value })}
-                        className={`${inputCls} resize-y min-h-[2.75rem] whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300 overflow-visible`}
+                        className={`${inputCls} resize-y min-h-[3.25rem] whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300`}
                         placeholder="Tên trên HĐ..."
                       />
                       {ghiChuView}
