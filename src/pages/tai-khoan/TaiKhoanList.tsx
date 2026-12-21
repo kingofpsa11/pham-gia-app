@@ -228,8 +228,8 @@ export default function TaiKhoanList() {
 
       {/* Account List */}
       {loading || data.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full">
+          <div className="overflow-x-auto rounded-lg border border-gray-200">
+          <table className="w-full list-table-mua">
             <thead>
               <tr>
                 <th className="table-header w-10"></th>
@@ -328,7 +328,7 @@ export default function TaiKhoanList() {
                               <p className="text-sm text-gray-400 py-4 text-center">Không có giao dịch nào</p>
                             ) : (
                               <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                <table className="w-full">
+                                <table className="w-full list-table-mua">
                                   <thead>
                                     <tr>
                                       <th className="table-header">Ngày</th>

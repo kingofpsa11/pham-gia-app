@@ -516,7 +516,7 @@ export default function BaoCaoTonKhoPage() {
 
       {loading || rows.length > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-          <table className="w-full min-w-[900px]">
+          <table className="w-full min-w-[900px] list-table-mua">
             <thead className="bg-gray-50">
               <tr>
                 <th className="table-header w-10" />

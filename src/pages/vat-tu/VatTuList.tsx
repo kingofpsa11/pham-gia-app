@@ -445,7 +445,7 @@ export default function VatTuList() {
       {loading || data.length > 0 ? (
         <div className="space-y-4">
           <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full min-w-[640px]">
+            <table className="w-full min-w-[640px] list-table-mua">
               <thead>
                 <tr>
                   <SortHeader column="ma_vat_tu" label="Mã" />

@@ -502,7 +502,7 @@ function NhomLonThuChiTable({
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full">
+      <table className="w-full list-table-mua">
         <thead>
           <tr>
             <th className="table-header">Hạng mục lớn</th>
@@ -590,7 +590,7 @@ function NamedTotalTable({
   }
   return (
     <div className="overflow-x-auto">
-      <table className="w-full">
+      <table className="w-full list-table-mua">
         <thead>
           <tr>
             <th className="table-header">Hạng mục</th>
@@ -1314,7 +1314,7 @@ export default function PhanTichDongTienPage() {
                           </div>
                         </div>
                         <div className="card-body p-0 overflow-x-auto">
-                          <table className="w-full">
+                          <table className="w-full list-table-mua">
                             <thead>
                               <tr>
                                 <th className="table-header">Nhóm nhỏ</th>
@@ -1411,7 +1411,7 @@ export default function PhanTichDongTienPage() {
                             </button>
                           </div>
                           <div className="card-body p-0 overflow-x-auto">
-                            <table className="w-full">
+                            <table className="w-full list-table-mua">
                               <thead>
                                 <tr>
                                   <th className="table-header w-28">Ngày</th>
@@ -1635,7 +1635,7 @@ export default function PhanTichDongTienPage() {
                         </button>
                       </div>
                       <div className="card-body p-0 overflow-x-auto">
-                        <table className="w-full">
+                        <table className="w-full list-table-mua">
                           <thead>
                             <tr>
                               <th className="table-header w-28">Ngày</th>
@@ -1854,7 +1854,7 @@ export default function PhanTichDongTienPage() {
                       <h2 className="text-lg font-semibold text-gray-900">Bảng xu hướng theo tháng</h2>
                     </div>
                     <div className="card-body p-0 overflow-x-auto">
-                      <table className="w-full">
+                      <table className="w-full list-table-mua">
                         <thead>
                           <tr>
                             <th className="table-header w-24">Tháng</th>
@@ -1921,7 +1921,7 @@ export default function PhanTichDongTienPage() {
                       </p>
                     </div>
                     <div className="card-body p-0 overflow-x-auto">
-                      <table className="w-full">
+                      <table className="w-full list-table-mua">
                         <thead>
                           <tr>
                             <th className="table-header">Tài khoản</th>

@@ -209,7 +209,7 @@ export default function PhieuGiaoHangList() {
 
               <div className="desktop-only-table">
                 <div className="table-scroll">
-                  <table className="w-full">
+                  <table className="w-full list-table-mua">
                     <thead>
                       <tr>
                         <th className="table-header">Số phiếu</th>

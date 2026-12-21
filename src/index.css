@@ -108,7 +108,13 @@
 
   .hop-dong-ban-list-table .table-header,
   .hop-dong-ban-list-table .table-cell {
-    @apply px-2 py-2;
+    @apply px-1.5 py-2;
+  }
+
+  /* Danh sách: padding như Hợp đồng mua (text-xs / text-sm giữ từ table-header / table-cell) */
+  .list-table-mua .table-header,
+  .list-table-mua .table-cell {
+    @apply px-1.5 py-2;
   }
 
   .page-header {
