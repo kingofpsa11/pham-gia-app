@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import {
   applyVanChuyenToChiTiet,
@@ -79,10 +79,11 @@ function sttBadge(index: number) {
   );
 }
 
-function textareaRows(text: string, charsPerLine = 20): number {
+/** Ước lượng số dòng theo wrap thực tế (~14 ký tự/dòng trong cột form). */
+function textareaRows(text: string, charsPerLine = 14): number {
   const explicitLines = ((text || '').match(/\n/g)?.length ?? 0) + 1;
   const fromLen = Math.ceil((text || '').length / charsPerLine);
-  return Math.min(10, Math.max(3, explicitLines, fromLen));
+  return Math.min(12, Math.max(3, explicitLines, fromLen));
 }
 
 /** Ô Tên SP (CSDL) — viền xanh, tự cao theo nội dung (không cắt). */
