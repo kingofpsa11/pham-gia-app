@@ -82,7 +82,7 @@ async function handleWordExportResponse(resp: Response, fallbackFileName: string
   return { savedToDrive: false as const, driveWarning };
 }
 
-type TabKey = 'chi-tiet' | 'tai-chinh';
+type TabKey = 'chi-tiet' | 'giao-hang' | 'tai-chinh';
 
 function isDongTienThu(dt: DongTienMoi): boolean {
   if (dt.loai_giao_dich === 'thu') return true;
@@ -552,6 +552,31 @@ export default function HopDongDetail() {
     }
   }
 
+  function renderHopDongInfoBlock() {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-gray-50 overflow-hidden">
+        <div className="sm:hidden divide-y divide-gray-100 px-3">
+          {hopDongInfoFields.map((field) => (
+            <div key={field.label} className="flex items-start justify-between gap-3 py-2 text-sm">
+              <span className="text-gray-500 shrink-0">{field.label}</span>
+              <span className="font-semibold text-gray-900 text-right min-w-0 break-words">
+                {field.value}
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="hidden sm:grid grid-cols-2 lg:grid-cols-4 gap-4 px-4 py-4">
+          {hopDongInfoFields.map((field) => (
+            <div key={field.label} className="min-w-0">
+              <p className="text-xs font-medium text-gray-500">{field.label}</p>
+              <div className="text-sm font-semibold text-gray-900 mt-0.5 break-words">{field.value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   function renderPhieuGiaoHangCard() {
     return (
       <div className="card">
@@ -821,27 +846,6 @@ export default function HopDongDetail() {
             </>
           )}
         </div>
-
-        <div className="rounded-lg border border-gray-200 bg-gray-50 overflow-hidden">
-          <div className="sm:hidden divide-y divide-gray-100 px-3">
-            {hopDongInfoFields.map((field) => (
-              <div key={field.label} className="flex items-start justify-between gap-3 py-2 text-sm">
-                <span className="text-gray-500 shrink-0">{field.label}</span>
-                <span className="font-semibold text-gray-900 text-right min-w-0 break-words">
-                  {field.value}
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="hidden sm:grid grid-cols-2 lg:grid-cols-4 gap-4 px-4 py-4">
-            {hopDongInfoFields.map((field) => (
-              <div key={field.label} className="min-w-0">
-                <p className="text-xs font-medium text-gray-500">{field.label}</p>
-                <div className="text-sm font-semibold text-gray-900 mt-0.5 break-words">{field.value}</div>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       <div className="border-b border-gray-200">
@@ -860,6 +864,21 @@ export default function HopDongDetail() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('giao-hang')}
+            className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+              activeTab === 'giao-hang'
+                ? 'border-primary-600 text-primary-600'
+                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+            }`}
+          >
+            <Truck className="w-4 h-4" />
+            Giao hàng
+            {phieuGiaoList.length > 0 && (
+              <span className="text-xs font-normal text-gray-400">({phieuGiaoList.length})</span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('tai-chinh')}
             className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
               activeTab === 'tai-chinh'
@@ -875,6 +894,8 @@ export default function HopDongDetail() {
 
       {activeTab === 'chi-tiet' && (
       <>
+      {renderHopDongInfoBlock()}
+
       {/* Chi tiet hop dong */}
       <div className="card">
         <div className="card-header flex items-center justify-between gap-3">
@@ -1027,10 +1048,10 @@ export default function HopDongDetail() {
           )}
         </div>
       </div>
-
-      {renderPhieuGiaoHangCard()}
       </>
       )}
+
+      {activeTab === 'giao-hang' && renderPhieuGiaoHangCard()}
 
       {activeTab === 'tai-chinh' && (
       <div className="space-y-6">
@@ -1072,8 +1093,6 @@ export default function HopDongDetail() {
             <p className="text-xl font-bold text-primary-600">{formatVND(tongThanhToan)}</p>
           </div>
         </div>
-
-        {renderPhieuGiaoHangCard()}
 
         <div className="card">
           <div className="card-header flex flex-wrap items-center justify-between gap-3">
