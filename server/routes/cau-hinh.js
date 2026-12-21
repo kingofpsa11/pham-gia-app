@@ -5,8 +5,54 @@ import multer from 'multer';
 import { query, queryOne } from '../db.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { TEMPLATES_UPLOAD_DIR } from '../utils/uploadPaths.js';
+import { BUILTIN_TEMPLATES_DIR } from '../utils/loadTemplate.js';
 
 const router = Router();
+
+const BUILTIN_FALLBACKS = {
+  mau_hop_dong_pidi: 'mau_hop_dong_pidi.docx',
+};
+
+function parseTemplateMeta(value) {
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTemplateFile(configKey) {
+  const row = await queryOne('SELECT value FROM cau_hinh WHERE `key` = ?', [configKey]);
+  const meta = parseTemplateMeta(row?.value);
+  if (meta?.path) {
+    const uploadRoot = path.resolve(TEMPLATES_UPLOAD_DIR);
+    const absPath = path.resolve(uploadRoot, meta.path);
+    if (absPath === uploadRoot || absPath.startsWith(uploadRoot + path.sep)) {
+      try {
+        await fs.access(absPath);
+        return {
+          absPath,
+          downloadName: meta.name || path.basename(meta.path),
+          source: 'upload',
+        };
+      } catch {
+        // File upload mất thì dùng mẫu sẵn nếu có.
+      }
+    }
+  }
+  const fallbackFile = BUILTIN_FALLBACKS[configKey];
+  if (fallbackFile) {
+    const absPath = path.join(BUILTIN_TEMPLATES_DIR, fallbackFile);
+    try {
+      await fs.access(absPath);
+      return { absPath, downloadName: fallbackFile, source: 'builtin' };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -27,6 +73,28 @@ const upload = multer({
     const msg = isWord ? 'Chỉ chấp nhận file Word (.docx)' : 'Chỉ chấp nhận file Excel';
     cb(ok ? null : new Error(msg), ok);
   },
+});
+
+router.get('/cau-hinh/:key/file', requireAdmin, async (req, res) => {
+  try {
+    const file = await resolveTemplateFile(req.params.key);
+    if (!file) {
+      return res.status(404).json({ error: 'Không tìm thấy file mẫu' });
+    }
+    const encodedName = encodeURIComponent(file.downloadName);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.downloadName.replace(/[^\x20-\x7E]/g, '_')}"; filename*=UTF-8''${encodedName}`,
+    );
+    return res.sendFile(file.absPath);
+  } catch (err) {
+    console.error('GET /api/cau-hinh/:key/file error:', err.message);
+    return res.status(500).json({ error: 'Không thể tải file mẫu', message: err.message });
+  }
 });
 
 router.get('/cau-hinh/:key', requireAdmin, async (req, res) => {

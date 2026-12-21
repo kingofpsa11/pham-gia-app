@@ -22,7 +22,8 @@ interface UserProfileRow {
 
 interface TemplateMeta {
   name: string;
-  url: string;
+  url?: string;
+  path?: string;
 }
 
 const MAU_KEYS: { key: string; label: string }[] = [
@@ -37,10 +38,12 @@ function TemplateUploadCard({
   configKey,
   label,
   fileType = 'excel',
+  builtinFallback,
 }: {
   configKey: string;
   label: string;
   fileType?: 'excel' | 'word';
+  builtinFallback?: { name: string; downloadUrl: string };
 }) {
   const acceptExt = fileType === 'word' ? '.docx' : '.xlsx,.xls';
   const acceptHint = fileType === 'word' ? '.docx' : '.xlsx, .xls';
@@ -115,10 +118,15 @@ function TemplateUploadCard({
       setMeta(null);
       setUpdatedAt(null);
       addToast('success', `Đã xóa mẫu "${label}"`);
+      if (builtinFallback) fetchMeta();
     } catch {
       addToast('error', 'Không thể xóa mẫu');
     }
   }
+
+  const currentName = meta?.name || builtinFallback?.name || null;
+  const downloadUrl = builtinFallback?.downloadUrl || meta?.url || null;
+  const showingBuiltin = !meta && !!builtinFallback;
 
   return (
     <div className="flex items-center justify-between p-4 rounded-xl border border-gray-200 bg-gray-50 hover:border-blue-200 transition-colors">
@@ -130,21 +138,29 @@ function TemplateUploadCard({
           <p className="text-sm font-semibold text-gray-800">{label}</p>
           {loadingMeta ? (
             <p className="text-xs text-gray-400">Đang tải...</p>
-          ) : meta ? (
+          ) : currentName ? (
             <div className="flex items-center gap-1.5 mt-0.5">
               <CheckCircle className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />
-              <a
-                href={meta.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-blue-600 hover:underline truncate max-w-[220px]"
-                title={meta.name}
-              >
-                {meta.name}
-              </a>
-              {updatedAt && (
-                <span className="text-xs text-gray-400 flex-shrink-0">· {formatDate(updatedAt)}</span>
+              {downloadUrl ? (
+                <a
+                  href={downloadUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs text-blue-600 hover:underline truncate max-w-[220px]"
+                  title={currentName}
+                >
+                  {currentName}
+                </a>
+              ) : (
+                <span className="text-xs text-gray-700 truncate max-w-[220px]" title={currentName}>
+                  {currentName}
+                </span>
               )}
+              {showingBuiltin ? (
+                <span className="text-xs text-gray-400 flex-shrink-0">· mẫu sẵn</span>
+              ) : updatedAt ? (
+                <span className="text-xs text-gray-400 flex-shrink-0">· {formatDate(updatedAt)}</span>
+              ) : null}
             </div>
           ) : (
             <p className="text-xs text-gray-400 mt-0.5">Chưa có file mẫu — chỉ chấp nhận {acceptHint}</p>
@@ -168,7 +184,7 @@ function TemplateUploadCard({
             : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'
         }`}>
           <Upload className="w-3.5 h-3.5" />
-          {uploading ? 'Đang tải...' : meta ? 'Cập nhật' : 'Upload'}
+          {uploading ? 'Đang tải...' : meta || builtinFallback ? 'Cập nhật' : 'Upload'}
           <input
             ref={inputRef}
             type="file"
@@ -1299,6 +1315,15 @@ export default function CaiDatPage() {
                   </p>
                 </div>
                 <TemplateUploadCard configKey="mau_hop_dong" label="Mẫu hợp đồng" fileType="word" />
+                <TemplateUploadCard
+                  configKey="mau_hop_dong_pidi"
+                  label="Mẫu hợp đồng PIDI"
+                  fileType="word"
+                  builtinFallback={{
+                    name: 'mau_hop_dong_pidi.docx',
+                    downloadUrl: '/api/cau-hinh/mau_hop_dong_pidi/file',
+                  }}
+                />
                 <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-xs text-gray-600 space-y-1">
                   <p className="font-semibold text-gray-800">Placeholder hỗ trợ:</p>
                   <p>
