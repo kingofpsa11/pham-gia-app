@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react';
+import type { ReactNode } from 'react';
 import {
   applyVanChuyenToChiTiet,
   formatNumber,
@@ -7,7 +7,8 @@ import {
   giaBanThuanChoLoiNhuan,
 } from '../../lib/utils';
 import type { ChiTietHopDongXem } from '../../lib/hopDongPhuLucChiTiet';
-import type { PhuLucHopDongChiTiet } from '../../types';
+import type { PhuLucHopDongChiTiet, VatTu } from '../../types';
+import VatTuFilterField from '../shared/VatTuFilterField';
 import NumInput from '../ui/NumInput';
 
 const inputCls =
@@ -25,11 +26,12 @@ const LOAI_CLASS: Record<string, string> = {
   tang: 'text-green-700',
 };
 
+/** Cùng độ rộng cột như `HopDongForm` (chế độ sửa), không cột Xóa. */
 function colGroup() {
   return (
     <colgroup>
       <col className="w-[3.25rem]" />
-      <col className="w-[5.5rem]" />
+      <col className="w-[3rem]" />
       <col className="w-[14%]" />
       <col className="w-[12%]" />
       <col className="w-[2.4rem]" />
@@ -42,12 +44,11 @@ function colGroup() {
       <col className="w-[5.2rem]" />
       <col className="w-[5.85rem]" />
       <col className="w-[3.1rem]" />
-      <col className="w-[4.25rem]" />
     </colgroup>
   );
 }
 
-function tableHead(showXoa: boolean) {
+function tableHead() {
   return (
     <thead>
       <tr className="bg-gray-50 border-b border-gray-200">
@@ -65,27 +66,8 @@ function tableHead(showXoa: boolean) {
         <th className="text-right text-blue-700">Giá HĐ</th>
         <th className="text-right text-gray-600">Thành tiền</th>
         <th className="text-right text-gray-600">VAT</th>
-        {showXoa ? <th className="text-center text-gray-600">Xóa</th> : null}
       </tr>
     </thead>
-  );
-}
-
-/** Ô tên SP (CSDL) chỉ đọc — cùng kiểu viền xanh như form HĐ bán. */
-function cellTenCsdl(text: string) {
-  const label = text || '—';
-  const bordered = Boolean(text?.trim());
-  return (
-    <div className="relative w-full pointer-events-none">
-      <Search className="absolute left-2 top-2 w-3 h-3 text-gray-400" />
-      <div
-        className={`input-field text-[13px] pl-7 pr-2 py-1 w-full min-h-[1.75rem] whitespace-pre-wrap break-words leading-snug bg-white ${
-          bordered ? 'border-green-400 ring-1 ring-green-400/25' : 'border-gray-200'
-        }`}
-      >
-        {label}
-      </div>
-    </div>
   );
 }
 
@@ -98,7 +80,41 @@ function sttBadge(index: number) {
 }
 
 function textareaRows(text: string): number {
-  return Math.min(6, Math.max(2, Math.ceil((text || '').length / 18)));
+  return Math.min(4, Math.max(1, Math.ceil((text || '').length / 28)));
+}
+
+function borderedReadonlyBox(children: ReactNode, className = '') {
+  return (
+    <div
+      className={`w-full px-1 py-1 text-[13px] border border-gray-200 rounded bg-white break-words whitespace-pre-wrap leading-snug ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function cellTenCsdlView(text: string, vatTuId: number | null | undefined, vatTuList: VatTu[]) {
+  const label = text?.trim() || '';
+  if (vatTuList.length > 0 && vatTuId) {
+    return (
+      <div className="pointer-events-none w-full">
+        <VatTuFilterField
+          value={String(vatTuId)}
+          onChange={() => {}}
+          options={vatTuList}
+          allowFreeText
+          textValue={label}
+          hideTonKho
+          getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || label}
+          className="w-full"
+        />
+      </div>
+    );
+  }
+  return borderedReadonlyBox(
+    label || '—',
+    label ? 'border-green-400 ring-1 ring-green-400/25 pl-7 relative' : '',
+  );
 }
 
 type RowCalc = {
@@ -143,7 +159,7 @@ function buildRowCalcs(rows: ChiTietHopDongXem[], cheDoVC: number, phiVC: number
   });
 }
 
-/** Bảng chi tiết phụ lục — cùng bố cục cột với form chi tiết hợp đồng bán. */
+/** Bảng chi tiết phụ lục — bố cục form chi tiết HĐ bán (ảnh tham chiếu). */
 export default function ChiTietPhuLucBang({
   mode,
   rows,
@@ -152,6 +168,7 @@ export default function ChiTietPhuLucBang({
   emptyText,
   onPatchLine,
   sourceLines,
+  vatTuList = [],
 }: {
   mode: 'view' | 'edit';
   rows: ChiTietHopDongXem[];
@@ -159,21 +176,20 @@ export default function ChiTietPhuLucBang({
   phiVC: number;
   emptyText: string;
   onPatchLine?: (id: number | undefined, patch: Partial<PhuLucHopDongChiTiet>) => void;
-  /** Dòng gốc phụ lục khi sửa — khớp id với `rows`. */
   sourceLines?: PhuLucHopDongChiTiet[];
+  vatTuList?: VatTu[];
 }) {
   if (rows.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
   }
 
   const calcs = buildRowCalcs(rows, cheDoVC, phiVC);
-  const showXoa = mode === 'edit';
 
   return (
-    <div className={`rounded-lg border-0 ${mode === 'edit' ? 'overflow-x-auto px-2 pb-2' : 'overflow-hidden'}`}>
+    <div className="overflow-x-auto px-2 pb-2">
       <table className="chi-tiet-compact w-full min-w-[980px]">
         {colGroup()}
-        {tableHead(showXoa)}
+        {tableHead()}
         <tbody>
           {calcs.map((row, idx) => {
             const { ct, sl, giaHD, giaVon, giaChua, giaBanCoVc, thanhTien, laiPct } = row;
@@ -183,7 +199,7 @@ export default function ChiTietPhuLucBang({
               mode === 'edit' && loai
                 ? `${LOAI_LABEL[loai] || loai}${sl !== 0 ? ` ${sl > 0 ? '+' : ''}${formatNumber(sl)}` : ''}`
                 : null;
-            const ghiChu =
+            const ghiChuView =
               !loaiNote && ct.ghi_chu_dong ? (
                 <div className="text-[12px] font-semibold text-primary-700 mt-0.5 leading-snug">{ct.ghi_chu_dong}</div>
               ) : loaiNote ? (
@@ -192,51 +208,70 @@ export default function ChiTietPhuLucBang({
                 </div>
               ) : null;
 
+            const tenCsdl = ct.ten_theo_vat_tu || '';
+
             return (
               <tr key={ct.id ?? idx} className="border-b border-gray-100 hover:bg-blue-50/30 transition-colors">
-                <td className="text-center align-middle px-0.5">
+                <td className="text-center align-middle px-0.5 py-1">
                   <div className="flex justify-center">{sttBadge(idx + 1)}</div>
                 </td>
-                <td className="align-middle font-medium text-slate-600 text-[12px] break-all leading-snug">
+                <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px] py-1">
                   {ct.ma_vat_tu || '—'}
                 </td>
-                <td className="chi-tiet-name">
-                  {mode === 'edit' ? cellTenCsdl(ct.ten_theo_vat_tu || '') : cellTenCsdl(ct.ten_theo_vat_tu || '—')}
+                <td className="chi-tiet-name align-top py-1">
+                  {mode === 'edit' ? (
+                    <div className="pointer-events-none w-full">
+                      <VatTuFilterField
+                        value={src?.vat_tu_id ? String(src.vat_tu_id) : ''}
+                        onChange={() => {}}
+                        options={vatTuList}
+                        allowFreeText
+                        textValue={tenCsdl}
+                        hideTonKho
+                        getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || tenCsdl}
+                        className="w-full"
+                      />
+                    </div>
+                  ) : (
+                    cellTenCsdlView(tenCsdl, ct.vat_tu_id, vatTuList)
+                  )}
                 </td>
-                <td className="chi-tiet-name font-medium text-gray-900">
+                <td className="chi-tiet-name font-medium text-gray-900 align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <>
                       <textarea
                         value={src.ten_san_pham}
                         rows={textareaRows(src.ten_san_pham || '')}
                         onChange={(e) => onPatchLine(src.id, { ten_san_pham: e.target.value })}
-                        className={`${inputCls} resize-y min-h-[2.5rem] whitespace-pre-wrap break-words leading-snug input-field`}
+                        className={`${inputCls} resize-none whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300`}
                         placeholder="Tên trên HĐ..."
                       />
-                      {ghiChu}
+                      {ghiChuView}
                     </>
                   ) : (
-                    <>
-                      <div>{ct.ten_san_pham || '—'}</div>
-                      {ghiChu}
-                    </>
+                    borderedReadonlyBox(
+                      <>
+                        <div>{ct.ten_san_pham || '—'}</div>
+                        {ghiChuView}
+                      </>,
+                    )
                   )}
                 </td>
-                <td className="text-center text-gray-500">
+                <td className="text-center text-gray-500 align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <input
                       type="text"
                       value={src.don_vi || ''}
                       onChange={(e) => onPatchLine(src.id, { don_vi: e.target.value })}
-                      className={`${inputCls} text-center`}
+                      className={`${inputCls} text-center border border-gray-200 bg-white`}
                       placeholder="ĐV"
                     />
                   ) : (
                     ct.don_vi
                   )}
                 </td>
-                <td className="num-col">{formatNumber(sl)}</td>
-                <td className="num-col">
+                <td className="num-col align-top py-1">{formatNumber(sl)}</td>
+                <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={giaVon}
@@ -249,26 +284,36 @@ export default function ChiTietPhuLucBang({
                     <span className="text-blue-700">{formatVND(giaVon)}</span>
                   )}
                 </td>
-                <td className={`num-col font-medium ${laiPct >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                <td className={`num-col font-medium align-top py-1 ${laiPct >= 0 ? 'text-green-600' : 'text-red-500'}`}>
                   {laiPct}%
                 </td>
-                <td className="num-col text-gray-700">{formatVND(giaChua)}</td>
-                <td className="num-col font-semibold text-blue-700">
+                <td className="num-col text-gray-700 align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
-                      value={giaBanCoVc}
+                      value={giaChua}
                       onChange={(v) => onPatchLine(src.id, { gia_ban_thuc_te: v })}
                       format="money"
-                      className={`${inputCls} text-right tabular-nums font-semibold text-blue-700`}
+                      className={`${inputCls} text-right tabular-nums text-gray-700`}
                       min={0}
                     />
-                  ) : giaBanCoVc > 0 ? (
-                    formatVND(giaBanCoVc)
                   ) : (
-                    <span className="text-gray-400 font-normal">0</span>
+                    formatVND(giaChua)
                   )}
                 </td>
-                <td className="num-col">
+                <td className="num-col font-semibold text-blue-700 align-top py-1">
+                  <div>{giaBanCoVc > 0 ? formatVND(giaBanCoVc) : <span className="text-gray-400 font-normal">0 ₫</span>}</div>
+                  {mode === 'edit' && onPatchLine && src && cheDoVC !== 0 ? (
+                    <NumInput
+                      value={Number(src.gia_ban_thuc_te) || giaBanCoVc}
+                      onChange={(v) => onPatchLine(src.id, { gia_ban_thuc_te: v })}
+                      format="money"
+                      className={`${inputCls} mt-0.5 text-right tabular-nums text-blue-700`}
+                      min={0}
+                      title="Giá bán gồm VC (sửa khi HĐ chia phí VC)"
+                    />
+                  ) : null}
+                </td>
+                <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={Number(src.chenh_lech_phan_tram) || 0}
@@ -282,7 +327,7 @@ export default function ChiTietPhuLucBang({
                     <span className="text-orange-600 font-medium">{formatPercent(ct.chenh_lech_phan_tram)}</span>
                   )}
                 </td>
-                <td className="num-col">
+                <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={giaHD}
@@ -295,10 +340,10 @@ export default function ChiTietPhuLucBang({
                     <span className="text-blue-700 font-semibold">{formatVND(giaHD)}</span>
                   )}
                 </td>
-                <td className="num-col font-semibold text-gray-800">
-                  {thanhTien > 0 ? formatVND(thanhTien) : <span className="text-gray-400 font-normal">0</span>}
+                <td className="num-col font-semibold text-gray-800 align-top py-1">
+                  {thanhTien > 0 ? formatVND(thanhTien) : <span className="text-gray-400 font-normal">0 ₫</span>}
                 </td>
-                <td className="num-col">
+                <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <select
                       value={Number(src.thue_suat) || 0}
@@ -313,7 +358,6 @@ export default function ChiTietPhuLucBang({
                     formatPercent(ct.thue_suat)
                   )}
                 </td>
-                {showXoa ? <td className="text-center align-middle" aria-hidden /> : null}
               </tr>
             );
           })}
