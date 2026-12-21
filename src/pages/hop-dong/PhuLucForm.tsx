@@ -199,12 +199,12 @@ export default function PhuLucForm({
         <div className="card-header">
           <h2 className="text-lg font-semibold text-gray-900">Thông tin phụ lục</h2>
         </div>
-        <div className="card-body grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
+        <div className="card-body flex flex-col gap-4 md:flex-row md:items-end md:gap-4">
+          <div className="md:w-44 shrink-0">
             <label className="block text-sm font-medium text-gray-700 mb-1">Ngày ký</label>
             <VnDateInput value={ngayKy} onChange={setNgayKy} />
           </div>
-          <div className="sm:col-span-2">
+          <div className="flex-1 min-w-0">
             <label className="block text-sm font-medium text-gray-700 mb-1">Căn cứ / lý do điều chỉnh</label>
             <input
               className="input-field w-full"
