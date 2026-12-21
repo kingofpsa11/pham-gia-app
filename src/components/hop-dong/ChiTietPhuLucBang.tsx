@@ -29,7 +29,7 @@ function colGroup() {
   return (
     <colgroup>
       <col className="w-[3.25rem]" />
-      <col className="w-[4.75rem]" />
+      <col className="w-[5.5rem]" />
       <col className="w-[14%]" />
       <col className="w-[12%]" />
       <col className="w-[2.4rem]" />
@@ -98,7 +98,7 @@ function sttBadge(index: number) {
 }
 
 function textareaRows(text: string): number {
-  return Math.min(5, Math.max(2, Math.ceil((text || '').length / 22)));
+  return Math.min(6, Math.max(2, Math.ceil((text || '').length / 18)));
 }
 
 type RowCalc = {
