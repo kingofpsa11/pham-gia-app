@@ -3,22 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
-import {
-  applyVanChuyenToChiTiet,
-  calcGiaBanGoiY,
-  formatDate,
-  formatNumber,
-  formatPercent,
-  formatVND,
-  giaBanThuanChoLoiNhuan,
-  isoToVN,
-  todayVN,
-  vnToISO,
-} from '../../lib/utils';
+import { calcGiaBanGoiY, formatDate, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
-import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
-import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemTable';
+import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
 import { ArrowLeft, FileText, Pencil, Trash2, X } from 'lucide-react';
 import type { PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
@@ -52,7 +40,6 @@ export default function PhuLucDetail() {
   const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
   const [cheDoVC, setCheDoVC] = useState(0);
   const [phiVC, setPhiVC] = useState(0);
-
   useEffect(() => {
     if (!plId) return;
     (async () => {
@@ -207,7 +194,6 @@ export default function PhuLucDetail() {
   }
 
   const chiTiet = editing ? draftLines : (pl.chi_tiet || []);
-  const loaiLabel: Record<string, string> = { tang: 'Tăng', giam: 'Giảm', moi: 'Hàng mới' };
 
   return (
     <div className="space-y-6">
@@ -300,152 +286,15 @@ export default function PhuLucDetail() {
           <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
         </div>
         <div className="card-body p-0">
-          {chiTiet.length === 0 ? (
-            <p className="px-6 py-4 text-sm text-gray-500">Chưa có sản phẩm nào</p>
-          ) : !editing ? (
-            <ChiTietHopDongXemTable
-              rows={chiTiet.map(dongPhuLucSangChiTietXem)}
-              cheDoVC={cheDoVC}
-              phiVC={phiVC}
-              emptyText="Chưa có sản phẩm nào"
-            />
-          ) : (
-            <div className="overflow-x-auto px-2 pb-2">
-              <table className="chi-tiet-compact chi-tiet-spaced !text-[13px] [&_th]:!text-[13px] [&_th]:!leading-tight [&_th]:!px-0.5 [&_th]:!normal-case [&_th]:!tracking-normal [&_td]:!text-[13px] [&_td]:!px-0.5 w-full min-w-[960px]">
-                <thead>
-                  <tr className="bg-gray-50 border-b border-gray-200">
-                    <th className="text-left text-gray-600">Mã VT</th>
-                    <th className="text-left text-gray-600">Tên sản phẩm</th>
-                    <th className="text-left text-gray-600">Tên sản phẩm trên hợp đồng</th>
-                    <th className="text-center text-gray-600">Đơn vị</th>
-                    <th className="text-right text-gray-600">Số lượng</th>
-                    <th className="text-right text-gray-600">Đơn giá vốn</th>
-                    <th className="text-right text-gray-600">Giá bán (chưa VC)</th>
-                    <th className="text-right text-gray-600">Giá bán (gồm VC)</th>
-                    <th className="text-right text-gray-600">Lãi (%)</th>
-                    <th className="text-right text-gray-600">Chênh lệch (%)</th>
-                    <th className="text-right text-gray-600">Giá hợp đồng</th>
-                    <th className="text-right text-gray-600">Thành tiền</th>
-                    <th className="text-right text-gray-600">VAT</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {applyVanChuyenToChiTiet(
-                    chiTiet.map((ct) => ({
-                      ...dongPhuLucSangChiTietXem(ct),
-                      gia_ban_thuc_te: Number(ct.gia_ban_thuc_te) || 0,
-                      gia_ban_chua_van_chuyen:
-                        Number(ct.gia_ban_thuc_te) || Number(ct.gia_ban_thuc_te) || 0,
-                    })),
-                    cheDoVC,
-                    phiVC,
-                  ).map((ctRow) => {
-                    const ct = chiTiet.find((r) => r.id === ctRow.id)!;
-                    const sl = Number(ct.so_luong_thay_doi || 0);
-                    const delta = sl;
-                    const giaHD = Number(ct.gia_hop_dong || 0);
-                    const giaBan = Number(ct.gia_ban_thuc_te || 0);
-                    const giaVon = Number(ct.don_gia_von || 0);
-                    const giaChua =
-                      Number(ctRow.gia_ban_chua_van_chuyen) ||
-                      Number(ctRow.gia_ban_thuc_te) ||
-                      giaBan;
-                    const giaBanCoVc = Number(ctRow.gia_ban_thuc_te) || giaChua;
-                    const thanhTien = sl * giaHD;
-                    const giaBanThuan = giaBanThuanChoLoiNhuan(ctRow, cheDoVC);
-                    const laiDonGia = giaBanThuan - giaVon;
-                    const laiPct = giaVon > 0 ? Math.round((laiDonGia / giaVon) * 100 * 10) / 10 : 0;
-                    return (
-                      <tr key={ct.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
-                        <td className="chi-tiet-name align-middle font-medium text-slate-600">
-                          {ct.ma_vat_tu || '—'}
-                        </td>
-                        <td className="chi-tiet-name text-gray-700">{ct.ten_theo_vat_tu || '—'}</td>
-                        <td className="chi-tiet-name font-medium text-gray-900">
-                          <input
-                            className="input-field w-full min-w-[140px]"
-                            value={ct.ten_san_pham}
-                            onChange={(e) => patchLine(ct.id, { ten_san_pham: e.target.value })}
-                          />
-                          <div
-                            className={`text-[12px] font-semibold mt-0.5 leading-snug ${
-                              ct.loai === 'giam'
-                                ? 'text-red-600'
-                                : ct.loai === 'moi'
-                                  ? 'text-blue-700'
-                                  : 'text-green-700'
-                            }`}
-                          >
-                            {loaiLabel[ct.loai] || ct.loai}
-                            {delta !== 0 ? ` ${delta > 0 ? '+' : ''}${formatNumber(delta)}` : ''}
-                          </div>
-                        </td>
-                        <td className="text-center text-gray-500">
-                          <input
-                            className="input-field w-16 text-center"
-                            value={ct.don_vi || ''}
-                            onChange={(e) => patchLine(ct.id, { don_vi: e.target.value })}
-                          />
-                        </td>
-                        <td className="num-col">{formatNumber(sl)}</td>
-                        <td className="num-col">
-                          <NumInput
-                            value={giaVon}
-                            onChange={(v) => patchLine(ct.id, { don_gia_von: v })}
-                            format="money"
-                            className="input-field w-24 text-right"
-                          />
-                        </td>
-                        <td className="num-col">{formatVND(giaChua)}</td>
-                        <td className="num-col">
-                          <NumInput
-                            value={giaBanCoVc}
-                            onChange={(v) => patchLine(ct.id, { gia_ban_thuc_te: v })}
-                            format="money"
-                            className="input-field w-24 text-right font-semibold text-blue-700"
-                          />
-                        </td>
-                        <td
-                          className={`num-col font-medium ${
-                            laiPct >= 0 ? 'text-green-600' : 'text-red-500'
-                          }`}
-                        >
-                          {laiPct}%
-                        </td>
-                        <td className="num-col">
-                          <NumInput
-                            value={Number(ct.chenh_lech_phan_tram) || 0}
-                            onChange={(v) => patchLine(ct.id, { chenh_lech_phan_tram: v })}
-                            className="input-field w-16 text-right"
-                          />
-                        </td>
-                        <td className="num-col">
-                          <NumInput
-                            value={giaHD}
-                            onChange={(v) => patchLine(ct.id, { gia_hop_dong: v })}
-                            format="money"
-                            className="input-field w-24 text-right"
-                          />
-                        </td>
-                        <td className="num-col font-semibold text-gray-900">{formatVND(thanhTien)}</td>
-                        <td className="num-col">
-                          <select
-                            value={Number(ct.thue_suat) || 0}
-                            onChange={(e) => patchLine(ct.id, { thue_suat: Number(e.target.value) })}
-                            className="w-full px-1 py-1 text-xs text-center border border-gray-200 rounded bg-white"
-                          >
-                            <option value={0}>0%</option>
-                            <option value={8}>8%</option>
-                            <option value={10}>10%</option>
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <ChiTietPhuLucBang
+            mode={editing ? 'edit' : 'view'}
+            rows={chiTiet.map(dongPhuLucSangChiTietXem)}
+            cheDoVC={cheDoVC}
+            phiVC={phiVC}
+            emptyText="Chưa có sản phẩm nào"
+            sourceLines={editing ? draftLines : undefined}
+            onPatchLine={editing ? patchLine : undefined}
+          />
         </div>
       </div>
 
