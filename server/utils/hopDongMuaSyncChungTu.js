@@ -45,10 +45,12 @@ export async function loadLinkedChungTu(hdmId) {
 
 async function loadOldContractLines(hdmId) {
   return query(
-    `SELECT id, vat_tu_id, ten_san_pham, ten_tren_hoa_don, don_vi, so_luong, don_gia, thue_suat
-     FROM hop_dong_mua_chi_tiet
-     WHERE hop_dong_mua_id = ?
-     ORDER BY id`,
+    `SELECT ct.id, ct.vat_tu_id, ct.ten_san_pham, ct.ten_tren_hoa_don, ct.don_vi, ct.so_luong, ct.don_gia, ct.thue_suat,
+            vt.ten_vat_tu, vt.don_vi_tinh
+     FROM hop_dong_mua_chi_tiet ct
+     LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
+     WHERE ct.hop_dong_mua_id = ?
+     ORDER BY ct.id`,
     [hdmId],
   );
 }
@@ -207,13 +209,22 @@ export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
 }
 
 function nextNameFromContract(oldLine, nextLine) {
-  return text(nextLine.ten_san_pham) || text(nextLine.ten_vat_tu) || text(nextLine.ten_theo_vat_tu) || text(oldLine.ten_san_pham);
+  return (
+    text(nextLine.ten_san_pham) ||
+    text(nextLine.ten_vat_tu) ||
+    text(nextLine.ten_theo_vat_tu) ||
+    text(oldLine.ten_san_pham)
+  );
 }
 
 function shouldSyncInvoiceName(hdnLine, oldLine) {
   const current = text(hdnLine.ten_tren_hoa_don);
   if (!current) return true;
-  return current === text(oldLine.ten_san_pham) || current === text(oldLine.ten_tren_hoa_don);
+  return (
+    current === text(oldLine.ten_san_pham) ||
+    current === text(oldLine.ten_tren_hoa_don) ||
+    current === text(oldLine.ten_vat_tu)
+  );
 }
 
 function shouldSyncUnit(currentUnit, oldUnit) {
@@ -248,10 +259,12 @@ async function rebuildPhieuStock(pnhId) {
 export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
   const linked = await loadLinkedChungTu(hdmId);
   const newLines = await query(
-    `SELECT id, vat_tu_id, ten_san_pham, ten_tren_hoa_don, don_vi, so_luong, don_gia, thue_suat
-     FROM hop_dong_mua_chi_tiet
-     WHERE hop_dong_mua_id = ?
-     ORDER BY id`,
+    `SELECT ct.id, ct.vat_tu_id, ct.ten_san_pham, ct.ten_tren_hoa_don, ct.don_vi, ct.so_luong, ct.don_gia, ct.thue_suat,
+            vt.ten_vat_tu, vt.don_vi_tinh
+     FROM hop_dong_mua_chi_tiet ct
+     LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
+     WHERE ct.hop_dong_mua_id = ?
+     ORDER BY ct.id`,
     [hdmId],
   );
   const newById = new Map((newLines || []).map((l) => [Number(l.id), l]));
@@ -328,10 +341,13 @@ export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
         throw httpError(`Hóa đơn ${hdn.so_hoa_don || '#' + hdn.id}: dòng hợp đồng thiếu mã sản phẩm.`);
       }
 
+      const productChanged = Number(old.vat_tu_id) !== Number(next.vat_tu_id);
       const nextName = shouldSyncInvoiceName(line, old)
-        ? nextNameFromContract(old, next)
+        ? nextNameFromContract(old, next) || (productChanged ? text(next.ten_vat_tu) : '')
         : line.ten_tren_hoa_don;
-      const nextUnit = shouldSyncUnit(line.don_vi, old.don_vi) ? text(next.don_vi) || line.don_vi : line.don_vi;
+      const nextUnit = shouldSyncUnit(line.don_vi, old.don_vi)
+        ? text(next.don_vi) || (productChanged ? text(next.don_vi_tinh) : '') || line.don_vi
+        : line.don_vi;
       const nextQty = nearlyEqual(line.so_luong, old.so_luong) ? num(next.so_luong) : num(line.so_luong);
       const nextPrice = nearlyEqual(line.don_gia, old.don_gia) ? num(next.don_gia) : num(line.don_gia);
       const nextThanhTien = nextQty * nextPrice;

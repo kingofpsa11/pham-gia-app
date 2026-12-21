@@ -553,7 +553,11 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
     );
     if (body.chi_tiet) {
       const oldRows = await query(
-        `SELECT id, vat_tu_id, ten_san_pham FROM hop_dong_mua_chi_tiet WHERE hop_dong_mua_id = ?`,
+        `SELECT ct.id, ct.vat_tu_id, ct.ten_san_pham, ct.ten_tren_hoa_don, ct.don_vi,
+                vt.ten_vat_tu, vt.don_vi_tinh
+         FROM hop_dong_mua_chi_tiet ct
+         LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
+         WHERE ct.hop_dong_mua_id = ?`,
         [id],
       );
       const oldById = new Map((oldRows || []).map((r) => [Number(r.id), r]));
@@ -562,20 +566,42 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
       for (const ct of body.chi_tiet) {
         const vatTuId = await resolveVatTuIdForChiTiet(ct);
         const tenCsdl = String(ct.ten_vat_tu || ct.ten_theo_vat_tu || '').trim();
-        const tenHd = String(ct.ten_san_pham || '').trim() || tenCsdl;
+        let tenHd = String(ct.ten_san_pham || '').trim() || tenCsdl;
         if (!tenHd) {
           return res.status(400).json({ error: 'Có dòng thiếu tên theo hợp đồng / tên CSDL' });
         }
         if (!(Number(ct.so_luong) > 0) || !(Number(ct.don_gia) > 0)) {
           return res.status(400).json({ error: `Dòng «${tenHd}»: số lượng và đơn giá phải lớn hơn 0` });
         }
-        const tenHoaDon = String(ct.ten_tren_hoa_don || '').trim() || tenHd || null;
+        let tenHoaDon = String(ct.ten_tren_hoa_don || '').trim() || tenHd || null;
+        let donVi = ct.don_vi || '';
         const existingId = Number(ct.id) || 0;
+        const old = existingId > 0 ? oldById.get(existingId) : null;
+        if (old && Number(old.vat_tu_id) !== Number(vatTuId) && Number(vatTuId) > 0) {
+          const newVt = await queryOne(
+            `SELECT ten_vat_tu, don_vi_tinh FROM vat_tu WHERE id = ?`,
+            [vatTuId],
+          );
+          const oldCatalog = String(old.ten_vat_tu || '').trim();
+          const oldName = String(old.ten_san_pham || '').trim();
+          const nameStillFromOldProduct = tenHd === oldName && (!oldCatalog || oldName === oldCatalog);
+          if (nameStillFromOldProduct && newVt?.ten_vat_tu) {
+            tenHd = String(newVt.ten_vat_tu).trim();
+            tenHoaDon = tenHd;
+          }
+          const oldUnit = String(old.don_vi || '').trim();
+          const oldCatalogUnit = String(old.don_vi_tinh || '').trim();
+          const unitStillFromOldProduct =
+            String(donVi || '').trim() === oldUnit && (!oldCatalogUnit || oldUnit === oldCatalogUnit);
+          if (unitStillFromOldProduct && newVt?.don_vi_tinh) {
+            donVi = String(newVt.don_vi_tinh).trim();
+          }
+        }
         const fields = [
           tenHd,
           tenHoaDon,
           vatTuId,
-          ct.don_vi || '',
+          donVi,
           ct.so_luong || 0,
           ct.don_gia || 0,
           ct.thue_suat || 10,

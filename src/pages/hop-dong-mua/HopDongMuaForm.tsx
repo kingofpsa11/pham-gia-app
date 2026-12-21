@@ -25,6 +25,10 @@ interface ChiTietRow {
   ten_san_pham: string;
   /** Tên trên CSDL (danh mục vật tư) — dùng để tìm/chọn VT */
   ten_theo_vat_tu: string;
+  /** Tên CSDL của mã đang/đã chọn, giữ lại khi gõ tìm mã mới */
+  ten_csdl_goc: string;
+  /** Đơn vị CSDL của mã đang/đã chọn */
+  don_vi_goc: string;
   ma_vat_tu: string | null;
   vat_tu_id: number | null;
   don_vi: string;
@@ -48,6 +52,8 @@ function emptyRow(): ChiTietRow {
     tempId: crypto.randomUUID(),
     ten_san_pham: '',
     ten_theo_vat_tu: '',
+    ten_csdl_goc: '',
+    don_vi_goc: '',
     ma_vat_tu: null,
     vat_tu_id: null,
     don_vi: '',
@@ -158,6 +164,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         id: ct.id,
         ten_san_pham: tenHd,
         ten_theo_vat_tu: tenCsdl || tenHd,
+        ten_csdl_goc: tenCsdl || tenHd,
+        don_vi_goc: ct.vat_tu_don_vi || ct.don_vi || '',
         ma_vat_tu: ct.ma_vat_tu || null,
         vat_tu_id: ct.vat_tu_id ? Number(ct.vat_tu_id) : null,
         don_vi: ct.don_vi || '',
@@ -175,20 +183,29 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
       prev.map((row) => {
         if (row.tempId !== tempId) return row;
         if (!vatTuId || !picked) {
+          // Giữ tên/ĐV CSDL cũ để khi chọn mã mới vẫn biết tên HĐ có đang lấy từ mã cũ hay không
           return { ...row, vat_tu_id: null, ma_vat_tu: null, ten_theo_vat_tu: '' };
         }
         const tenCsdl = vatTuPickText(picked);
-        // Mặc định tên trên HĐ = tên CSDL khi trống hoặc vẫn đang khớp tên CSDL cũ
+        const oldCatalog = (row.ten_csdl_goc || row.ten_theo_vat_tu || '').trim();
+        // Mặc định tên trên HĐ = tên CSDL khi trống hoặc vẫn đang khớp tên CSDL của mã cũ
         const syncTenHd =
           !(row.ten_san_pham || '').trim() ||
+          row.ten_san_pham.trim() === oldCatalog ||
           row.ten_san_pham.trim() === (row.ten_theo_vat_tu || '').trim();
+        const oldUnit = (row.don_vi_goc || '').trim();
+        const syncDonVi =
+          !(row.don_vi || '').trim() ||
+          (oldUnit !== '' && row.don_vi.trim() === oldUnit);
         return {
           ...row,
           vat_tu_id: Number(vatTuId),
           ma_vat_tu: picked.ma_vat_tu || null,
           ten_theo_vat_tu: tenCsdl,
+          ten_csdl_goc: tenCsdl,
           ten_san_pham: syncTenHd ? tenCsdl : row.ten_san_pham,
-          don_vi: row.don_vi.trim() ? row.don_vi : picked.don_vi_tinh || '',
+          don_vi: syncDonVi ? picked.don_vi_tinh || row.don_vi : row.don_vi,
+          don_vi_goc: picked.don_vi_tinh || row.don_vi_goc || '',
         };
       }),
     );
@@ -644,13 +661,10 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                         setChiTiet((prev) =>
                           prev.map((r) => {
                             if (r.tempId !== row.tempId) return r;
-                            const syncTenHd =
-                              !(r.ten_san_pham || '').trim() ||
-                              r.ten_san_pham.trim() === (r.ten_theo_vat_tu || '').trim();
+                            // Chỉ cập nhật ô tìm CSDL. Tên theo HĐ đổi khi chọn mã mới, không theo chữ đang gõ.
                             return {
                               ...r,
                               ten_theo_vat_tu: text,
-                              ...(syncTenHd ? { ten_san_pham: text } : {}),
                             };
                           }),
                         )
