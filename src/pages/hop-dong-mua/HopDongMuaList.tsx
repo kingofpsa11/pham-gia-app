@@ -20,6 +20,9 @@ import {
   Trash2,
   Banknote,
   Eye,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import type { HopDongMua, NhaCungCap, TaiKhoan } from '../../types';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
@@ -122,6 +125,9 @@ export default function HopDongMuaList() {
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
   const [filterTrangThaiHoaDon, setFilterTrangThaiHoaDon] = useState<TrangThaiHoaDon>('');
+  /** Mặc định: ngày ký mới → cũ */
+  const [sortBy, setSortBy] = useState('ngay_ky');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   // ── Delete confirm ──────────────────────────────────────────────────────────
   const [deleteTarget, setDeleteTarget] = useState<HopDongMua | null>(null);
@@ -171,6 +177,8 @@ export default function HopDongMuaList() {
         date_from: filterDateFrom || undefined,
         date_to: filterDateTo || undefined,
         trang_thai_hoa_don: filterTrangThaiHoaDon || undefined,
+        sort_by: sortBy,
+        sort_dir: sortDir,
         page: currentPage,
         limit: PAGE_SIZE,
       });
@@ -188,8 +196,48 @@ export default function HopDongMuaList() {
     filterDateFrom,
     filterDateTo,
     filterTrangThaiHoaDon,
+    sortBy,
+    sortDir,
     addToast,
   ]);
+
+  function toggleSort(column: string) {
+    setCurrentPage(1);
+    if (sortBy === column) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(column);
+      setSortDir(column === 'ngay_ky' || column === 'tong_gia_tri' ? 'desc' : 'asc');
+    }
+  }
+
+  function SortHeader({
+    column,
+    label,
+    align = 'left',
+  }: {
+    column: string;
+    label: string;
+    align?: 'left' | 'right';
+  }) {
+    const active = sortBy === column;
+    const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+    return (
+      <th className={`table-header whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}>
+        <button
+          type="button"
+          onClick={() => toggleSort(column)}
+          className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
+            align === 'right' ? 'ml-auto' : ''
+          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          title="Sắp xếp"
+        >
+          {label}
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      </th>
+    );
+  }
 
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => {
@@ -295,27 +343,30 @@ export default function HopDongMuaList() {
 
       {/* Filters */}
       <div className="space-y-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số HĐ hoặc tên dự án..." />
-        <div className="flex items-end gap-3 flex-wrap">
-          <div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-nowrap lg:items-end">
+          <div className="min-w-0 sm:col-span-2 lg:min-w-[16rem] lg:flex-[1.6] [&>div]:max-w-none">
+            <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
+            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số HĐ hoặc tên dự án..." />
+          </div>
+          <div className="min-w-0 lg:w-[9.75rem] lg:shrink-0">
             <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
             <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="input-field" />
           </div>
-          <div>
+          <div className="min-w-0 lg:w-[9.75rem] lg:shrink-0">
             <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
             <input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="input-field" />
           </div>
-          <div>
+          <div className="min-w-0 lg:min-w-[12rem] lg:flex-1">
             <label className="block text-xs font-medium text-gray-500 mb-1">Nhà cung cấp</label>
             <NhaCungCapFilterField
               value={filterNhaCungCap}
               onChange={setFilterNhaCungCap}
               options={nhaCungCapList}
               placeholder="Gõ để tìm nhà cung cấp..."
-              className="w-56"
+              className="w-full min-w-0"
             />
           </div>
-          <div>
+          <div className="min-w-0 lg:w-[10.5rem] lg:shrink-0">
             <label className="block text-xs font-medium text-gray-500 mb-1">Xuất hóa đơn</label>
             <select
               value={filterTrangThaiHoaDon}
@@ -328,39 +379,39 @@ export default function HopDongMuaList() {
               <option value="het">{TRANG_THAI_HOA_DON_LABEL.het}</option>
             </select>
           </div>
-          {hasFilters && (
-            <button
-              onClick={() => {
-                setFilterNhaCungCap('');
-                setFilterDateFrom('');
-                setFilterDateTo('');
-                setFilterTrangThaiHoaDon('');
-              }}
-              className="btn-secondary text-sm"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
         </div>
+        {hasFilters && (
+          <button
+            onClick={() => {
+              setFilterNhaCungCap('');
+              setFilterDateFrom('');
+              setFilterDateTo('');
+              setFilterTrangThaiHoaDon('');
+            }}
+            className="btn-secondary text-sm"
+          >
+            Xóa bộ lọc
+          </button>
+        )}
       </div>
 
       {/* Table */}
       {loading || data.length > 0 ? (
         <div className="space-y-4">
           <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full">
+            <table className="w-full [&_.table-header]:px-1.5 [&_.table-header]:py-2 [&_.table-cell]:px-1.5 [&_.table-cell]:py-2">
               <thead>
                 <tr>
-                  <th className="table-header">Số HĐ</th>
-                  <th className="table-header">Tên dự án</th>
-                  <th className="table-header">Ngày ký</th>
-                  <th className="table-header">Nhà cung cấp</th>
-                  <th className="table-header">Trạng thái HĐN</th>
-                  <th className="table-header">Hóa đơn mua</th>
-                  <th className="table-header">Phiếu nhập hàng</th>
-                  <th className="table-header text-right">Tổng giá trị</th>
-                  <th className="table-header">Ghi chú</th>
-                  <th className="table-header w-32"></th>
+                  <SortHeader column="so_hop_dong" label="Số HĐ" />
+                  <SortHeader column="ten_du_an" label="Tên dự án" />
+                  <SortHeader column="ngay_ky" label="Ngày ký" />
+                  <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
+                  <SortHeader column="trang_thai_hoa_don" label="Trạng thái HĐN" />
+                  <SortHeader column="so_hoa_don_nhap" label="Hóa đơn mua" />
+                  <SortHeader column="so_phieu_nhap" label="Phiếu nhập hàng" />
+                  <SortHeader column="tong_gia_tri" label="Tổng giá trị" align="right" />
+                  <SortHeader column="ghi_chu" label="Ghi chú" />
+                  <th className="table-header w-28"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -390,7 +441,7 @@ export default function HopDongMuaList() {
                               {hdm.so_hop_dong}
                             </button>
                           </td>
-                          <td className="table-cell text-gray-700 max-w-[220px] truncate" title={hdm.ten_du_an || undefined}>
+                          <td className="table-cell text-gray-700 max-w-[140px] truncate" title={hdm.ten_du_an || undefined}>
                             {hdm.ten_du_an || '—'}
                           </td>
                           <td className="table-cell text-gray-500">{formatDate(hdm.ngay_ky)}</td>
@@ -454,13 +505,13 @@ export default function HopDongMuaList() {
                           <td className="table-cell text-right whitespace-nowrap font-semibold text-gray-900">
                             {formatVND(hdm.tong_gia_tri)}
                           </td>
-                          <td className="table-cell text-gray-500 max-w-[200px] truncate">{hdm.ghi_chu || '--'}</td>
+                          <td className="table-cell text-gray-500 max-w-[120px] truncate">{hdm.ghi_chu || '--'}</td>
                           <td className="table-cell">
-                            <div className="flex items-center justify-end gap-1">
+                            <div className="flex items-center justify-end gap-0.5">
                               <button
                                 type="button"
                                 onClick={() => openViewModal(hdm)}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                                className="p-1 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
                                 title="Xem chi tiết"
                               >
                                 <Eye className="w-4 h-4" />
@@ -468,7 +519,7 @@ export default function HopDongMuaList() {
                               <button
                                 type="button"
                                 onClick={() => openPaymentModal(hdm)}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-green-600 hover:bg-green-50 transition-colors"
+                                className="p-1 rounded-lg text-gray-400 hover:text-green-600 hover:bg-green-50 transition-colors"
                                 title="Thanh toán"
                               >
                                 <Banknote className="w-4 h-4" />
@@ -476,7 +527,7 @@ export default function HopDongMuaList() {
                               <button
                                 type="button"
                                 onClick={() => openEditInNewTab(hdm.id)}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
+                                className="p-1 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
                                 title="Chỉnh sửa (tab mới)"
                               >
                                 <Pencil className="w-4 h-4" />
@@ -485,7 +536,7 @@ export default function HopDongMuaList() {
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTarget(hdm)}
-                                  className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                                   title="Xóa"
                                 >
                                   <Trash2 className="w-4 h-4" />

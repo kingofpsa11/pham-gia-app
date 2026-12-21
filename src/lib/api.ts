@@ -292,8 +292,12 @@ export const hopDongMuaApi = {
     exclude_phieu_nhap_hang_id?: string | number;
     /** chua | mot_phan | het */
     trang_thai_hoa_don?: string;
+    sort_by?: string;
+    sort_dir?: 'asc' | 'desc';
   } = {}) =>
-    request<{ data: any[]; total: number }>(`/hop-dong-mua${buildQuery(params)}`),
+    request<{ data: any[]; total: number; sort_by?: string; sort_dir?: string }>(
+      `/hop-dong-mua${buildQuery(params)}`,
+    ),
 
   get: (id: number) =>
     request<{ data: any }>(`/hop-dong-mua/${id}`),
