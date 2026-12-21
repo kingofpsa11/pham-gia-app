@@ -155,8 +155,20 @@ export default function BaoGiaForm({ mode, baoGiaId, initialData, onSaved, onCan
   useEffect(() => {
     if (mode === 'create') {
       const nam = namTuNgay(ngayBaoGia);
-      baoGiaApi.soTiepTheo(nam)
-        .then((res) => setSoBaoGia(res.data?.so || generateSoBaoGia(nam)))
+      baoGiaApi.soTiepTheo()
+        .then((res) => {
+          setSoBaoGia(res.data?.so || generateSoBaoGia(nam));
+          const sttNum = Number(res.data?.stt);
+          if (sttNum > 0) {
+            folderSttRef.current = String(sttNum).padStart(2, '0');
+            if (!folderTouchedRef.current) {
+              setTenFolder((prev) => {
+                if (prev && !isDriveSttOnlyName(prev)) return prev;
+                return buildTenFolderBaoGia(khachHangName, tenDuAn, folderSttRef.current);
+              });
+            }
+          }
+        })
         .catch(() => setSoBaoGia(generateSoBaoGia(nam)));
     } else if (initialData) {
       populateFromData(initialData);
@@ -176,8 +188,12 @@ export default function BaoGiaForm({ mode, baoGiaId, initialData, onSaved, onCan
     setPhiVanChuyen(Number(bg.phi_van_chuyen) || 0);
     const storedFolder = String((bg as any).ten_folder_du_an || '').trim();
     const khName = (bg as any).ten_cong_ty || (bg as any).khach_hang?.ten_cong_ty || '';
+    const sttFromDb = Number((bg as any).stt) > 0
+      ? String((bg as any).stt).padStart(2, '0')
+      : '';
     const stt = sttFromFolderName(storedFolder)
-      || (isDriveSttOnlyName(storedFolder) ? storedFolder.padStart(2, '0') : '');
+      || (isDriveSttOnlyName(storedFolder) ? storedFolder.padStart(2, '0') : '')
+      || sttFromDb;
     folderSttRef.current = stt;
     const rebuilt = buildTenFolderBaoGia(khName, bg.ten_du_an || '', stt);
     setTenFolder(!storedFolder || isDriveSttOnlyName(storedFolder) ? (rebuilt || storedFolder) : storedFolder);

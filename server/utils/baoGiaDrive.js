@@ -46,6 +46,29 @@ export function buildTenFolderBaoGia(stt, tenKhachHang, tenDuAn) {
   return sttStr;
 }
 
+/** Bỏ tiền tố STT cũ (01, 1, 0104…) để ghép lại với STT từ CSDL. */
+function stripLeadingSttFromFolderName(name) {
+  return String(name || '').trim().replace(/^\d{1,4}\s+/, '').trim();
+}
+
+/**
+ * Tên folder phải bắt đầu bằng STT báo giá trong DB (2 chữ số, vd 07).
+ * Gợi ý từ form có thể thiếu STT; luôn chuẩn hóa theo stt từ bao_gia.stt.
+ */
+export function resolveTenFolderBaoGia(stt, tenKhachHang, tenDuAn, customName) {
+  const sttStr = formatSttFolder(stt);
+  const sanitized = sanitizeDriveName(customName);
+  if (!sanitized) {
+    return buildTenFolderBaoGia(stt, tenKhachHang, tenDuAn);
+  }
+  if (new RegExp(`^${sttStr}(?:\\s|$)`).test(sanitized)) {
+    return sanitized;
+  }
+  const tail = stripLeadingSttFromFolderName(sanitized);
+  if (tail) return `${sttStr} ${tail}`;
+  return buildTenFolderBaoGia(stt, tenKhachHang, tenDuAn);
+}
+
 function folderStt(name) {
   const m = String(name || '').trim().match(/^(\d{1,4})(?:\s|$)/);
   return m ? parseInt(m[1], 10) : null;
@@ -293,10 +316,11 @@ export async function ensureBaoGiaDriveFolders({ userId, baoGia, tenKhachHang, s
       stt = max + 1;
     }
 
-    const wantedName = customName || buildTenFolderBaoGia(
+    const wantedName = resolveTenFolderBaoGia(
       stt,
       tenKhachHang,
       baoGia.ten_du_an,
+      customName,
     );
 
     let quoteFolder;
