@@ -388,7 +388,7 @@ export default function HopDongList() {
 
               <div className="desktop-only-table">
                 <div className="table-scroll">
-                  <table className="w-full hop-dong-ban-list-table">
+                  <table className="w-full hop-dong-ban-list-table list-table-mua">
                     <thead>
                       <tr>
                         <SortHeader column="so_hop_dong" label="Số HĐ" />

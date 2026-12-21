@@ -231,7 +231,7 @@ export default function BangChiTietPage() {
         <div className="card overflow-hidden">
           <div className="table-scroll">
             {tab === 'hop-dong-ban' && (
-              <table className="w-full min-w-[1100px]">
+              <table className="w-full min-w-[1100px] list-table-mua">
                 <thead>
                   <tr>
                     <th className="table-header">Số HĐ</th>
@@ -268,7 +268,7 @@ export default function BangChiTietPage() {
             )}
 
             {tab === 'hop-dong-mua' && (
-              <table className="w-full min-w-[1000px]">
+              <table className="w-full min-w-[1000px] list-table-mua">
                 <thead>
                   <tr>
                     <th className="table-header">Số HĐ mua</th>
@@ -305,7 +305,7 @@ export default function BangChiTietPage() {
             )}
 
             {tab === 'hoa-don-nhap' && (
-              <table className="w-full min-w-[1000px]">
+              <table className="w-full min-w-[1000px] list-table-mua">
                 <thead>
                   <tr>
                     <th className="table-header">Số HĐN</th>

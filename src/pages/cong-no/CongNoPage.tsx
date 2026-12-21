@@ -305,7 +305,7 @@ export default function CongNoPage() {
 
       {loading || filteredDebts.length > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full">
+          <table className="w-full list-table-mua">
             <thead>
               <tr>
                 <th className="table-header">Khách hàng</th>

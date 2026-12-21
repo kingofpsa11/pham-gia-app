@@ -369,7 +369,7 @@ export default function NhaCungCapList() {
       {loading || data.length > 0 ? (
         <div className="space-y-4">
           <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full">
+            <table className="w-full list-table-mua">
               <thead>
                 <tr>
                   <th className="table-header w-10"></th>
@@ -477,7 +477,7 @@ export default function NhaCungCapList() {
                                       </h4>
                                       {expandedData.hop_dong_mua.length > 0 ? (
                                         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                          <table className="w-full">
+                                          <table className="w-full list-table-mua">
                                             <thead>
                                               <tr>
                                                 <th className="table-header text-xs">Số hợp đồng</th>
@@ -489,10 +489,10 @@ export default function NhaCungCapList() {
                                             <tbody className="divide-y divide-gray-200">
                                               {expandedData.hop_dong_mua.map((hdm) => (
                                                 <tr key={hdm.id} className="hover:bg-gray-50 transition-colors">
-                                                  <td className="table-cell text-xs font-medium text-gray-900">{hdm.so_hop_dong}</td>
-                                                  <td className="table-cell text-xs text-gray-500">{formatDate(hdm.ngay_ky)}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap font-medium text-gray-900">{formatVND(hdm.tong_gia_tri)}</td>
-                                                  <td className="table-cell text-xs text-gray-500 max-w-[200px] truncate">{hdm.ghi_chu || '--'}</td>
+                                                  <td className="table-cell font-medium text-gray-900">{hdm.so_hop_dong}</td>
+                                                  <td className="table-cell text-gray-500">{formatDate(hdm.ngay_ky)}</td>
+                                                  <td className="table-cell text-right whitespace-nowrap font-medium text-gray-900">{formatVND(hdm.tong_gia_tri)}</td>
+                                                  <td className="table-cell text-gray-500 max-w-[200px] truncate">{hdm.ghi_chu || '--'}</td>
                                                 </tr>
                                               ))}
                                             </tbody>
@@ -511,7 +511,7 @@ export default function NhaCungCapList() {
                                       </h4>
                                       {expandedData.hoa_don_nhap.length > 0 ? (
                                         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                          <table className="w-full">
+                                          <table className="w-full list-table-mua">
                                             <thead>
                                               <tr>
                                                 <th className="table-header text-xs">Số hóa đơn</th>
@@ -523,10 +523,10 @@ export default function NhaCungCapList() {
                                             <tbody className="divide-y divide-gray-200">
                                               {expandedData.hoa_don_nhap.map((hdn) => (
                                                 <tr key={hdn.id} className="hover:bg-gray-50 transition-colors">
-                                                  <td className="table-cell text-xs font-medium text-gray-900">{hdn.so_hoa_don}</td>
-                                                  <td className="table-cell text-xs text-gray-500">{formatDate(hdn.ngay_nhap)}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap font-medium text-gray-900">{formatVND(hdn.tong_tien)}</td>
-                                                  <td className="table-cell text-xs text-gray-500 max-w-[200px] truncate">{hdn.ghi_chu || '--'}</td>
+                                                  <td className="table-cell font-medium text-gray-900">{hdn.so_hoa_don}</td>
+                                                  <td className="table-cell text-gray-500">{formatDate(hdn.ngay_nhap)}</td>
+                                                  <td className="table-cell text-right whitespace-nowrap font-medium text-gray-900">{formatVND(hdn.tong_tien)}</td>
+                                                  <td className="table-cell text-gray-500 max-w-[200px] truncate">{hdn.ghi_chu || '--'}</td>
                                                 </tr>
                                               ))}
                                             </tbody>
@@ -545,7 +545,7 @@ export default function NhaCungCapList() {
                                       </h4>
                                       {expandedData.dong_tien.length > 0 ? (
                                         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-                                          <table className="w-full">
+                                          <table className="w-full list-table-mua">
                                             <thead>
                                               <tr>
                                                 <th className="table-header text-xs">Ngày</th>
@@ -558,11 +558,11 @@ export default function NhaCungCapList() {
                                             <tbody className="divide-y divide-gray-200">
                                               {expandedData.dong_tien.map((dt) => (
                                                 <tr key={dt.id} className="hover:bg-gray-50 transition-colors">
-                                                  <td className="table-cell text-xs text-gray-500 whitespace-nowrap">{formatDate(dt.ngay_gio_giao_dich)}</td>
-                                                  <td className="table-cell text-xs font-medium text-gray-900">{dt.mo_ta_giao_dich}</td>
-                                                  <td className="table-cell text-xs text-gray-700">{getTaiKhoanName(dt)}</td>
-                                                  <td className="table-cell text-xs text-right whitespace-nowrap font-semibold text-red-600">{formatVND(dt.ghi_co)}</td>
-                                                  <td className="table-cell text-xs text-gray-500 max-w-[200px] truncate">{dt.ghi_chu || '--'}</td>
+                                                  <td className="table-cell text-gray-500 whitespace-nowrap">{formatDate(dt.ngay_gio_giao_dich)}</td>
+                                                  <td className="table-cell font-medium text-gray-900">{dt.mo_ta_giao_dich}</td>
+                                                  <td className="table-cell text-gray-700">{getTaiKhoanName(dt)}</td>
+                                                  <td className="table-cell text-right whitespace-nowrap font-semibold text-red-600">{formatVND(dt.ghi_co)}</td>
+                                                  <td className="table-cell text-gray-500 max-w-[200px] truncate">{dt.ghi_chu || '--'}</td>
                                                 </tr>
                                               ))}
                                             </tbody>

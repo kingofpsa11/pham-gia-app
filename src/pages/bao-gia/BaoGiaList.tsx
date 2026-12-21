@@ -230,7 +230,7 @@ export default function BaoGiaList() {
 
               <div className="desktop-only-table">
                 <div className="table-scroll">
-                  <table className="w-full">
+                  <table className="w-full list-table-mua">
                     <thead>
                       <tr>
                         <th className="table-header w-16">STT</th>

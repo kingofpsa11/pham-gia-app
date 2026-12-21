@@ -652,7 +652,7 @@ function TaiKhoanTienSection() {
         <div className="text-center py-10 text-gray-400 text-sm">Chưa có tài khoản tiền nào</div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="w-full list-table-mua">
             <thead>
               <tr>
                 <th className="table-header">Tên tài khoản</th>
@@ -965,7 +965,7 @@ function HangMucThuChiSection() {
         <div className="text-center py-10 text-gray-400 text-sm">Chưa có hạng mục nào</div>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="w-full list-table-mua">
             <thead>
               <tr>
                 <th className="table-header">Tên hạng mục</th>
@@ -1436,7 +1436,7 @@ export default function CaiDatPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full">
+              <table className="w-full list-table-mua">
                 <thead>
                   <tr>
                     <th className="table-header">Email</th>

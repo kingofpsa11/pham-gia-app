@@ -642,7 +642,7 @@ export default function PhieuNhapHangList() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-sm list-table-mua">
               <thead>
                 <tr className="bg-gray-50 border-b">
                   <th className="table-header w-8" />
