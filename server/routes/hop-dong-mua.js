@@ -4,6 +4,11 @@ import { dbErrorResponse } from '../utils/errors.js';
 import { parsePaging, sqlLimitOffset } from '../utils/pagination.js';
 import { resolveVatTuIdForChiTiet } from '../utils/vatTuResolve.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
+import {
+  loadLinkedChungTu,
+  assertCanSyncLinkedChungTu,
+  syncLinkedChungTuFromHopDongMua,
+} from '../utils/hopDongMuaSyncChungTu.js';
 
 const router = Router();
 
@@ -21,13 +26,13 @@ async function enrichChiTietWithNhap(hdmId, chiTiet) {
      GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id`,
     [hdmId],
   );
-  const byHdmct = new Map();
+  const byHdmctVt = new Map();
   const byVatTu = new Map();
   for (const r of nhapRows) {
     const qty = Number(r.so_luong_da_nhap) || 0;
     if (r.hop_dong_mua_chi_tiet_id) {
-      const k = Number(r.hop_dong_mua_chi_tiet_id);
-      byHdmct.set(k, (byHdmct.get(k) || 0) + qty);
+      const k = `${Number(r.hop_dong_mua_chi_tiet_id)}:${Number(r.vat_tu_id) || 0}`;
+      byHdmctVt.set(k, (byHdmctVt.get(k) || 0) + qty);
     } else if (r.vat_tu_id) {
       const k = Number(r.vat_tu_id);
       byVatTu.set(k, (byVatTu.get(k) || 0) + qty);
@@ -35,9 +40,9 @@ async function enrichChiTietWithNhap(hdmId, chiTiet) {
   }
 
   return chiTiet.map((ct) => {
-    const fromLine = byHdmct.get(Number(ct.id)) || 0;
+    const fromLine = byHdmctVt.get(`${Number(ct.id)}:${Number(ct.vat_tu_id) || 0}`) || 0;
     const fromVt = ct.vat_tu_id ? byVatTu.get(Number(ct.vat_tu_id)) || 0 : 0;
-    // Ưu tiên khớp theo dòng HĐM; nếu không có thì theo vat_tu (phiếu nhập không gắn dòng)
+    // Chỉ tính phiếu cùng dòng HĐ và cùng mã vật tư; phiếu mã cũ không cộng vào dòng mã mới
     const soLuongDaNhap = fromLine > 0 ? fromLine : fromVt;
     const soLuong = Number(ct.so_luong) || 0;
     return {
@@ -77,12 +82,12 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         LEFT JOIN (
           SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
           FROM hoa_don_nhap_chi_tiet hdnct
@@ -135,12 +140,12 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         LEFT JOIN (
           SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
           FROM hoa_don_nhap_chi_tiet hdnct
@@ -159,13 +164,13 @@ router.get('/hop-dong-mua', async (req, res) => {
         SELECT 1
         FROM hop_dong_mua_chi_tiet ct
         LEFT JOIN (
-          SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+          SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
           FROM phieu_nhap_hang_chi_tiet pnhct
           INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
           WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
             ${excludePnhId > 0 ? 'AND pnh.id <> ?' : ''}
-          GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+          GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+        ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
         WHERE ct.hop_dong_mua_id = hdm.id
           AND ct.vat_tu_id IS NOT NULL
           AND ct.so_luong > COALESCE(nhap.da_nhap, 0)
@@ -297,13 +302,13 @@ router.get('/hop-dong-mua/dong-chua-nhap', async (req, res) => {
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
            ${excludePnhId > 0 ? 'AND pnh.id <> ?' : ''}
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        WHERE ct.hop_dong_mua_id = ?
        ORDER BY ct.id ASC`,
       excludePnhId > 0 ? [excludePnhId, hdmId] : [hdmId],
@@ -384,12 +389,12 @@ router.get('/hop-dong-mua/dong-chua-xuat-hoa-don', async (req, res) => {
        INNER JOIN hop_dong_mua hdm ON hdm.id = ct.hop_dong_mua_id
        LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
        LEFT JOIN (
-         SELECT pnhct.hop_dong_mua_chi_tiet_id, SUM(pnhct.so_luong) AS da_nhap
+         SELECT pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id, SUM(pnhct.so_luong) AS da_nhap
          FROM phieu_nhap_hang_chi_tiet pnhct
          INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
          WHERE pnhct.hop_dong_mua_chi_tiet_id IS NOT NULL
-         GROUP BY pnhct.hop_dong_mua_chi_tiet_id
-       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id
+         GROUP BY pnhct.hop_dong_mua_chi_tiet_id, pnhct.vat_tu_id
+       ) nhap ON nhap.hop_dong_mua_chi_tiet_id = ct.id AND nhap.vat_tu_id <=> ct.vat_tu_id
        LEFT JOIN (
          SELECT hdnct.hop_dong_mua_chi_tiet_id, SUM(hdnct.so_luong) AS da_xuat
          FROM hoa_don_nhap_chi_tiet hdnct
@@ -450,11 +455,13 @@ router.get('/hop-dong-mua/:id', async (req, res) => {
        ORDER BY UNIX_TIMESTAMP(pnh.ngay_nhap) DESC, pnh.id DESC`,
       [req.params.id],
     );
+    const linked = await loadLinkedChungTu(req.params.id);
     return res.json({
       data: {
         ...hdm,
         chi_tiet: chiTiet,
         phieu_nhap_lien_quan: phieuNhap,
+        hoa_don_lien_quan: linked.hoa_don_nhap,
       },
     });
   } catch (err) {
@@ -519,6 +526,17 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
+    const capNhatChungTu = Boolean(body.cap_nhat_chung_tu_lien_quan);
+    let oldLinesForSync = [];
+    if (capNhatChungTu && body.chi_tiet) {
+      const prepared = [];
+      for (const ct of body.chi_tiet) {
+        const vatTuId = await resolveVatTuIdForChiTiet(ct);
+        prepared.push({ ...ct, vat_tu_id: vatTuId });
+      }
+      const check = await assertCanSyncLinkedChungTu(id, prepared);
+      oldLinesForSync = check.oldLines || [];
+    }
     await query(
       `UPDATE hop_dong_mua
        SET so_hop_dong=?, ten_du_an=?, ngay_ky=?, nha_cung_cap_id=?, tong_gia_tri=?, ghi_chu=?
@@ -535,7 +553,11 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
     );
     if (body.chi_tiet) {
       const oldRows = await query(
-        `SELECT id, vat_tu_id, ten_san_pham FROM hop_dong_mua_chi_tiet WHERE hop_dong_mua_id = ?`,
+        `SELECT ct.id, ct.vat_tu_id, ct.ten_san_pham, ct.ten_tren_hoa_don, ct.don_vi,
+                vt.ten_vat_tu, vt.don_vi_tinh
+         FROM hop_dong_mua_chi_tiet ct
+         LEFT JOIN vat_tu vt ON vt.id = ct.vat_tu_id
+         WHERE ct.hop_dong_mua_id = ?`,
         [id],
       );
       const oldById = new Map((oldRows || []).map((r) => [Number(r.id), r]));
@@ -544,20 +566,42 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
       for (const ct of body.chi_tiet) {
         const vatTuId = await resolveVatTuIdForChiTiet(ct);
         const tenCsdl = String(ct.ten_vat_tu || ct.ten_theo_vat_tu || '').trim();
-        const tenHd = String(ct.ten_san_pham || '').trim() || tenCsdl;
+        let tenHd = String(ct.ten_san_pham || '').trim() || tenCsdl;
         if (!tenHd) {
           return res.status(400).json({ error: 'Có dòng thiếu tên theo hợp đồng / tên CSDL' });
         }
         if (!(Number(ct.so_luong) > 0) || !(Number(ct.don_gia) > 0)) {
           return res.status(400).json({ error: `Dòng «${tenHd}»: số lượng và đơn giá phải lớn hơn 0` });
         }
-        const tenHoaDon = String(ct.ten_tren_hoa_don || '').trim() || tenHd || null;
+        let tenHoaDon = String(ct.ten_tren_hoa_don || '').trim() || tenHd || null;
+        let donVi = ct.don_vi || '';
         const existingId = Number(ct.id) || 0;
+        const old = existingId > 0 ? oldById.get(existingId) : null;
+        if (old && Number(old.vat_tu_id) !== Number(vatTuId) && Number(vatTuId) > 0) {
+          const newVt = await queryOne(
+            `SELECT ten_vat_tu, don_vi_tinh FROM vat_tu WHERE id = ?`,
+            [vatTuId],
+          );
+          const oldCatalog = String(old.ten_vat_tu || '').trim();
+          const oldName = String(old.ten_san_pham || '').trim();
+          const nameStillFromOldProduct = tenHd === oldName && (!oldCatalog || oldName === oldCatalog);
+          if (nameStillFromOldProduct && newVt?.ten_vat_tu) {
+            tenHd = String(newVt.ten_vat_tu).trim();
+            tenHoaDon = tenHd;
+          }
+          const oldUnit = String(old.don_vi || '').trim();
+          const oldCatalogUnit = String(old.don_vi_tinh || '').trim();
+          const unitStillFromOldProduct =
+            String(donVi || '').trim() === oldUnit && (!oldCatalogUnit || oldUnit === oldCatalogUnit);
+          if (unitStillFromOldProduct && newVt?.don_vi_tinh) {
+            donVi = String(newVt.don_vi_tinh).trim();
+          }
+        }
         const fields = [
           tenHd,
           tenHoaDon,
           vatTuId,
-          ct.don_vi || '',
+          donVi,
           ct.so_luong || 0,
           ct.don_gia || 0,
           ct.thue_suat || 10,
@@ -627,8 +671,13 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
         ]);
       }
     }
-    return res.json({ success: true });
+    let capNhat = null;
+    if (capNhatChungTu) {
+      capNhat = await syncLinkedChungTuFromHopDongMua(id, oldLinesForSync);
+    }
+    return res.json({ success: true, cap_nhat_chung_tu: capNhat });
   } catch (err) {
+    if (err?.status) return res.status(err.status).json({ error: err.message });
     return dbErrorResponse(res, err, 'Không thể cập nhật hợp đồng mua');
   }
 });

@@ -321,7 +321,10 @@ export const hopDongMuaApi = {
     request<{ data: any }>('/hop-dong-mua', { method: 'POST', body: JSON.stringify(data) }),
 
   update: (id: number, data: any) =>
-    request<{ success: boolean }>(`/hop-dong-mua/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    request<{ success: boolean; cap_nhat_chung_tu?: { phieu_nhap: number; hoa_don_nhap: number } | null }>(
+      `/hop-dong-mua/${id}`,
+      { method: 'PUT', body: JSON.stringify(data) },
+    ),
 
   delete: (id: number) =>
     request<{ success: boolean }>(`/hop-dong-mua/${id}`, { method: 'DELETE' }),
