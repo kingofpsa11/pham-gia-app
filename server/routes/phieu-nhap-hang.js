@@ -144,8 +144,9 @@ async function assertChiTietTrongHanMucHd(chiTiet, excludePnhId = 0) {
        FROM phieu_nhap_hang_chi_tiet pnhct
        INNER JOIN phieu_nhap_hang pnh ON pnh.id = pnhct.phieu_nhap_hang_id
        WHERE pnhct.hop_dong_mua_chi_tiet_id = ?
+         AND pnhct.vat_tu_id <=> ?
          ${excludePnhId > 0 ? 'AND pnh.id <> ?' : ''}`,
-      excludePnhId > 0 ? [hdmctId, excludePnhId] : [hdmctId],
+      excludePnhId > 0 ? [hdmctId, line.vat_tu_id, excludePnhId] : [hdmctId, line.vat_tu_id],
     );
     const daNhap = Number(daNhapRow?.da_nhap) || 0;
     const slHd = Number(line.so_luong) || 0;
