@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Search } from 'lucide-react';
 import {
   applyVanChuyenToChiTiet,
   formatNumber,
@@ -7,8 +8,7 @@ import {
   giaBanThuanChoLoiNhuan,
 } from '../../lib/utils';
 import type { ChiTietHopDongXem } from '../../lib/hopDongPhuLucChiTiet';
-import type { PhuLucHopDongChiTiet, VatTu } from '../../types';
-import VatTuFilterField from '../shared/VatTuFilterField';
+import type { PhuLucHopDongChiTiet } from '../../types';
 import NumInput from '../ui/NumInput';
 
 const inputCls =
@@ -31,7 +31,7 @@ function colGroup() {
   return (
     <colgroup>
       <col className="w-[3.25rem]" />
-      <col className="w-[3rem]" />
+      <col className="w-[6.5rem]" />
       <col className="w-[14%]" />
       <col className="w-[12%]" />
       <col className="w-[2.4rem]" />
@@ -79,8 +79,26 @@ function sttBadge(index: number) {
   );
 }
 
-function textareaRows(text: string): number {
-  return Math.min(4, Math.max(1, Math.ceil((text || '').length / 28)));
+function textareaRows(text: string, charsPerLine = 24): number {
+  return Math.min(8, Math.max(2, Math.ceil((text || '').length / charsPerLine)));
+}
+
+/** Ô Tên SP (CSDL) — viền xanh, tự cao theo nội dung (không cắt). */
+function cellTenSpCsdl(text: string) {
+  const label = text?.trim() || '—';
+  const bordered = Boolean(text?.trim());
+  return (
+    <div className="relative w-full">
+      <Search className="absolute left-2 top-2 z-[1] w-3 h-3 text-gray-400 pointer-events-none" />
+      <div
+        className={`input-field text-[13px] pl-7 pr-2 py-1 w-full whitespace-pre-wrap break-words leading-snug h-auto overflow-visible ${
+          bordered ? 'border-green-400 ring-1 ring-green-400/25 bg-white' : 'border-gray-200 bg-white'
+        }`}
+      >
+        {label}
+      </div>
+    </div>
+  );
 }
 
 function borderedReadonlyBox(children: ReactNode, className = '') {
@@ -90,30 +108,6 @@ function borderedReadonlyBox(children: ReactNode, className = '') {
     >
       {children}
     </div>
-  );
-}
-
-function cellTenCsdlView(text: string, vatTuId: number | null | undefined, vatTuList: VatTu[]) {
-  const label = text?.trim() || '';
-  if (vatTuList.length > 0 && vatTuId) {
-    return (
-      <div className="pointer-events-none w-full">
-        <VatTuFilterField
-          value={String(vatTuId)}
-          onChange={() => {}}
-          options={vatTuList}
-          allowFreeText
-          textValue={label}
-          hideTonKho
-          getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || label}
-          className="w-full"
-        />
-      </div>
-    );
-  }
-  return borderedReadonlyBox(
-    label || '—',
-    label ? 'border-green-400 ring-1 ring-green-400/25 pl-7 relative' : '',
   );
 }
 
@@ -168,7 +162,6 @@ export default function ChiTietPhuLucBang({
   emptyText,
   onPatchLine,
   sourceLines,
-  vatTuList = [],
 }: {
   mode: 'view' | 'edit';
   rows: ChiTietHopDongXem[];
@@ -177,7 +170,6 @@ export default function ChiTietPhuLucBang({
   emptyText: string;
   onPatchLine?: (id: number | undefined, patch: Partial<PhuLucHopDongChiTiet>) => void;
   sourceLines?: PhuLucHopDongChiTiet[];
-  vatTuList?: VatTu[];
 }) {
   if (rows.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
@@ -215,35 +207,20 @@ export default function ChiTietPhuLucBang({
                 <td className="text-center align-middle px-0.5 py-1">
                   <div className="flex justify-center">{sttBadge(idx + 1)}</div>
                 </td>
-                <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px] py-1">
-                  {ct.ma_vat_tu || '—'}
+                <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px] py-1 overflow-visible">
+                  <span className="inline-block max-w-full">{ct.ma_vat_tu || '—'}</span>
                 </td>
-                <td className="chi-tiet-name align-top py-1">
-                  {mode === 'edit' ? (
-                    <div className="pointer-events-none w-full">
-                      <VatTuFilterField
-                        value={src?.vat_tu_id ? String(src.vat_tu_id) : ''}
-                        onChange={() => {}}
-                        options={vatTuList}
-                        allowFreeText
-                        textValue={tenCsdl}
-                        hideTonKho
-                        getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || tenCsdl}
-                        className="w-full"
-                      />
-                    </div>
-                  ) : (
-                    cellTenCsdlView(tenCsdl, ct.vat_tu_id, vatTuList)
-                  )}
+                <td className="chi-tiet-name align-top py-1 overflow-visible">
+                  {cellTenSpCsdl(tenCsdl)}
                 </td>
                 <td className="chi-tiet-name font-medium text-gray-900 align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <>
                       <textarea
                         value={src.ten_san_pham}
-                        rows={textareaRows(src.ten_san_pham || '')}
+                        rows={textareaRows(src.ten_san_pham || '', 22)}
                         onChange={(e) => onPatchLine(src.id, { ten_san_pham: e.target.value })}
-                        className={`${inputCls} resize-none whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300`}
+                        className={`${inputCls} resize-y min-h-[2.75rem] whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300 overflow-visible`}
                         placeholder="Tên trên HĐ..."
                       />
                       {ghiChuView}
@@ -301,17 +278,7 @@ export default function ChiTietPhuLucBang({
                   )}
                 </td>
                 <td className="num-col font-semibold text-blue-700 align-top py-1">
-                  <div>{giaBanCoVc > 0 ? formatVND(giaBanCoVc) : <span className="text-gray-400 font-normal">0 ₫</span>}</div>
-                  {mode === 'edit' && onPatchLine && src && cheDoVC !== 0 ? (
-                    <NumInput
-                      value={Number(src.gia_ban_thuc_te) || giaBanCoVc}
-                      onChange={(v) => onPatchLine(src.id, { gia_ban_thuc_te: v })}
-                      format="money"
-                      className={`${inputCls} mt-0.5 text-right tabular-nums text-blue-700`}
-                      min={0}
-                      title="Giá bán gồm VC (sửa khi HĐ chia phí VC)"
-                    />
-                  ) : null}
+                  {giaBanCoVc > 0 ? formatVND(giaBanCoVc) : <span className="text-gray-400 font-normal">0 ₫</span>}
                 </td>
                 <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (

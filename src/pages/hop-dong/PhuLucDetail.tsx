@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { hopDongApi, phuLucHopDongApi, vatTuApi } from '../../lib/api';
+import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
 import { calcGiaBanGoiY, formatDate, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
@@ -9,7 +9,7 @@ import VnDateInput from '../../components/ui/VnDateInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
 import { ArrowLeft, FileText, Pencil, Trash2, X } from 'lucide-react';
-import type { PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
+import type { PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
 
 function roundGia1K(value: number): number {
   return Math.round(value / 1000) * 1000;
@@ -40,14 +40,6 @@ export default function PhuLucDetail() {
   const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
   const [cheDoVC, setCheDoVC] = useState(0);
   const [phiVC, setPhiVC] = useState(0);
-  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
-
-  useEffect(() => {
-    vatTuApi.list({ limit: 5000 })
-      .then(({ data }) => setVatTuList((data as VatTu[]) || []))
-      .catch(() => setVatTuList([]));
-  }, []);
-
   useEffect(() => {
     if (!plId) return;
     (async () => {
@@ -302,7 +294,6 @@ export default function PhuLucDetail() {
             emptyText="Chưa có sản phẩm nào"
             sourceLines={editing ? draftLines : undefined}
             onPatchLine={editing ? patchLine : undefined}
-            vatTuList={vatTuList}
           />
         </div>
       </div>
