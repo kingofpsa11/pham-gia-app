@@ -5,7 +5,7 @@ import { useToastStore } from '../../store/toast';
 import { formatNumber, formatVND, todayVN, vnToISO } from '../../lib/utils';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
-import VatTuFilterField from '../../components/shared/VatTuFilterField';
+import HopDongVatTuFilterField from '../../components/hop-dong/HopDongVatTuFilterField';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import type { HopDong, HopDongChiTiet, VatTu } from '../../types';
 
@@ -307,7 +307,7 @@ export default function PhuLucForm({
                   <tr key={r.key}>
                     <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
                     <td className="px-3 py-1.5 min-w-[220px]">
-                      <VatTuFilterField
+                      <HopDongVatTuFilterField
                         value={r.vat_tu_id ? String(r.vat_tu_id) : ''}
                         onChange={(_id, picked) => applyVatTuPick(r.key, picked)}
                         options={vatTuList}
