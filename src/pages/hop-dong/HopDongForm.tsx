@@ -36,7 +36,7 @@ import ChiTietSttCell from '../../components/shared/ChiTietSttCell';
 import ChiTietRowActions from '../../components/shared/ChiTietRowActions';
 import LoiNhuanGopSummary from '../../components/shared/LoiNhuanGopSummary';
 import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
-import VatTuFilterField from '../../components/shared/VatTuFilterField';
+import HopDongVatTuFilterField from '../../components/hop-dong/HopDongVatTuFilterField';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
 import Modal from '../../components/ui/Modal';
@@ -1652,7 +1652,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                       {maVatTuOfRow(row) || '—'}
                     </td>
                     <td className="chi-tiet-name">
-                      <VatTuFilterField
+                      <HopDongVatTuFilterField
                         value={row.vat_tu_id ? String(row.vat_tu_id) : ''}
                         onChange={(_id, picked) => applyVatTuPick(row.tempId, picked)}
                         options={vatTuList}
@@ -1936,7 +1936,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                     className="grid grid-cols-12 gap-2 items-start"
                   >
                     <div className="col-span-2 min-w-0">
-                      <VatTuFilterField
+                      <HopDongVatTuFilterField
                         value={tp.vat_tu_id ? String(tp.vat_tu_id) : ''}
                         onChange={(id) => updateBomDraft(tpIdx, 'vat_tu_id', id)}
                         options={vatTuList}
@@ -1947,7 +1947,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                       />
                     </div>
                     <div className="col-span-5 min-w-0">
-                      <VatTuFilterField
+                      <HopDongVatTuFilterField
                         value={tp.vat_tu_id ? String(tp.vat_tu_id) : ''}
                         onChange={(id) => updateBomDraft(tpIdx, 'vat_tu_id', id)}
                         options={vatTuList}
