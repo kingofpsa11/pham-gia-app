@@ -53,6 +53,75 @@ interface PhieuGiaoHangFormProps {
   onDeleted?: () => void;
 }
 
+const AUTO_BOM_NOTE = 'Tự gắn từ tên SP HĐ bán';
+
+interface BomThanhPhanView {
+  ten: string;
+  ton: number;
+  dinh_muc: number;
+  vat_tu_id: number;
+  ma_vat_tu: string;
+  ten_vat_tu: string;
+  ghi_chu: string;
+}
+
+interface BomHdctView {
+  vat_tu_id: number;
+  ma_vat_tu: string;
+  ten_san_pham: string;
+  ten_theo_vat_tu: string;
+  thanh_phan: BomThanhPhanView[];
+}
+
+function normalizeBomText(value?: string | null) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function mapBomFromChiTiet(chiTietHD: HopDongChiTiet[]): Record<number, BomHdctView> {
+  const bomMap: Record<number, BomHdctView> = {};
+  for (const ct of chiTietHD) {
+    if (!ct.id) continue;
+    bomMap[ct.id] = {
+      vat_tu_id: Number(ct.vat_tu_id) || 0,
+      ma_vat_tu: String(ct.ma_vat_tu || ''),
+      ten_san_pham: ct.ten_san_pham || '',
+      ten_theo_vat_tu: ct.ten_theo_vat_tu || '',
+      thanh_phan: (ct.thanh_phan || []).map((tp) => ({
+        ten: tp.vat_tu?.ten_vat_tu || `VT#${tp.vat_tu_id}`,
+        ton: Number(tp.vat_tu?.ton_kho) || 0,
+        dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
+        vat_tu_id: Number(tp.vat_tu_id) || 0,
+        ma_vat_tu: String(tp.vat_tu?.ma_vat_tu || ''),
+        ten_vat_tu: String(tp.vat_tu?.ten_vat_tu || ''),
+        ghi_chu: String(tp.ghi_chu || ''),
+      })),
+    };
+  }
+  return bomMap;
+}
+
+/** Dòng tự gắn trùng mã/tên sản phẩm không tính là định mức thật đã lưu. */
+function isAutoAttachedBomLine(tp: BomThanhPhanView, product: BomHdctView): boolean {
+  if (String(tp.ghi_chu || '').trim() === AUTO_BOM_NOTE) return true;
+  if (product.vat_tu_id && tp.vat_tu_id === product.vat_tu_id) return true;
+  const ten = normalizeBomText(tp.ten_vat_tu || tp.ten);
+  const ma = normalizeBomText(tp.ma_vat_tu);
+  const productName = normalizeBomText(product.ten_san_pham);
+  const productTenVt = normalizeBomText(product.ten_theo_vat_tu);
+  const productMa = normalizeBomText(product.ma_vat_tu);
+  if (productName && ten === productName) return true;
+  if (productTenVt && ten === productTenVt) return true;
+  if (productMa && ma === productMa) return true;
+  return false;
+}
+
+function hasRealSavedDinhMuc(bom: BomHdctView | undefined): boolean {
+  if (!bom) return false;
+  return bom.thanh_phan.some(
+    (tp) => tp.vat_tu_id > 0 && tp.dinh_muc > 0 && !isAutoAttachedBomLine(tp, bom),
+  );
+}
+
 function daGiaoMapFromPhieuList(
   phieuList: { id?: number; chi_tiet?: { hop_dong_chi_tiet_id?: number; so_luong_giao?: number }[] }[],
   excludePhieuId?: number,
@@ -91,10 +160,9 @@ export default function PhieuGiaoHangForm({
   const [inheritCandidates, setInheritCandidates] = useState<InheritCandidate[]>([]);
   const [inheritSelected, setInheritSelected] = useState<Record<number, boolean>>({});
   const [inheritReplace, setInheritReplace] = useState(false);
-  /** Map hop_dong_chi_tiet_id → BOM (vat_tu + định mức + tồn) */
-  const [bomByHdct, setBomByHdct] = useState<
-    Record<number, { ten: string; ton: number; dinh_muc: number }[]>
-  >({});
+  const [showBomReminder, setShowBomReminder] = useState(false);
+  /** Map hop_dong_chi_tiet_id → BOM đã lưu trên dòng hợp đồng */
+  const [bomByHdct, setBomByHdct] = useState<Record<number, BomHdctView>>({});
 
   const loadEditData = useCallback(async () => {
     if (mode !== 'edit' || !editId) return;
@@ -128,16 +196,7 @@ export default function PhieuGiaoHangForm({
           phieuGiaoHangApi.byHopDong(pgh.hop_dong_id),
         ]);
         const chiTietHD: HopDongChiTiet[] = (hdRes.data as { chi_tiet?: HopDongChiTiet[] })?.chi_tiet || [];
-        const bomMap: Record<number, { ten: string; ton: number; dinh_muc: number }[]> = {};
-        for (const ct of chiTietHD) {
-          if (!ct.id) continue;
-          bomMap[ct.id] = (ct.thanh_phan || []).map((tp) => ({
-            ten: tp.vat_tu?.ten_vat_tu || `VT#${tp.vat_tu_id}`,
-            ton: Number(tp.vat_tu?.ton_kho) || 0,
-            dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
-          }));
-        }
-        setBomByHdct(bomMap);
+        setBomByHdct(mapBomFromChiTiet(chiTietHD));
         const daGiaoMap = daGiaoMapFromPhieuList(pghListRes.data || [], editId);
 
         const rows: PhieuGiaoHangLineItem[] = chiTiet.map((ct) => {
@@ -227,16 +286,7 @@ export default function PhieuGiaoHangForm({
         phieuGiaoHangApi.byHopDong(Number(hdId)),
       ]);
       const chiTietHD: HopDongChiTiet[] = (hdRes.data as { chi_tiet?: HopDongChiTiet[] })?.chi_tiet || [];
-      const bomMap: Record<number, { ten: string; ton: number; dinh_muc: number }[]> = {};
-      for (const ct of chiTietHD) {
-        if (!ct.id) continue;
-        bomMap[ct.id] = (ct.thanh_phan || []).map((tp) => ({
-          ten: tp.vat_tu?.ten_vat_tu || `VT#${tp.vat_tu_id}`,
-          ton: Number(tp.vat_tu?.ton_kho) || 0,
-          dinh_muc: Number(tp.so_luong_dinh_muc) || 0,
-        }));
-      }
-      setBomByHdct((prev) => ({ ...prev, ...bomMap }));
+      setBomByHdct((prev) => ({ ...prev, ...mapBomFromChiTiet(chiTietHD) }));
       const daGiaoMap = daGiaoMapFromPhieuList(pghRes.data || [], mode === 'edit' ? editId : undefined);
 
       const existingIds = new Set(
@@ -364,10 +414,14 @@ export default function PhieuGiaoHangForm({
     }
   }
 
-  async function handleSave() {
-    if (!khachHangId) { addToast('warning', 'Vui lòng chọn khách hàng'); return; }
-    if (!ngayGiao) { addToast('warning', 'Vui lòng chọn ngày giao'); return; }
-    if (!hopDongId) { addToast('warning', 'Vui lòng chọn hợp đồng'); return; }
+  function missingSavedDinhMucLines(items: PhieuGiaoHangLineItem[] = lineItems) {
+    return items
+      .map((item, index) => ({ item, index }))
+      .filter(({ item }) => item.hop_dong_chi_tiet_id && item.so_luong_giao > 0)
+      .filter(({ item }) => !hasRealSavedDinhMuc(bomByHdct[item.hop_dong_chi_tiet_id!]));
+  }
+
+  async function submitSave() {
     const validItems = lineItems.filter((i) => i.hop_dong_chi_tiet_id && i.so_luong_giao > 0);
     if (validItems.length === 0) {
       addToast('warning', 'Vui lòng nhập số lượng giao cho ít nhất một dòng hợp đồng');
@@ -419,15 +473,40 @@ export default function PhieuGiaoHangForm({
     }
   }
 
+  async function handleSave() {
+    if (!khachHangId) { addToast('warning', 'Vui lòng chọn khách hàng'); return; }
+    if (!ngayGiao) { addToast('warning', 'Vui lòng chọn ngày giao'); return; }
+    if (!hopDongId) { addToast('warning', 'Vui lòng chọn hợp đồng'); return; }
+    const validItems = lineItems.filter((i) => i.hop_dong_chi_tiet_id && i.so_luong_giao > 0);
+    if (validItems.length === 0) {
+      addToast('warning', 'Vui lòng nhập số lượng giao cho ít nhất một dòng hợp đồng');
+      return;
+    }
+    if (missingSavedDinhMucLines().length > 0) {
+      setShowBomReminder(true);
+      return;
+    }
+    await submitSave();
+  }
+
   const selectedInheritCount = Object.values(inheritSelected).filter(Boolean).length;
   const allInheritSelected =
     inheritCandidates.length > 0 && selectedInheritCount === inheritCandidates.length;
+
+  const missingDinhMucLines = useMemo(
+    () =>
+      lineItems
+        .map((item, index) => ({ item, index }))
+        .filter(({ item }) => item.hop_dong_chi_tiet_id && item.so_luong_giao > 0)
+        .filter(({ item }) => !hasRealSavedDinhMuc(bomByHdct[item.hop_dong_chi_tiet_id!])),
+    [lineItems, bomByHdct],
+  );
 
   const tonKhoWarnings = useMemo(() => {
     const need = new Map<string, { ten: string; need: number; ton: number }>();
     for (const item of lineItems) {
       if (!item.hop_dong_chi_tiet_id || !(item.so_luong_giao > 0)) continue;
-      const bom = bomByHdct[item.hop_dong_chi_tiet_id] || [];
+      const bom = bomByHdct[item.hop_dong_chi_tiet_id]?.thanh_phan || [];
       for (const b of bom) {
         if (!(b.dinh_muc > 0)) continue;
         const qty = b.dinh_muc * item.so_luong_giao;
@@ -470,6 +549,31 @@ export default function PhieuGiaoHangForm({
           </p>
         </div>
       </div>
+
+      {missingDinhMucLines.length > 0 && (
+        <div className="rounded-lg border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-950 flex gap-2">
+          <AlertTriangle className="w-5 h-5 flex-shrink-0 text-orange-600 mt-0.5" />
+          <div>
+            <p className="font-semibold">Dòng giao chưa có định mức đã lưu</p>
+            <p className="mt-1 text-xs">
+              Các dòng sau chưa có định mức thật đã lưu trên hợp đồng (không tính dòng tự gắn trùng tên hoặc mã sản phẩm):
+            </p>
+            <ul className="mt-1 list-disc list-inside text-xs space-y-0.5">
+              {missingDinhMucLines.map(({ item, index }) => (
+                <li key={item.key}>
+                  Dòng {index + 1}: «{item.ten_san_pham || item.ten_theo_vat_tu || 'Sản phẩm'}»
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs">
+              Cần mở hợp đồng, lưu BOM của từng dòng đó, rồi lưu hợp đồng. Định mức trên form hợp đồng chưa lưu thì kho chưa thấy.
+            </p>
+            <p className="mt-1 text-xs font-medium">
+              Nếu vẫn lưu phiếu giao hàng, tồn vật tư thành phần sẽ không bị trừ cho các dòng này.
+            </p>
+          </div>
+        </div>
+      )}
 
       {tonKhoWarnings.length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 flex gap-2">
@@ -610,8 +714,15 @@ export default function PhieuGiaoHangForm({
                 {lineItems.map((item, idx) => {
                   const isFromHD = !!item.hop_dong_chi_tiet_id;
                   const remainAfter = item.so_luong_hop_dong - item.da_giao - item.so_luong_giao;
+                  const missingDinhMuc =
+                    !!item.hop_dong_chi_tiet_id &&
+                    item.so_luong_giao > 0 &&
+                    !hasRealSavedDinhMuc(bomByHdct[item.hop_dong_chi_tiet_id]);
                   return (
-                    <tr key={item.key} className="hover:bg-blue-50/30 transition-colors group">
+                    <tr
+                      key={item.key}
+                      className={`hover:bg-blue-50/30 transition-colors group ${missingDinhMuc ? 'bg-orange-50/70' : ''}`}
+                    >
                       <td className="px-4 py-2 text-xs text-gray-400">{idx + 1}</td>
                       <td className="px-3 py-2 text-xs font-medium text-slate-600 whitespace-nowrap">
                         {item.ma_vat_tu || '—'}
@@ -623,6 +734,11 @@ export default function PhieuGiaoHangForm({
                       </td>
                       <td className="px-4 py-2">
                         <span className="text-sm font-medium text-gray-900">{item.ten_san_pham}</span>
+                        {missingDinhMuc && (
+                          <p className="mt-0.5 text-xs font-medium text-orange-700">
+                            Chưa có định mức đã lưu
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-center">
                         <span className="text-sm text-gray-500">{item.don_vi}</span>
@@ -813,6 +929,54 @@ export default function PhieuGiaoHangForm({
           variant="danger"
         />
       )}
+
+      <Modal
+        open={showBomReminder}
+        onOpenChange={setShowBomReminder}
+        title="Chưa có định mức đã lưu"
+        panelClassName="max-w-lg"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setShowBomReminder(false)}
+            >
+              Quay lại
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={saving}
+              onClick={() => {
+                setShowBomReminder(false);
+                void submitSave();
+              }}
+            >
+              Vẫn lưu phiếu giao hàng
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-sm text-gray-700">
+          <p>
+            Trước khi lưu, các dòng giao có số lượng lớn hơn 0 sau đây chưa có định mức thật đã lưu trên hợp đồng:
+          </p>
+          <ul className="list-disc list-inside space-y-1">
+            {missingDinhMucLines.map(({ item, index }) => (
+              <li key={item.key}>
+                Dòng {index + 1}: «{item.ten_san_pham || item.ten_theo_vat_tu || 'Sản phẩm'}»
+              </li>
+            ))}
+          </ul>
+          <p>
+            Cần mở hợp đồng, lưu BOM của từng dòng đó, rồi lưu hợp đồng. Chỉ lưu BOM trên cửa sổ hợp đồng mà chưa lưu hợp đồng thì kho chưa thấy định mức.
+          </p>
+          <p className="font-medium text-orange-800">
+            Nếu vẫn lưu phiếu giao hàng, tồn vật tư thành phần sẽ không bị trừ cho các dòng này.
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }
