@@ -14,6 +14,7 @@ import { ensureHopDongDriveFolders } from '../utils/hopDongDrive.js';
 import { syncHopDongTrangThaiGiaoHang } from '../utils/hopDongTrangThai.js';
 import { copyDriveFolderContents, getValidAccessToken } from '../utils/googleDrive.js';
 import { toSqlLikePattern } from '../utils/searchLike.js';
+import { tinhLaiXuatKhoTheoHopDong } from '../utils/tonKho.js';
 
 const router = Router();
 router.use(optionalAuth);
@@ -556,6 +557,7 @@ router.put('/hop-dong/:id', async (req, res) => {
           id,
         ]);
       }
+      await tinhLaiXuatKhoTheoHopDong(Number(id));
     }
 
     await syncHopDongTrangThaiGiaoHang(id);
