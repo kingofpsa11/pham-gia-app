@@ -250,6 +250,35 @@ export async function applyXuatKhoForPgh(
   return requirements.length;
 }
 
+/** Tính lại xuất kho các PGH (theo vật tư / BOM hiện tại của dòng HĐ), ghi theo ngày giao. */
+export async function tinhLaiXuatKhoPgh(pghIds) {
+  let movements = 0;
+  for (const rawId of pghIds || []) {
+    const pghId = Number(rawId);
+    if (!pghId) continue;
+    const pgh = await queryOne('SELECT id, ngay_giao FROM phieu_giao_hang WHERE id = ?', [pghId]);
+    if (!pgh) continue;
+    await revertTonKhoByRef('phieu_giao_hang', pghId);
+    const chiTiet = await query(
+      `SELECT id, hop_dong_chi_tiet_id, so_luong_giao
+       FROM phieu_giao_hang_chi_tiet WHERE phieu_giao_hang_id = ?`,
+      [pghId],
+    );
+    if (!chiTiet.length) continue;
+    const ngay = pgh.ngay_giao ? String(pgh.ngay_giao).slice(0, 10) : null;
+    movements += await applyXuatKhoForPgh(pghId, chiTiet, {
+      allowNegative: true,
+      taoLuc: /^\d{4}-\d{2}-\d{2}$/.test(ngay || '') ? `${ngay} 12:00:00` : null,
+    });
+  }
+  return movements;
+}
+
+export async function tinhLaiXuatKhoTheoHopDong(hopDongId) {
+  const rows = await query('SELECT id FROM phieu_giao_hang WHERE hop_dong_id = ?', [hopDongId]);
+  return tinhLaiXuatKhoPgh(rows.map((r) => r.id));
+}
+
 /** Đồng bộ lại toàn bộ xuất kho từ phiếu giao hàng (ghi theo ngày giao). */
 export async function dongBoTonKhoTuPhieuGiaoHang() {
   const phieuList = await query(
