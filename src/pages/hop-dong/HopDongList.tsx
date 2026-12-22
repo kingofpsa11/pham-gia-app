@@ -262,63 +262,64 @@ export default function HopDongList() {
         </div>
       </div>
 
-      {/* Search & Filters */}
-      <div className="space-y-4">
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          placeholder="Tìm theo số hợp đồng, dự án..."
-        />
-
-        <div className="filter-grid">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-            <input
-              type="date"
-              value={filterDateFrom}
-              onChange={(e) => setFilterDateFrom(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-            <input
-              type="date"
-              value={filterDateTo}
-              onChange={(e) => setFilterDateTo(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
-            <KhachHangFilterField
-              value={filterKhachHang}
-              onChange={setFilterKhachHang}
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Trạng thái</label>
-            <select
-              value={filterTrangThai}
-              onChange={(e) => setFilterTrangThai(e.target.value)}
-              className="select-field"
-            >
-              <option value="">Tất cả</option>
-              <option value="Hieu luc">Hiệu lực</option>
-              <option value="Hoan thanh">Hoàn thành</option>
-              <option value="Thanh ly">Thanh lý</option>
-              <option value="Huy">Hủy</option>
-            </select>
-          </div>
-          {hasFilters && (
-            <button
-              onClick={clearFilters}
-              className="btn-secondary text-sm w-full sm:w-auto"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
+      {/* Search & Filters — một hàng trên desktop */}
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+        <div className="min-w-0 md:flex-[1.4] [&>div]:max-w-none">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Tìm theo số hợp đồng, dự án..."
+          />
         </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
+          <input
+            type="date"
+            value={filterDateFrom}
+            onChange={(e) => setFilterDateFrom(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
+          <input
+            type="date"
+            value={filterDateTo}
+            onChange={(e) => setFilterDateTo(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:flex-1">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
+          <KhachHangFilterField
+            value={filterKhachHang}
+            onChange={setFilterKhachHang}
+            className="min-w-0 w-full"
+          />
+        </div>
+        <div className="min-w-0 md:w-[10.5rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Trạng thái</label>
+          <select
+            value={filterTrangThai}
+            onChange={(e) => setFilterTrangThai(e.target.value)}
+            className="select-field"
+          >
+            <option value="">Tất cả</option>
+            <option value="Hieu luc">Hiệu lực</option>
+            <option value="Hoan thanh">Hoàn thành</option>
+            <option value="Thanh ly">Thanh lý</option>
+            <option value="Huy">Hủy</option>
+          </select>
+        </div>
+        {hasFilters && (
+          <button
+            onClick={clearFilters}
+            className="btn-secondary text-sm w-full md:w-auto md:shrink-0"
+          >
+            Xóa bộ lọc
+          </button>
+        )}
       </div>
 
       {/* Data Table or Empty State */}
