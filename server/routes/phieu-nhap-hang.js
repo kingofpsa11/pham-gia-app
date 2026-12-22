@@ -109,11 +109,28 @@ async function rematchChiTietToHopDong(chiTiet, hopDongMuaId) {
   });
 }
 
+async function assertHopDongMuaTonTai(hopDongMuaId) {
+  const hdmId = Number(hopDongMuaId);
+  if (!(hdmId > 0)) {
+    const err = new Error('Hợp đồng mua không tồn tại (có thể đã bị xóa)');
+    err.status = 400;
+    throw err;
+  }
+  const hdm = await queryOne(`SELECT id FROM hop_dong_mua WHERE id = ?`, [hdmId]);
+  if (!hdm) {
+    const err = new Error('Hợp đồng mua không tồn tại (có thể đã bị xóa)');
+    err.status = 400;
+    throw err;
+  }
+  return hdmId;
+}
+
 /**
  * SL nhập ≤ SL HĐ − đã nhập (trừ phiếu đang sửa).
- * Mỗi dòng phải gắn hop_dong_mua_chi_tiet_id.
+ * Mỗi dòng phải gắn hop_dong_mua_chi_tiet_id thuộc đúng HĐ mua của phiếu.
  */
-async function assertChiTietTrongHanMucHd(chiTiet, excludePnhId = 0) {
+async function assertChiTietTrongHanMucHd(chiTiet, excludePnhId = 0, hopDongMuaId = 0) {
+  const hdmId = Number(hopDongMuaId) || 0;
   const byLine = new Map();
   for (const ct of chiTiet || []) {
     const hdmctId = Number(ct.hop_dong_mua_chi_tiet_id);
@@ -128,13 +145,21 @@ async function assertChiTietTrongHanMucHd(chiTiet, excludePnhId = 0) {
 
   for (const [hdmctId, qtyNhap] of byLine.entries()) {
     const line = await queryOne(
-      `SELECT ct.id, ct.so_luong, ct.ten_san_pham, ct.vat_tu_id
+      `SELECT ct.id, ct.so_luong, ct.ten_san_pham, ct.vat_tu_id, ct.hop_dong_mua_id
        FROM hop_dong_mua_chi_tiet ct WHERE ct.id = ?`,
       [hdmctId],
     );
     if (!line) {
       const err = new Error(
         `Không tìm thấy dòng hợp đồng #${hdmctId}. Hãy mở lại phiếu và kế thừa lại từ HĐ mua.`,
+      );
+      err.status = 400;
+      throw err;
+    }
+    if (hdmId > 0 && Number(line.hop_dong_mua_id) !== hdmId) {
+      const ten = line.ten_san_pham || `#${hdmctId}`;
+      const err = new Error(
+        `Dòng «${ten}» không thuộc hợp đồng mua của phiếu nhập. Hãy kế thừa lại từ HĐ mua.`,
       );
       err.status = 400;
       throw err;
@@ -335,6 +360,7 @@ router.post('/phieu-nhap-hang', async (req, res) => {
     if (!body.hop_dong_mua_id) {
       return res.status(400).json({ error: 'Thiếu hợp đồng mua' });
     }
+    await assertHopDongMuaTonTai(body.hop_dong_mua_id);
     const validItems = (body.chi_tiet || []).filter(
       (ct) =>
         Number(ct.vat_tu_id) > 0 &&
@@ -344,7 +370,7 @@ router.post('/phieu-nhap-hang', async (req, res) => {
     if (!validItems.length) {
       return res.status(400).json({ error: 'Cần kế thừa ít nhất một dòng từ hợp đồng' });
     }
-    await assertChiTietTrongHanMucHd(validItems, 0);
+    await assertChiTietTrongHanMucHd(validItems, 0, body.hop_dong_mua_id);
 
     const result = await query(
       `INSERT INTO phieu_nhap_hang
@@ -397,6 +423,12 @@ router.put('/phieu-nhap-hang/:id', async (req, res) => {
     if (!hdmId) {
       return res.status(400).json({ error: 'Thiếu hợp đồng mua' });
     }
+    await assertHopDongMuaTonTai(hdmId);
+
+    const doiHopDongMua = Number(hdmId) !== Number(existing.hop_dong_mua_id);
+    if (doiHopDongMua && body.chi_tiet == null) {
+      return res.status(400).json({ error: 'Đổi hợp đồng mua cần kế thừa lại dòng từ HĐ mua' });
+    }
 
     let validItems = [];
     if (body.chi_tiet) {
@@ -414,7 +446,25 @@ router.put('/phieu-nhap-hang/:id', async (req, res) => {
             'Không khớp được dòng với hợp đồng mua. Hãy kế thừa lại từ HĐ mua rồi lưu.',
         });
       }
-      await assertChiTietTrongHanMucHd(validItems, id);
+      await assertChiTietTrongHanMucHd(validItems, id, hdmId);
+    } else {
+      const existingLines = await query(
+        `SELECT pnhct.hop_dong_mua_chi_tiet_id, ct.hop_dong_mua_id, ct.ten_san_pham
+         FROM phieu_nhap_hang_chi_tiet pnhct
+         LEFT JOIN hop_dong_mua_chi_tiet ct ON ct.id = pnhct.hop_dong_mua_chi_tiet_id
+         WHERE pnhct.phieu_nhap_hang_id = ?`,
+        [id],
+      );
+      for (const row of existingLines || []) {
+        const hdmctId = Number(row.hop_dong_mua_chi_tiet_id);
+        if (!(hdmctId > 0)) continue;
+        if (Number(row.hop_dong_mua_id) !== Number(hdmId)) {
+          const ten = row.ten_san_pham || `#${hdmctId}`;
+          return res.status(400).json({
+            error: `Dòng «${ten}» không thuộc hợp đồng mua của phiếu nhập. Hãy kế thừa lại từ HĐ mua.`,
+          });
+        }
+      }
     }
 
     await query(
