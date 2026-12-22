@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { phieuGiaoHangApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { formatVND, formatDate } from '../../lib/utils';
 import SearchInput from '../../components/ui/SearchInput';
 import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
@@ -10,6 +10,7 @@ import Pagination from '../../components/ui/Pagination';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
 import PhieuGiaoHangForm from './PhieuGiaoHangForm';
+import HopDongViewModal from '../hop-dong/HopDongViewModal';
 import { Plus, Trash2, Truck } from 'lucide-react';
 import type { PhieuGiaoHang, KhachHang, HopDong } from '../../types';
 
@@ -18,6 +19,11 @@ const PAGE_SIZE = 10;
 interface PhieuGiaoHangRow extends PhieuGiaoHang {
   khach_hang?: KhachHang;
   hop_dong?: HopDong;
+  ten_du_an?: string;
+}
+
+function tenDuAnCuaPhieu(pgh: PhieuGiaoHangRow): string {
+  return String(pgh.hop_dong?.ten_du_an || pgh.ten_du_an || '').trim();
 }
 
 export default function PhieuGiaoHangList() {
@@ -37,6 +43,15 @@ export default function PhieuGiaoHangList() {
 
   const [showForm, setShowForm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PhieuGiaoHangRow | null>(null);
+  const [viewHdOpen, setViewHdOpen] = useState(false);
+  const [viewHdId, setViewHdId] = useState<number | null>(null);
+
+  function openHopDongModal(hopDongId: number | undefined) {
+    const id = Number(hopDongId);
+    if (!id) return;
+    setViewHdId(id);
+    setViewHdOpen(true);
+  }
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
 
@@ -56,7 +71,10 @@ export default function PhieuGiaoHangList() {
         (res.data || []).map((r: any) => ({
           ...r,
           khach_hang: r.khach_hang ?? (r.ten_cong_ty ? { ten_cong_ty: r.ten_cong_ty } : undefined),
-          hop_dong: r.hop_dong ?? (r.so_hop_dong ? { id: r.hop_dong_id, so_hop_dong: r.so_hop_dong } : undefined),
+          hop_dong: r.hop_dong ?? (r.so_hop_dong
+            ? { id: r.hop_dong_id, so_hop_dong: r.so_hop_dong, ten_du_an: r.ten_du_an }
+            : undefined),
+          ten_du_an: r.ten_du_an ?? r.hop_dong?.ten_du_an,
         }))
       );
       setTotalCount(res.total || 0);
@@ -113,51 +131,54 @@ export default function PhieuGiaoHangList() {
         </div>
       </div>
 
-      <div className="space-y-4">
-        <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số phiếu, nội dung..." />
-        <div className="filter-grid">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-            <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="input-field" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-            <input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="input-field" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
-            <KhachHangFilterField
-              value={filterKhachHang}
-              onChange={(id) => {
-                setFilterKhachHang(id);
-                setFilterHopDong('');
-              }}
-              placeholder="Tìm khách hàng..."
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Hợp đồng</label>
-            <HopDongFilterField
-              value={filterHopDong}
-              onChange={setFilterHopDong}
-              khachHangId={filterKhachHang}
-              placeholder="Tìm số hợp đồng, dự án..."
-            />
-          </div>
-          {(filterKhachHang || filterHopDong || filterDateFrom || filterDateTo) && (
-            <button
-              onClick={() => {
-                setFilterKhachHang('');
-                setFilterHopDong('');
-                setFilterDateFrom('');
-                setFilterDateTo('');
-              }}
-              className="btn-secondary text-sm w-full sm:w-auto"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+        <div className="min-w-0 md:flex-[1.3]">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số phiếu, nội dung..." />
         </div>
+        <div className="min-w-0 md:flex-1">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
+          <input type="date" value={filterDateFrom} onChange={(e) => setFilterDateFrom(e.target.value)} className="input-field" />
+        </div>
+        <div className="min-w-0 md:flex-1">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
+          <input type="date" value={filterDateTo} onChange={(e) => setFilterDateTo(e.target.value)} className="input-field" />
+        </div>
+        <div className="min-w-0 md:flex-[1.3]">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
+          <KhachHangFilterField
+            value={filterKhachHang}
+            onChange={(id) => {
+              setFilterKhachHang(id);
+              setFilterHopDong('');
+            }}
+            placeholder="Tìm khách hàng..."
+            className="min-w-0 w-full"
+          />
+        </div>
+        <div className="min-w-0 md:flex-[1.3]">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Hợp đồng</label>
+          <HopDongFilterField
+            value={filterHopDong}
+            onChange={setFilterHopDong}
+            khachHangId={filterKhachHang}
+            placeholder="Tìm số hợp đồng, dự án..."
+            className="min-w-0 w-full"
+          />
+        </div>
+        {(filterKhachHang || filterHopDong || filterDateFrom || filterDateTo) && (
+          <button
+            onClick={() => {
+              setFilterKhachHang('');
+              setFilterHopDong('');
+              setFilterDateFrom('');
+              setFilterDateTo('');
+            }}
+            className="btn-secondary text-sm w-full md:w-auto md:shrink-0"
+          >
+            Xóa bộ lọc
+          </button>
+        )}
       </div>
 
       {loading || data.length > 0 ? (
@@ -183,10 +204,20 @@ export default function PhieuGiaoHangList() {
                           {pgh.khach_hang?.ten_cong_ty || '--'}
                         </p>
                         {pgh.hop_dong && (
-                          <p className="text-xs text-primary-600 mt-0.5 truncate">
+                          <button
+                            type="button"
+                            className="text-xs text-primary-600 mt-0.5 truncate text-left hover:underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openHopDongModal(pgh.hop_dong_id || pgh.hop_dong?.id);
+                            }}
+                          >
                             HĐ: {pgh.hop_dong.so_hop_dong}
-                          </p>
+                          </button>
                         )}
+                        {tenDuAnCuaPhieu(pgh) ? (
+                          <p className="text-xs text-gray-500 truncate mt-0.5">{tenDuAnCuaPhieu(pgh)}</p>
+                        ) : null}
                       </div>
                       <button
                         onClick={(e) => {
@@ -216,6 +247,7 @@ export default function PhieuGiaoHangList() {
                         <th className="table-header">Ngày giao</th>
                         <th className="table-header">Khách hàng</th>
                         <th className="table-header">Hợp đồng</th>
+                        <th className="table-header">Tên dự án</th>
                         <th className="table-header text-right">Giá trị ghi nợ</th>
                         <th className="table-header">Nội dung</th>
                         <th className="table-header w-20"></th>
@@ -235,16 +267,22 @@ export default function PhieuGiaoHangList() {
                           <td className="table-cell text-gray-700">{pgh.khach_hang?.ten_cong_ty || '--'}</td>
                           <td className="table-cell text-gray-700">
                             {pgh.hop_dong ? (
-                              <Link
-                                to={`/hop-dong/${pgh.hop_dong_id}`}
-                                className="text-primary-600 hover:text-primary-700 font-medium"
-                                onClick={(e) => e.stopPropagation()}
+                              <button
+                                type="button"
+                                className="text-primary-600 hover:text-primary-700 font-medium hover:underline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openHopDongModal(pgh.hop_dong_id || pgh.hop_dong?.id);
+                                }}
                               >
                                 {pgh.hop_dong.so_hop_dong}
-                              </Link>
+                              </button>
                             ) : (
                               '--'
                             )}
+                          </td>
+                          <td className="table-cell text-gray-700 max-w-[14rem] truncate" title={tenDuAnCuaPhieu(pgh) || undefined}>
+                            {tenDuAnCuaPhieu(pgh)}
                           </td>
                           <td className="table-cell text-right font-semibold text-gray-900">
                             {formatVND(pgh.gia_tri_ghi_no)}
@@ -287,6 +325,15 @@ export default function PhieuGiaoHangList() {
         confirmText="Xóa"
         cancelText="Hủy"
         variant="danger"
+      />
+
+      <HopDongViewModal
+        open={viewHdOpen}
+        hopDongId={viewHdId}
+        onOpenChange={(open) => {
+          setViewHdOpen(open);
+          if (!open) setViewHdId(null);
+        }}
       />
     </div>
   );
