@@ -718,6 +718,29 @@ router.delete('/hop-dong-mua/:id', async (req, res) => {
       });
     }
 
+    const linkedPnh = await query(
+      `SELECT DISTINCT pnh.id, pnh.so_phieu
+       FROM phieu_nhap_hang pnh
+       LEFT JOIN phieu_nhap_hang_chi_tiet pnhct ON pnhct.phieu_nhap_hang_id = pnh.id
+       LEFT JOIN hop_dong_mua_chi_tiet ct ON ct.id = pnhct.hop_dong_mua_chi_tiet_id
+       WHERE pnh.hop_dong_mua_id = ?
+          OR ct.hop_dong_mua_id = ?
+       ORDER BY pnh.id`,
+      [id, id],
+    );
+    if (linkedPnh?.length) {
+      const soPhieu = linkedPnh
+        .map((r) => r.so_phieu || `#${r.id}`)
+        .join(', ');
+      return res.status(409).json({
+        error: `Không thể xóa HĐ mua ${hdm.so_hop_dong || id}: còn ${linkedPnh.length} phiếu nhập hàng (${soPhieu}). Hãy xóa phiếu nhập hàng trước.`,
+        data: {
+          so_phieu_nhap: linkedPnh.length,
+          phieu_nhap_hang_ids: linkedPnh.map((r) => r.id),
+        },
+      });
+    }
+
     await query('DELETE FROM hop_dong_mua_chi_tiet WHERE hop_dong_mua_id = ?', [id]);
     await query('DELETE FROM hop_dong_mua WHERE id = ?', [id]);
     return res.json({ success: true });

@@ -107,6 +107,55 @@ async function assertHdnHeaderLineConsistency(headerHdmId, chiTiet, excludeHdnId
 }
 
 /**
+ * Mọi dòng HĐN có SL > 0 phải gắn hop_dong_mua_chi_tiet_id.
+ * Khi sửa hóa đơn cũ: giữ dòng chưa gắn nếu tổng SL theo vat_tu_id không tăng.
+ */
+async function assertHdnLinesLinked(chiTiet, excludeHdnId) {
+  const unlinkedByVt = new Map();
+  for (const ct of chiTiet || []) {
+    const sl = Number(ct.so_luong) || 0;
+    if (!(sl > 0)) continue;
+    if (Number(ct.hop_dong_mua_chi_tiet_id) > 0) continue;
+    const vtKey = Number(ct.vat_tu_id) || 0;
+    unlinkedByVt.set(vtKey, (unlinkedByVt.get(vtKey) || 0) + sl);
+  }
+  if (!unlinkedByVt.size) return;
+
+  const exclude = Number(excludeHdnId) || 0;
+  if (!(exclude > 0)) {
+    const err = new Error(
+      'Mỗi dòng hóa đơn nhập có số lượng lớn hơn 0 phải gắn dòng hợp đồng mua',
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const oldRows = await query(
+    `SELECT vat_tu_id, COALESCE(SUM(so_luong), 0) AS so_luong
+     FROM hoa_don_nhap_chi_tiet
+     WHERE hoa_don_nhap_id = ?
+       AND (hop_dong_mua_chi_tiet_id IS NULL OR hop_dong_mua_chi_tiet_id <= 0)
+       AND so_luong > 0
+     GROUP BY vat_tu_id`,
+    [exclude],
+  );
+  const oldByVt = new Map();
+  for (const r of oldRows || []) {
+    oldByVt.set(Number(r.vat_tu_id) || 0, Number(r.so_luong) || 0);
+  }
+  for (const [vtKey, qty] of unlinkedByVt.entries()) {
+    const oldQty = oldByVt.get(vtKey) || 0;
+    if (qty > oldQty + 1e-9) {
+      const err = new Error(
+        'Không thể thêm mới hoặc tăng số lượng dòng hóa đơn chưa gắn dòng hợp đồng mua. Hãy gắn dòng HĐ mua trước.',
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+}
+
+/**
  * SL HĐN trên mỗi dòng HĐM ≤ đã nhập (PNH) − đã xuất HĐN (trừ hóa đơn đang sửa).
  */
 async function assertHdnQtyWithinNhap(chiTiet, excludeHdnId = null) {
@@ -868,6 +917,7 @@ router.post('/hoa-don-nhap', async (req, res) => {
       });
     }
 
+    await assertHdnLinesLinked(body.chi_tiet, null);
     await assertHdnQtyWithinNhap(body.chi_tiet, null);
     await assertHdnHeaderLineConsistency(body.hop_dong_mua_id, body.chi_tiet, null);
 
@@ -914,6 +964,7 @@ router.put('/hoa-don-nhap/:id', async (req, res) => {
       });
     }
     if (body.chi_tiet) {
+      await assertHdnLinesLinked(body.chi_tiet, id);
       await assertHdnQtyWithinNhap(body.chi_tiet, id);
       await assertHdnHeaderLineConsistency(body.hop_dong_mua_id, body.chi_tiet, id);
     }
