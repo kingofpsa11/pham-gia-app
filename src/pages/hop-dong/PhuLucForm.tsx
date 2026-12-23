@@ -4,9 +4,10 @@ import { phuLucHopDongApi, vatTuApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { formatNumber, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import VnDateInput from '../../components/ui/VnDateInput';
+import NumInput from '../../components/ui/NumInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import KeThuaChiTietHopDongModal from '../../components/hop-dong/KeThuaChiTietHopDongModal';
-import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
+import { dongPhuLucSangChiTietXem, phanBoPhiVanChuyenPhuLuc, tongVcPhanBoPhuLuc } from '../../lib/hopDongPhuLucChiTiet';
 import { CopyPlus, Plus, Save } from 'lucide-react';
 import type { HopDong, HopDongChiTiet, PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
 
@@ -101,6 +102,9 @@ export default function PhuLucForm({
     mode === 'edit' && phuLuc?.ngay_ky ? isoToVN(String(phuLuc.ngay_ky).slice(0, 10)) : todayVN(),
   );
   const [lyDo, setLyDo] = useState(mode === 'edit' ? phuLuc?.ly_do || '' : '');
+  const [phiVanChuyen, setPhiVanChuyen] = useState(
+    mode === 'edit' ? Number(phuLuc?.phi_van_chuyen) || 0 : 0,
+  );
   const [saving, setSaving] = useState(false);
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
   const [showInherit, setShowInherit] = useState(false);
@@ -265,6 +269,7 @@ export default function PhuLucForm({
         const res = await phuLucHopDongApi.update(phuLuc.id, {
           ngay_ky: vnToISO(ngayKy),
           ly_do: lyDo.trim(),
+          phi_van_chuyen: phiVanChuyen,
           chi_tiet,
         });
         addToast('success', 'Đã cập nhật phụ lục và dòng hàng trên hợp đồng');
@@ -273,6 +278,7 @@ export default function PhuLucForm({
         const res = await phuLucHopDongApi.create(hopDong.id, {
           ngay_ky: vnToISO(ngayKy),
           ly_do: lyDo.trim(),
+          phi_van_chuyen: phiVanChuyen,
           chi_tiet,
         });
         addToast('success', `Đã lập PLHĐ ${res.data?.so_phu_luc || ''} và cập nhật khối lượng hợp đồng`);
@@ -286,9 +292,10 @@ export default function PhuLucForm({
   }
 
   const cheDoVC = Number(hopDong.che_do_van_chuyen) || 0;
-  const phiVC = Number(hopDong.phi_van_chuyen) || 0;
   const formLines = [...inherited, ...news];
   const newLineKeys = new Set(news.map((line) => lineKey(line)));
+  const allocatedLines = phanBoPhiVanChuyenPhuLuc(formLines, cheDoVC, phiVanChuyen);
+  const tongVcPhanBo = tongVcPhanBoPhuLuc(formLines, allocatedLines);
 
   return (
     <div className="space-y-6">
@@ -310,6 +317,18 @@ export default function PhuLucForm({
               placeholder="VD: Căn cứ nhu cầu bổ sung thiết bị của bên mua"
             />
           </div>
+          <div className="md:w-56 shrink-0">
+            <label className="block text-sm font-medium text-gray-700 mb-1">Phí vận chuyển (giá vốn)</label>
+            <NumInput
+              value={phiVanChuyen}
+              onChange={setPhiVanChuyen}
+              className="input-field text-sm text-right w-full"
+              min={0}
+              isInteger
+              format="money"
+              disabled={cheDoVC === 0}
+            />
+          </div>
         </div>
       </div>
 
@@ -327,10 +346,9 @@ export default function PhuLucForm({
             mode="edit"
             rows={formLines.map((line) => dongPhuLucSangChiTietXem(line))}
             cheDoVC={cheDoVC}
-            phiVC={phiVC}
+            phiVC={phiVanChuyen}
             emptyText="Chưa có dòng điều chỉnh"
             sourceLines={formLines}
-            vcLines={chiTiet}
             onPatchLine={patchLine}
             onDeleteLine={(key) => setNews((rows) => {
               const next = rows.filter((row) => lineKey(row) !== key);
@@ -373,6 +391,14 @@ export default function PhuLucForm({
           <div className="flex justify-between">
             <span className="text-gray-500">{mode === 'edit' ? 'Giá trị HĐ trước PL' : 'Giá trị hợp đồng hiện tại'}</span>
             <span className="font-semibold">{formatVND(giaTriHdTruoc)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-500">Phí VC phụ lục</span>
+            <span className="font-semibold">{formatVND(phiVanChuyen)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-500">VC đã phân bổ</span>
+            <span className="font-semibold text-orange-600">{formatVND(tongVcPhanBo)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-500">Giá trị phụ lục (sau thuế)</span>

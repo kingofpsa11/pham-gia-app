@@ -113,6 +113,7 @@ export interface PhuLucHopDong {
   gia_tri_hd_truoc: number;
   gia_tri_phu_luc: number;
   gia_tri_hd_sau: number;
+  phi_van_chuyen?: number;
   nguoi_tao?: string;
   tao_luc?: string;
   so_hop_dong?: string;

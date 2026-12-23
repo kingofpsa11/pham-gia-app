@@ -22,6 +22,19 @@ function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
 }
 
+function phiVanChuyenFromBody(body, fallback = 0) {
+  if (!body || body.phi_van_chuyen === undefined || body.phi_van_chuyen === null || body.phi_van_chuyen === '') {
+    return Number(fallback) || 0;
+  }
+  const fee = Number(body.phi_van_chuyen);
+  if (!Number.isFinite(fee) || fee < 0) {
+    const err = new Error('Phí vận chuyển không hợp lệ');
+    err.status = 400;
+    throw err;
+  }
+  return Math.round(fee);
+}
+
 function shapePhuLuc(row, chiTiet) {
   const shaped = { ...row };
   if (chiTiet !== undefined) shaped.chi_tiet = chiTiet;
@@ -148,13 +161,14 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
       );
       const giaTriPhuLuc = calcGiaTriPhuLuc(lines);
       const giaTriHdSau = giaTriHdTruoc + giaTriPhuLuc;
+      const phiVanChuyen = phiVanChuyenFromBody(body, 0);
 
       const insertResult = await q(
         conn,
         `INSERT INTO phu_luc_hop_dong
           (hop_dong_id, so_phu_luc, ngay_ky, tieu_de, ly_do, ghi_chu,
-           gia_tri_hd_truoc, gia_tri_phu_luc, gia_tri_hd_sau, nguoi_tao)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           gia_tri_hd_truoc, gia_tri_phu_luc, gia_tri_hd_sau, phi_van_chuyen, nguoi_tao)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           hopDongId,
           soPhuLuc,
@@ -165,6 +179,7 @@ router.post('/hop-dong/:hopDongId/phu-luc', async (req, res) => {
           giaTriHdTruoc,
           giaTriPhuLuc,
           giaTriHdSau,
+          phiVanChuyen,
           body.nguoi_tao || '',
         ],
       );
@@ -491,7 +506,7 @@ router.put('/phu-luc-hop-dong/:id', async (req, res) => {
       await q(
         conn,
         `UPDATE phu_luc_hop_dong
-           SET ngay_ky=?, ly_do=?, ghi_chu=?, gia_tri_phu_luc=?, gia_tri_hd_sau=?
+           SET ngay_ky=?, ly_do=?, ghi_chu=?, gia_tri_phu_luc=?, gia_tri_hd_sau=?, phi_van_chuyen=?
          WHERE id=?`,
         [
           body.ngay_ky !== undefined ? (body.ngay_ky || null) : pl.ngay_ky,
@@ -499,6 +514,7 @@ router.put('/phu-luc-hop-dong/:id', async (req, res) => {
           body.ghi_chu !== undefined ? String(body.ghi_chu || '') : pl.ghi_chu,
           newGiaTri,
           giaTriHdSau,
+          phiVanChuyenFromBody(body, pl.phi_van_chuyen),
           id,
         ],
       );

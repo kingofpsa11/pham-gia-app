@@ -354,6 +354,7 @@ export async function ensureSchema() {
         gia_tri_hd_truoc DECIMAL(18,2) NOT NULL DEFAULT 0,
         gia_tri_phu_luc DECIMAL(18,2) NOT NULL DEFAULT 0,
         gia_tri_hd_sau DECIMAL(18,2) NOT NULL DEFAULT 0,
+        phi_van_chuyen DECIMAL(18,2) NOT NULL DEFAULT 0,
         nguoi_tao VARCHAR(255) DEFAULT '',
         tao_luc DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_plhd_hop_dong (hop_dong_id),
@@ -1044,6 +1045,34 @@ export async function ensureSchema() {
       }
     }
     await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('phu_luc_chi_tiet_vat_tu_v1')`);
+  }
+
+  const plPhiVcPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'phu_luc_phi_van_chuyen_v1'`,
+  );
+  if (!plPhiVcPatch) {
+    const tableExists = await queryOne(
+      `SELECT TABLE_NAME AS name FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND TABLE_NAME = 'phu_luc_hop_dong'`,
+    );
+    if (tableExists) {
+      const phiCol = await queryOne(
+        `SELECT COLUMN_NAME AS name FROM information_schema.columns
+         WHERE table_schema = DATABASE()
+           AND table_name = 'phu_luc_hop_dong'
+           AND COLUMN_NAME = 'phi_van_chuyen'`,
+      );
+      if (!phiCol) {
+        await query(
+          `ALTER TABLE phu_luc_hop_dong
+           ADD COLUMN phi_van_chuyen DECIMAL(18,2) NOT NULL DEFAULT 0
+           COMMENT 'Phí vận chuyển riêng của phụ lục, phân bổ vào dòng phụ lục'
+           AFTER gia_tri_hd_sau`,
+        );
+        console.log('Schema: added phu_luc_hop_dong.phi_van_chuyen');
+      }
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('phu_luc_phi_van_chuyen_v1')`);
   }
 
   const { syncAllHopDongTrangThaiGiaoHang } = await import('./hopDongTrangThai.js');

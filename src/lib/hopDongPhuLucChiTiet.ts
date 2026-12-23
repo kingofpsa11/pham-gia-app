@@ -1,3 +1,4 @@
+import { applyVanChuyenToChiTiet } from './utils';
 import type { HopDongChiTiet, PhuLucHopDong, PhuLucHopDongChiTiet } from '../types';
 
 export type PhuLucKemChiTiet = PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] };
@@ -8,6 +9,8 @@ export type ChiTietHopDongXem = HopDongChiTiet & {
   ghi_chu_dong?: string;
   dong_key?: string;
   hop_dong_chi_tiet_id?: number | null;
+  /** Số lượng sau phụ lục. Dùng để phân bổ phí VC của phụ lục. */
+  so_luong_moi?: number;
 };
 
 function so(n: unknown): number {
@@ -90,6 +93,7 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
     ten_theo_vat_tu: line.ten_theo_vat_tu || line.ten_san_pham || null,
     don_vi: line.don_vi || '',
     so_luong: so(line.so_luong_thay_doi),
+    so_luong_moi: so(line.so_luong_moi),
     don_gia_von: so(line.don_gia_von),
     lai_suat_phan_tram: 0,
     gia_ban_thuc_te: giaBan,
@@ -99,6 +103,45 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
     gia_hop_dong: so(line.gia_hop_dong),
     ghi_chu_dong: ghiChuDongPhuLuc(line),
   };
+}
+
+/**
+ * Phân bổ phí VC của một phụ lục vào đúng các dòng của phụ lục đó.
+ * Trọng số dùng số lượng sau phụ lục, cùng công thức với hợp đồng bán.
+ * Dòng có số lượng sau phụ lục <= 0 không tham gia phân bổ.
+ */
+export function phanBoPhiVanChuyenPhuLuc<
+  T extends {
+    so_luong_moi?: number | string;
+    gia_ban_chua_van_chuyen?: number | string;
+    gia_ban_thuc_te?: number | string;
+  },
+>(lines: T[], cheDoVanChuyen: number, phiVanChuyen: number | string) {
+  return applyVanChuyenToChiTiet(
+    lines.map((line) => {
+      const slMoi = so(line.so_luong_moi);
+      const giaChua = so(line.gia_ban_chua_van_chuyen) || so(line.gia_ban_thuc_te);
+      return {
+        ...line,
+        so_luong: slMoi > 0 ? slMoi : 0,
+        gia_ban_chua_van_chuyen: giaChua,
+        gia_ban_thuc_te: giaChua,
+      };
+    }),
+    cheDoVanChuyen,
+    phiVanChuyen,
+  );
+}
+
+export function tongVcPhanBoPhuLuc(
+  lines: { so_luong_moi?: number | string }[],
+  allocated: { chi_phi_van_chuyen_phan_bo?: number | string }[],
+): number {
+  return lines.reduce((sum, line, idx) => {
+    const slMoi = so(line.so_luong_moi);
+    if (!(slMoi > 0)) return sum;
+    return sum + slMoi * so(allocated[idx]?.chi_phi_van_chuyen_phan_bo);
+  }, 0);
 }
 
 export function tenPhuLuc(pl: Pick<PhuLucHopDong, 'so_phu_luc' | 'tieu_de'>): string {
