@@ -64,6 +64,10 @@ function inheritedLineFromContract(ct: HopDongChiTiet): PhuLucHopDongChiTiet {
   };
 }
 
+function isBlankNewLine(line: PhuLucHopDongChiTiet) {
+  return line.loai === 'moi' && !line.id && !line.vat_tu_id && !String(line.ten_san_pham || '').trim();
+}
+
 function savedInheritedLines(appendixLines: PhuLucHopDongChiTiet[]): PhuLucHopDongChiTiet[] {
   return appendixLines
     .filter((line) => line.loai !== 'moi')
@@ -108,7 +112,7 @@ export default function PhuLucForm({
       ? appendixLines
           .filter((line) => line.loai === 'moi')
           .map((line) => ({ ...line, clientKey: line.id != null ? `id-${line.id}` : crypto.randomUUID() }))
-      : [],
+      : [emptyNewLine()],
   );
 
   const inheritedIds = useMemo(() => {
@@ -128,6 +132,7 @@ export default function PhuLucForm({
         .map(inheritedLineFromContract);
       return [...rows, ...added];
     });
+    setNews((rows) => rows.filter((row) => !isBlankNewLine(row)));
   }
 
   useEffect(() => {
@@ -313,7 +318,7 @@ export default function PhuLucForm({
           <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
           <p className="text-xs text-gray-500 mt-0.5">
             {mode === 'create'
-              ? 'Chi tiết điều chỉnh bắt đầu trống. Kế thừa sản phẩm từ chi tiết hợp đồng, rồi chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.'
+              ? 'Chi tiết điều chỉnh có một dòng trống. Kế thừa sản phẩm từ chi tiết hợp đồng, rồi chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.'
               : 'Hiện các dòng đã lưu của phụ lục. Chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.'}
           </p>
         </div>
@@ -327,7 +332,11 @@ export default function PhuLucForm({
             sourceLines={formLines}
             vcLines={chiTiet}
             onPatchLine={patchLine}
-            onDeleteLine={(key) => setNews((rows) => rows.filter((row) => lineKey(row) !== key))}
+            onDeleteLine={(key) => setNews((rows) => {
+              const next = rows.filter((row) => lineKey(row) !== key);
+              if (mode === 'create' && inherited.length === 0 && next.length === 0) return [emptyNewLine()];
+              return next;
+            })}
             canDeleteLine={(key) => newLineKeys.has(key)}
             onPickVatTu={applyVatTuPick}
             vatTuList={vatTuList}
