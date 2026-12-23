@@ -961,13 +961,13 @@ export default function HopDongDetail() {
             mode="view"
             rows={[]}
             cheDoVC={cheDoVC}
-            phiVC={phiVC}
+            phiVC={0}
             emptyText="Chưa có dòng phụ lục"
-            vcLines={chiTiet}
             groups={chiTietPhuLucTheoNhom.map((group) => ({
               key: String(group.phuLuc.id),
               title: group.ten,
               rows: group.rows,
+              phiVC: Number(group.phuLuc.phi_van_chuyen) || 0,
               actions: (
                 <div className="flex items-center gap-2">
                   <button

@@ -1,14 +1,13 @@
 import { Fragment, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import {
-  applyVanChuyenToChiTiet,
   formatNumber,
   formatPercent,
   formatVND,
   giaBanThuanChoLoiNhuan,
 } from '../../lib/utils';
-import type { ChiTietHopDongXem } from '../../lib/hopDongPhuLucChiTiet';
-import type { HopDongChiTiet, PhuLucHopDongChiTiet, VatTu } from '../../types';
+import { phanBoPhiVanChuyenPhuLuc, type ChiTietHopDongXem } from '../../lib/hopDongPhuLucChiTiet';
+import type { PhuLucHopDongChiTiet, VatTu } from '../../types';
 import NumInput from '../ui/NumInput';
 import HopDongVatTuFilterField from '../hop-dong/HopDongVatTuFilterField';
 
@@ -96,55 +95,38 @@ type RowCalc = {
   laiPct: number;
 };
 
+function quantityAfterAppendix(row: ChiTietHopDongXem, src?: PhuLucHopDongChiTiet): number {
+  if (src && src.so_luong_moi != null) {
+    return Number(src.so_luong_moi) || 0;
+  }
+  return Number(row.so_luong_moi) || 0;
+}
+
 function buildRowCalcs(
   rows: ChiTietHopDongXem[],
   cheDoVC: number,
   phiVC: number,
-  vcLines?: HopDongChiTiet[],
   sourceLines?: PhuLucHopDongChiTiet[],
 ): RowCalc[] {
-  const basis = vcLines && vcLines.length > 0 ? vcLines : rows;
-  const withVC = applyVanChuyenToChiTiet(
-    basis.map((ct) => ({
-      ...ct,
-      gia_ban_chua_van_chuyen:
-        Number((ct as ChiTietHopDongXem).gia_ban_chua_van_chuyen) || Number(ct.gia_ban_thuc_te) || 0,
-    })),
-    cheDoVC,
-    phiVC,
-  );
-  const vcByHopDongLine = new Map<number, { vc: number; giaGom: number }>();
-  if (vcLines && vcLines.length > 0) {
-    for (const ct of withVC) {
-      const id = Number(ct.id);
-      if (!id) continue;
-      vcByHopDongLine.set(id, {
-        vc: Number(ct.chi_phi_van_chuyen_phan_bo) || 0,
-        giaGom: Number(ct.gia_ban_thuc_te) || 0,
-      });
-    }
-  }
-
-  return rows.map((row, idx) => {
+  const basis = rows.map((row, idx) => {
     const src = sourceLines?.find((line) => lineKey(line) === (row.dong_key || (row.id != null ? `id-${row.id}` : '')))
       || sourceLines?.[idx];
-    const hopDongLineId = Number(src?.hop_dong_chi_tiet_id || row.hop_dong_chi_tiet_id) || 0;
-    const allocated = hopDongLineId ? vcByHopDongLine.get(hopDongLineId) : undefined;
-    const fallback = !vcLines || vcLines.length === 0 ? withVC[idx] : undefined;
+    return {
+      ...row,
+      so_luong_moi: quantityAfterAppendix(row, src),
+      gia_ban_chua_van_chuyen: Number(row.gia_ban_chua_van_chuyen) || Number(row.gia_ban_thuc_te) || 0,
+    };
+  });
+  const withVC = phanBoPhiVanChuyenPhuLuc(basis, cheDoVC, phiVC);
+
+  return rows.map((row, idx) => {
     const sl = Number(row.so_luong || 0);
     const giaHD = Number(row.gia_hop_dong || 0);
     const giaVon = Number(row.don_gia_von || 0);
     const giaChua = Number(row.gia_ban_chua_van_chuyen) || Number(row.gia_ban_thuc_te) || 0;
-    const vcPhanBo = allocated
-      ? allocated.vc
-      : fallback
-        ? Number(fallback.chi_phi_van_chuyen_phan_bo) || 0
-        : 0;
-    const giaBanCoVc = allocated
-      ? allocated.giaGom || giaChua + vcPhanBo
-      : fallback
-        ? Number(fallback.gia_ban_thuc_te) || giaChua
-        : giaChua + vcPhanBo;
+    const allocated = withVC[idx];
+    const vcPhanBo = Number(allocated?.chi_phi_van_chuyen_phan_bo) || 0;
+    const giaBanCoVc = Number(allocated?.gia_ban_thuc_te) || giaChua;
     const ct = {
       ...row,
       chi_phi_van_chuyen_phan_bo: vcPhanBo,
@@ -185,7 +167,6 @@ export default function ChiTietPhuLucBang({
   canDeleteLine,
   sourceLines,
   vatTuList,
-  vcLines,
   groups,
 }: {
   mode: 'view' | 'edit';
@@ -199,18 +180,18 @@ export default function ChiTietPhuLucBang({
   canDeleteLine?: (key: string) => boolean;
   sourceLines?: PhuLucHopDongChiTiet[];
   vatTuList?: VatTu[];
-  vcLines?: HopDongChiTiet[];
   groups?: {
     key: string;
     title: string;
     rows: ChiTietHopDongXem[];
+    phiVC?: number;
     actions?: ReactNode;
   }[];
 }) {
   const withDelete = Boolean(onDeleteLine);
   const sections = groups && groups.length > 0
     ? groups
-    : [{ key: 'all', title: '', rows, actions: undefined }];
+    : [{ key: 'all', title: '', rows, phiVC, actions: undefined }];
   if (!groups && rows.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
   }
@@ -220,8 +201,8 @@ export default function ChiTietPhuLucBang({
 
   const colCount = withDelete ? 16 : 15;
 
-  function renderRows(sectionRows: ChiTietHopDongXem[]) {
-    const calcs = buildRowCalcs(sectionRows, cheDoVC, phiVC, vcLines, sourceLines);
+  function renderRows(sectionRows: ChiTietHopDongXem[], sectionPhi: number) {
+    const calcs = buildRowCalcs(sectionRows, cheDoVC, sectionPhi, sourceLines);
     return calcs.map((row, idx) => {
             const { ct, sl, giaHD, giaVon, giaChua, vcPhanBo, giaBanCoVc, thanhTien, laiPct } = row;
             const src = sourceLines?.find((r) => lineKey(r) === (ct.dong_key || (ct.id != null ? `id-${ct.id}` : '')));
@@ -358,7 +339,7 @@ export default function ChiTietPhuLucBang({
                   <td colSpan={colCount} className="px-4 py-3 text-sm text-gray-500">{emptyText}</td>
                 </tr>
               ) : (
-                renderRows(section.rows)
+                renderRows(section.rows, section.phiVC ?? phiVC)
               )}
             </Fragment>
           ))}

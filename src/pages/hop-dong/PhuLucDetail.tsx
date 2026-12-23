@@ -30,7 +30,6 @@ export default function PhuLucDetail() {
   const [deleting, setDeleting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [cheDoVC, setCheDoVC] = useState(0);
-  const [phiVC, setPhiVC] = useState(0);
 
   async function loadAppendix(appendixId: number) {
     const res = await phuLucHopDongApi.get(appendixId);
@@ -45,7 +44,6 @@ export default function PhuLucDetail() {
       setHopDong(hdRes.data as HopDong);
       setChiTiet((hdRes.data.chi_tiet || []) as HopDongChiTiet[]);
       setCheDoVC(Number(hdRes.data.che_do_van_chuyen ?? 0));
-      setPhiVC(Number(hdRes.data.phi_van_chuyen || 0));
     }
     setDaGiaoMap(buildDaGiaoMapFromPhieuList((pghRes.data || []) as PhieuGiaoHang[]));
     return res.data as PhuLucEdit;
@@ -249,10 +247,9 @@ export default function PhuLucDetail() {
                   clientKey: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
                 }))}
                 cheDoVC={cheDoVC}
-                phiVC={phiVC}
+                phiVC={Number(pl.phi_van_chuyen) || 0}
                 emptyText="Chưa có sản phẩm nào"
                 sourceLines={chiTietPl}
-                vcLines={chiTiet}
               />
             </div>
           </div>
