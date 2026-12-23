@@ -261,7 +261,12 @@ router.get('/phieu-nhap-hang', async (req, res) => {
                 SELECT GROUP_CONCAT(DISTINCT hdn.so_hoa_don ORDER BY hdn.ngay_nhap DESC, hdn.id DESC SEPARATOR ', ')
                 FROM hoa_don_nhap hdn
                 WHERE hdn.hop_dong_mua_id = pnh.hop_dong_mua_id
-              ) AS so_hoa_don
+              ) AS so_hoa_don,
+              (
+                SELECT GROUP_CONCAT(DISTINCT hdn.id ORDER BY hdn.ngay_nhap DESC, hdn.id DESC SEPARATOR ',')
+                FROM hoa_don_nhap hdn
+                WHERE hdn.hop_dong_mua_id = pnh.hop_dong_mua_id
+              ) AS hoa_don_nhap_ids
        FROM phieu_nhap_hang pnh
        LEFT JOIN nha_cung_cap ncc ON pnh.nha_cung_cap_id = ncc.id
        LEFT JOIN hop_dong_mua hdm ON pnh.hop_dong_mua_id = hdm.id

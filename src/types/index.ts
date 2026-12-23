@@ -333,6 +333,7 @@ export interface PhieuNhapHang {
   ten_nha_cung_cap?: string;
   so_hop_dong_mua?: string;
   so_hoa_don?: string;
+  hoa_don_nhap_ids?: string | null;
   chi_tiet?: PhieuNhapHangChiTiet[];
 }
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   phieuNhapHangApi,
@@ -24,8 +24,6 @@ import {
   Plus,
   Pencil,
   Trash2,
-  ChevronDown,
-  ChevronRight,
   ClipboardList,
   ArrowUpDown,
   ArrowUp,
@@ -33,8 +31,43 @@ import {
 } from 'lucide-react';
 import type { NhaCungCap, HopDongMua, PhieuNhapHang } from '../../types';
 import PhieuNhapHangViewModal from './PhieuNhapHangViewModal';
+import HopDongMuaViewModal from '../hop-dong-mua/HopDongMuaViewModal';
+import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE_MIN = 8;
+const PAGE_SIZE_MAX = 80;
+const ROW_HEIGHT_FALLBACK = 53;
+const TABLE_CLASS =
+  'w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
+const WRAP_CELL = 'table-cell !whitespace-normal break-words align-top';
+const DOC_NO_CELL =
+  'table-cell !whitespace-normal break-words align-top font-medium leading-snug text-[12px] sm:text-[13px]';
+const DATE_CELL = 'table-cell whitespace-nowrap align-top text-gray-500';
+/** Modal xem HĐ mua / HĐN từ danh sách: khoảng 4/5 màn hình, giống trang Hóa đơn nhập. */
+const VIEW_MODAL_PANEL =
+  'w-full sm:w-[80vw] sm:max-w-[80vw] h-[80dvh] sm:h-[80vh] max-h-[80dvh] sm:max-h-[80vh]';
+
+function estimateListPageSize(): number {
+  if (typeof window === 'undefined') return 20;
+  const usable = window.innerHeight - 280;
+  return Math.max(
+    PAGE_SIZE_MIN,
+    Math.min(PAGE_SIZE_MAX, Math.floor(usable / ROW_HEIGHT_FALLBACK) || PAGE_SIZE_MIN),
+  );
+}
+
+function parseHoaDonNhapLinks(row: PhieuNhapHang): Array<{ id: number; so: string }> {
+  const ids = String(row.hoa_don_nhap_ids || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((id) => id > 0);
+  const labels = String(row.so_hoa_don || '')
+    .split(', ')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!ids.length) return [];
+  return ids.map((id, i) => ({ id, so: labels[i] || String(id) }));
+}
 
 interface ChiTietForm {
   vat_tu_id: string;
@@ -90,9 +123,14 @@ export default function PhieuNhapHangList() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(estimateListPageSize);
   const [totalCount, setTotalCount] = useState(0);
   const [sortBy, setSortBy] = useState('ngay_nhap');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const pageSizeRef = useRef(pageSize);
+  const fittingRef = useRef(false);
+  pageSizeRef.current = pageSize;
 
   const [nhaCungCapList, setNhaCungCapList] = useState<NhaCungCap[]>([]);
   const [hopDongMuaList, setHopDongMuaList] = useState<HopDongMua[]>([]);
@@ -106,17 +144,17 @@ export default function PhieuNhapHangList() {
   const [deleteTarget, setDeleteTarget] = useState<PhieuNhapHang | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
-
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [expandedChiTiet, setExpandedChiTiet] = useState<any[]>([]);
-  const [expandedLoading, setExpandedLoading] = useState(false);
+  const [viewHdmId, setViewHdmId] = useState<number | null>(null);
+  const [viewHdmOpen, setViewHdmOpen] = useState(false);
+  const [viewHdnId, setViewHdnId] = useState<number | null>(null);
+  const [viewHdnOpen, setViewHdnOpen] = useState(false);
 
   const [inheritOpen, setInheritOpen] = useState(false);
   const [inheritLoading, setInheritLoading] = useState(false);
   const [inheritCandidates, setInheritCandidates] = useState<InheritCandidate[]>([]);
   const [inheritSelected, setInheritSelected] = useState<Record<number, boolean>>({});
 
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1);
 
   const fetchList = useCallback(async () => {
     setLoading(true);
@@ -126,7 +164,7 @@ export default function PhieuNhapHangList() {
         nha_cung_cap_id: filterNcc || undefined,
         hop_dong_mua_id: filterHdmId || undefined,
         page: currentPage,
-        limit: PAGE_SIZE,
+        limit: pageSize,
         sort_by: sortBy,
         sort_dir: sortDir,
       });
@@ -137,11 +175,88 @@ export default function PhieuNhapHangList() {
     } finally {
       setLoading(false);
     }
-  }, [search, filterNcc, filterHdmId, currentPage, sortBy, sortDir, addToast]);
+  }, [search, filterNcc, filterHdmId, currentPage, pageSize, sortBy, sortDir, addToast]);
 
   useEffect(() => {
     fetchList();
   }, [fetchList]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  useLayoutEffect(() => {
+    const wrap = tableWrapRef.current;
+    if (!wrap || loading || data.length === 0) return;
+
+    const applyPageSize = (next: number) => {
+      const clamped = Math.max(PAGE_SIZE_MIN, Math.min(PAGE_SIZE_MAX, next));
+      if (clamped === pageSizeRef.current) return;
+      fittingRef.current = true;
+      setPageSize(clamped);
+      requestAnimationFrame(() => {
+        fittingRef.current = false;
+      });
+    };
+
+    const fitRows = () => {
+      if (fittingRef.current) return;
+      const thead = wrap.querySelector('thead');
+      const bodyRows = Array.from(wrap.querySelectorAll('tbody tr')) as HTMLTableRowElement[];
+      if (!thead || bodyRows.length === 0) return;
+
+      const avail = wrap.clientHeight - thead.getBoundingClientRect().height;
+      if (avail <= 0) return;
+
+      let used = 0;
+      let fit = 0;
+      let maxH = ROW_HEIGHT_FALLBACK;
+      for (const tr of bodyRows) {
+        const h = tr.getBoundingClientRect().height;
+        maxH = Math.max(maxH, h);
+        if (used + h > avail + 0.5) break;
+        used += h;
+        fit += 1;
+      }
+
+      const current = pageSizeRef.current;
+      if (fit < bodyRows.length) {
+        applyPageSize(Math.max(PAGE_SIZE_MIN, fit));
+        return;
+      }
+
+      // Chỉ nới thêm khi đang hiện đủ pageSize dòng (không phải trang cuối thiếu dòng)
+      if (bodyRows.length === current && current < PAGE_SIZE_MAX && totalCount > current) {
+        const leftover = avail - used;
+        if (leftover >= maxH + 2) {
+          applyPageSize(current + Math.max(1, Math.floor(leftover / maxH)));
+        }
+      }
+    };
+
+    fitRows();
+    const raf1 = requestAnimationFrame(() => {
+      fitRows();
+      requestAnimationFrame(fitRows);
+    });
+    let cancelled = false;
+    document.fonts?.ready?.then(() => {
+      if (!cancelled) fitRows();
+    });
+    const ro = new ResizeObserver(() => fitRows());
+    ro.observe(wrap);
+    const onResize = () => {
+      applyPageSize(PAGE_SIZE_MAX);
+      requestAnimationFrame(fitRows);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf1);
+      ro.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [loading, data, pageSize, totalCount]);
 
   function toggleSort(column: string) {
     setCurrentPage(1);
@@ -171,11 +286,11 @@ export default function PhieuNhapHangList() {
           onClick={() => toggleSort(column)}
           className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
             align === 'right' ? 'ml-auto' : ''
-          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          } ${active ? 'text-blue-700' : ''}`}
           title="Sắp xếp"
         >
           {label}
-          <Icon className="w-3.5 h-3.5 shrink-0" />
+          <Icon className="w-3 h-3 shrink-0" />
         </button>
       </th>
     );
@@ -184,6 +299,20 @@ export default function PhieuNhapHangList() {
   function openViewModal(row: { id: number }) {
     setViewId(row.id);
     setViewOpen(true);
+  }
+
+  function openHopDongMuaModal(hopDongMuaId: number | undefined | null) {
+    const id = Number(hopDongMuaId);
+    if (!(id > 0)) return;
+    setViewHdmId(id);
+    setViewHdmOpen(true);
+  }
+
+  function openHoaDonNhapModal(hoaDonNhapId: number | undefined | null) {
+    const id = Number(hoaDonNhapId);
+    if (!(id > 0)) return;
+    setViewHdnId(id);
+    setViewHdnOpen(true);
   }
 
   useEffect(() => {
@@ -544,33 +673,10 @@ export default function PhieuNhapHangList() {
       await phieuNhapHangApi.delete(deleteTarget.id);
       addToast('success', 'Đã xóa phiếu nhập và hoàn tồn');
       fetchList();
-      if (expandedId === deleteTarget.id) {
-        setExpandedId(null);
-        setExpandedChiTiet([]);
-      }
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : 'Không thể xóa phiếu nhập');
     } finally {
       setDeleteTarget(null);
-    }
-  }
-
-  async function toggleExpand(id: number) {
-    if (expandedId === id) {
-      setExpandedId(null);
-      setExpandedChiTiet([]);
-      return;
-    }
-    setExpandedId(id);
-    setExpandedLoading(true);
-    try {
-      const { data: detail } = await phieuNhapHangApi.get(id);
-      setExpandedChiTiet(detail?.chi_tiet || []);
-    } catch {
-      addToast('error', 'Không thể tải chi tiết');
-      setExpandedChiTiet([]);
-    } finally {
-      setExpandedLoading(false);
     }
   }
 
@@ -579,8 +685,8 @@ export default function PhieuNhapHangList() {
     inheritCandidates.every((c) => inheritSelected[c.hop_dong_mua_chi_tiet_id]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="flex flex-col gap-3 min-h-0 h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             <PackagePlus className="w-6 h-6 text-primary-600" />
@@ -596,7 +702,7 @@ export default function PhieuNhapHangList() {
         </button>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-2 flex-wrap items-stretch sm:items-center">
+      <div className="flex flex-col sm:flex-row gap-2 flex-wrap items-stretch sm:items-center shrink-0">
         <SearchInput
           value={search}
           onChange={(v) => {
@@ -630,8 +736,8 @@ export default function PhieuNhapHangList() {
         ) : null}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        {loading ? (
+      <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+        {loading && data.length === 0 ? (
           <div className="p-8 text-center text-sm text-gray-500">Đang tải...</div>
         ) : data.length === 0 ? (
           <EmptyState
@@ -641,131 +747,134 @@ export default function PhieuNhapHangList() {
             action={{ label: 'Tạo phiếu nhập', onClick: openAddModal }}
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm list-table-mua">
+          <>
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+            <table className={TABLE_CLASS}>
               <thead>
                 <tr className="bg-gray-50 border-b">
-                  <th className="table-header w-8" />
                   <SortHeader column="so_phieu" label="Số phiếu" />
                   <SortHeader column="ngay_nhap" label="Ngày nhập" />
                   <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
                   <SortHeader column="so_hop_dong_mua" label="HĐ mua" />
                   <th className="table-header">HĐN (cùng HĐM)</th>
-                  <th className="table-header w-24" />
+                  <th className="table-header w-20" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {data.map((row) => [
-                  <tr
-                    key={row.id}
-                    className="hover:bg-blue-50/50 cursor-pointer transition-colors"
-                    onClick={() => openViewModal(row)}
-                  >
-                    <td className="table-cell">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleExpand(row.id);
-                        }}
-                        className="p-1 text-gray-400 hover:text-gray-700"
+              <tbody className="divide-y divide-gray-200 [&_tr]:h-[53px]">
+                {data.map((row) => {
+                  const soHdm = String(row.so_hop_dong_mua || '').trim();
+                  const hdmId = Number(row.hop_dong_mua_id) || 0;
+                  const soHdn = String(row.so_hoa_don || '').trim();
+                  const hdnLinks = parseHoaDonNhapLinks(row);
+                  return (
+                    <tr
+                      key={row.id}
+                      className="hover:bg-blue-50/50 cursor-pointer transition-colors"
+                      onClick={() => openViewModal(row)}
+                    >
+                      <td className={`${DOC_NO_CELL} text-blue-700`}>{row.so_phieu}</td>
+                      <td className={DATE_CELL}>{formatDate(row.ngay_nhap)}</td>
+                      <td className={`${WRAP_CELL} text-gray-700`}>{row.ten_nha_cung_cap || '—'}</td>
+                      <td
+                        className={DOC_NO_CELL}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {expandedId === row.id ? (
-                          <ChevronDown className="w-4 h-4" />
-                        ) : (
-                          <ChevronRight className="w-4 h-4" />
-                        )}
-                      </button>
-                    </td>
-                    <td className="table-cell font-medium text-blue-700">{row.so_phieu}</td>
-                    <td className="table-cell">{formatDate(row.ngay_nhap)}</td>
-                    <td className="table-cell">{row.ten_nha_cung_cap || '—'}</td>
-                    <td className="table-cell text-gray-500">{row.so_hop_dong_mua || '—'}</td>
-                    <td className="table-cell text-gray-500">{row.so_hoa_don || '—'}</td>
-                    <td className="table-cell">
-                      <div className="flex items-center gap-1 justify-end">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditModal(row);
-                          }}
-                          className="p-1.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50"
-                          title="Sửa"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        {isAdmin() && (
+                        {soHdm && hdmId > 0 ? (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setDeleteTarget(row);
+                              openHopDongMuaModal(hdmId);
                             }}
-                            className="p-1.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50"
-                            title="Xóa"
+                            className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                            title={soHdm}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {soHdm}
                           </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>,
-                  expandedId === row.id ? (
-                    <tr key={`${row.id}-exp`}>
-                      <td colSpan={7} className="bg-slate-50 px-4 py-3">
-                        {expandedLoading ? (
-                          <p className="text-xs text-gray-500">Đang tải chi tiết...</p>
-                        ) : expandedChiTiet.length === 0 ? (
-                          <p className="text-xs text-gray-500">Không có dòng vật tư</p>
                         ) : (
-                          <table className="w-full text-xs">
-                            <thead>
-                              <tr className="text-gray-500">
-                                <th className="text-left py-1">Vật tư</th>
-                                <th className="text-left py-1">ĐVT</th>
-                                <th className="text-right py-1">SL</th>
-                                <th className="text-left py-1 pl-4">Ghi chú</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {expandedChiTiet.map((ct) => (
-                                <tr key={ct.id}>
-                                  <td className="py-1">
-                                    {ct.vat_tu?.ten_vat_tu || ct.ten_vat_tu || `#${ct.vat_tu_id}`}
-                                    {ct.vat_tu?.ma_vat_tu || ct.ma_vat_tu
-                                      ? ` (${ct.vat_tu?.ma_vat_tu || ct.ma_vat_tu})`
-                                      : ''}
-                                  </td>
-                                  <td className="py-1">
-                                    {ct.vat_tu?.don_vi_tinh || ct.don_vi_tinh || '—'}
-                                  </td>
-                                  <td className="py-1 text-right tabular-nums">
-                                    {formatNumber(ct.so_luong)}
-                                  </td>
-                                  <td className="py-1 pl-4 text-gray-500">{ct.ghi_chu || '—'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                          <span className="text-gray-500">{soHdm || '—'}</span>
                         )}
                       </td>
+                      <td
+                        className={DOC_NO_CELL}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!soHdn ? (
+                          <span className="text-gray-500">—</span>
+                        ) : hdnLinks.length === 0 ? (
+                          <span className="text-gray-500">{soHdn}</span>
+                        ) : (
+                          <span className="inline-flex flex-wrap gap-x-1">
+                            {hdnLinks.map((link, idx) => (
+                              <span key={link.id} className="inline-flex items-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openHoaDonNhapModal(link.id);
+                                  }}
+                                  className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                                  title={link.so}
+                                >
+                                  {link.so}
+                                </button>
+                                {idx < hdnLinks.length - 1 ? (
+                                  <span className="text-gray-400">,</span>
+                                ) : null}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </td>
+                      <td className="table-cell align-middle">
+                        <div className="flex items-center gap-0.5 justify-end">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(row);
+                            }}
+                            className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50"
+                            title="Sửa"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          {isAdmin() && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeleteTarget(row);
+                              }}
+                              className="p-0.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50"
+                              title="Xóa"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
-                  ) : null,
-                ])}
+                  );
+                })}
               </tbody>
             </table>
           </div>
+          <div className="px-3 py-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="text-sm text-gray-500">
+              Tổng {totalCount} phiếu
+              {totalPages > 1 ? ` · Trang ${currentPage}/${totalPages}` : ''}
+              {` · ${pageSize} dòng/trang`}
+            </div>
+            <Pagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setCurrentPage}
+            />
+          </div>
+          </>
         )}
       </div>
-
-      {totalPages > 1 && (
-        <Pagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          onPageChange={setCurrentPage}
-        />
-      )}
 
       <Modal
         open={modalOpen}
@@ -1068,6 +1177,26 @@ export default function PhieuNhapHangList() {
         canDelete={isAdmin()}
         onEdit={(id) => void openEditModal({ id } as PhieuNhapHang)}
         onDelete={(pnh) => setDeleteTarget(pnh as PhieuNhapHang)}
+      />
+
+      <HopDongMuaViewModal
+        open={viewHdmOpen}
+        hopDongMuaId={viewHdmId}
+        onOpenChange={(open) => {
+          setViewHdmOpen(open);
+          if (!open) setViewHdmId(null);
+        }}
+        panelClassName={VIEW_MODAL_PANEL}
+      />
+
+      <HoaDonNhapViewModal
+        open={viewHdnOpen}
+        hoaDonNhapId={viewHdnId}
+        onOpenChange={(open) => {
+          setViewHdnOpen(open);
+          if (!open) setViewHdnId(null);
+        }}
+        panelClassName={VIEW_MODAL_PANEL}
       />
 
       <ConfirmDialog
