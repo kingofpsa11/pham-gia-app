@@ -86,6 +86,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
   const [linkedPromptOpen, setLinkedPromptOpen] = useState(false);
   const [linkedPromptText, setLinkedPromptText] = useState('');
+  /** Đã có phiếu nhập hoặc hóa đơn nhập: chỉ sửa mã, tên vật tư và tên theo HĐ. */
+  const [khoaDongLienKet, setKhoaDongLienKet] = useState(false);
   const pendingPayloadRef = useRef<any>(null);
   /** Chỉ dùng khi tạo mới: lưu HĐ mua xong lập luôn phiếu nhập (tăng tồn). */
   const [taoPhieuNhap, setTaoPhieuNhap] = useState(false);
@@ -137,8 +139,24 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
       setSoHopDong(generateSoHopDongMua());
     } else if (initialData) {
       populate(initialData);
+      const phieu = initialData.phieu_nhap_lien_quan || [];
+      const hoaDon = initialData.hoa_don_lien_quan || [];
+      setKhoaDongLienKet(phieu.length > 0 || hoaDon.length > 0);
     }
   }, [mode, initialData]);
+
+  useEffect(() => {
+    if (mode !== 'edit' || !hopDongMuaId) return;
+    if (initialData?.phieu_nhap_lien_quan || initialData?.hoa_don_lien_quan) return;
+    hopDongMuaApi
+      .get(hopDongMuaId)
+      .then((res) => {
+        const phieu = res.data?.phieu_nhap_lien_quan || [];
+        const hoaDon = res.data?.hoa_don_lien_quan || [];
+        setKhoaDongLienKet(phieu.length > 0 || hoaDon.length > 0);
+      })
+      .catch(() => {});
+  }, [mode, hopDongMuaId, initialData]);
 
   function populate(data: any) {
     setSoHopDong(data.so_hop_dong || '');
@@ -169,10 +187,10 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         ma_vat_tu: ct.ma_vat_tu || null,
         vat_tu_id: ct.vat_tu_id ? Number(ct.vat_tu_id) : null,
         don_vi: ct.don_vi || '',
-        so_luong: ct.so_luong || 1,
-        don_gia: ct.don_gia || 0,
-        thue_suat: ct.thue_suat ?? 10,
-        thanh_tien: calcThanhTien(ct.so_luong || 1, ct.don_gia || 0),
+        so_luong: Number(ct.so_luong) || 1,
+        don_gia: Number(ct.don_gia) || 0,
+        thue_suat: Number(ct.thue_suat ?? 10),
+        thanh_tien: calcThanhTien(Number(ct.so_luong) || 1, Number(ct.don_gia) || 0),
       };
     });
     setChiTiet(rows.length > 0 ? rows : [emptyRow()]);
@@ -195,8 +213,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           row.ten_san_pham.trim() === (row.ten_theo_vat_tu || '').trim();
         const oldUnit = (row.don_vi_goc || '').trim();
         const syncDonVi =
-          !(row.don_vi || '').trim() ||
-          (oldUnit !== '' && row.don_vi.trim() === oldUnit);
+          !khoaDongLienKet &&
+          (!(row.don_vi || '').trim() ||
+            (oldUnit !== '' && row.don_vi.trim() === oldUnit));
         return {
           ...row,
           vat_tu_id: Number(vatTuId),
@@ -205,7 +224,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           ten_csdl_goc: tenCsdl,
           ten_san_pham: syncTenHd ? tenCsdl : row.ten_san_pham,
           don_vi: syncDonVi ? picked.don_vi_tinh || row.don_vi : row.don_vi,
-          don_vi_goc: picked.don_vi_tinh || row.don_vi_goc || '',
+          don_vi_goc: khoaDongLienKet ? row.don_vi_goc : picked.don_vi_tinh || row.don_vi_goc || '',
         };
       }),
     );
@@ -218,6 +237,12 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function updateRow(tempId: string, field: keyof ChiTietRow, value: string | number | boolean) {
+    if (
+      khoaDongLienKet &&
+      (field === 'don_vi' || field === 'so_luong' || field === 'don_gia' || field === 'thue_suat')
+    ) {
+      return;
+    }
     setChiTiet((prev) =>
       prev.map((row) => {
         if (row.tempId !== tempId) return row;
@@ -229,6 +254,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function insertRowAfter(afterTempId: string | null) {
+    if (khoaDongLienKet) return;
     const newRow = emptyRow();
     setChiTiet((prev) => {
       if (afterTempId === null) return [newRow, ...prev];
@@ -240,6 +266,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function removeRow(tempId: string) {
+    if (khoaDongLienKet) return;
     setChiTiet((prev) => {
       if (prev.length <= 1) return prev;
       return prev.filter((r) => r.tempId !== tempId);
@@ -368,7 +395,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           }
           pendingPayloadRef.current = payload;
           setLinkedPromptText(
-            `Hợp đồng này đang liên kết ${parts.join(' và ')}. Lưu sẽ cập nhật các chứng từ đó và tính lại tồn kho cho khớp hợp đồng. Số phiếu, số hóa đơn và ngày được giữ nguyên.`,
+            `Hợp đồng này đang liên kết ${parts.join(' và ')}. Chỉ được sửa mã vật tư, tên vật tư và tên theo hợp đồng. Lưu sẽ cập nhật các chứng từ đó. Số lượng, đơn vị, đơn giá và VAT giữ nguyên. Số phiếu, số hóa đơn và ngày được giữ nguyên.`,
           );
           setLinkedPromptOpen(true);
           setSaving(false);
@@ -617,6 +644,11 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         <div className="flex items-center justify-between mb-3">
           <span className="text-xs font-bold text-gray-600 uppercase tracking-widest">Chi tiết sản phẩm hợp đồng</span>
         </div>
+        {khoaDongLienKet && (
+          <p className="mb-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Hợp đồng đã có phiếu nhập hoặc hóa đơn nhập. Chỉ sửa được mã vật tư, tên vật tư và tên theo hợp đồng. Số lượng, đơn vị, đơn giá, VAT và thêm/xóa dòng bị khóa.
+          </p>
+        )}
 
         <div className="rounded-lg border border-gray-200 overflow-hidden">
           <table className="chi-tiet-compact">
@@ -652,6 +684,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="text-center align-middle">
                     <div className="flex flex-col items-center gap-px">
                       <span className="text-[13px] text-gray-500 font-bold tabular-nums">{idx + 1}</span>
+                      {!khoaDongLienKet && (
                       <button
                         onClick={() => insertRowAfter(row.tempId)}
                         title="Thêm dòng bên dưới"
@@ -659,6 +692,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       >
                         <Plus className="w-3 h-3" />
                       </button>
+                      )}
                     </div>
                   </td>
                   <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px]">
@@ -703,7 +737,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       type="text"
                       value={row.don_vi}
                       onChange={(e) => updateRow(row.tempId, 'don_vi', e.target.value)}
-                      className={`${inputCls} text-center`}
+                      disabled={khoaDongLienKet}
+                      className={`${inputCls} text-center disabled:text-gray-500 disabled:cursor-not-allowed`}
                       placeholder="ĐV"
                     />
                   </td>
@@ -711,6 +746,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                     <NumInput
                       value={row.so_luong}
                       onChange={(v) => updateRow(row.tempId, 'so_luong', v)}
+                      disabled={khoaDongLienKet}
                       className={`${inputCls} text-right tabular-nums`}
                       min={1}
                       isInteger
@@ -721,6 +757,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                     <NumInput
                       value={row.don_gia}
                       onChange={(v) => updateRow(row.tempId, 'don_gia', v)}
+                      disabled={khoaDongLienKet}
                       className={`${inputCls} text-right tabular-nums text-blue-700`}
                       min={0}
                       isInteger
@@ -733,8 +770,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="num-col">
                     <select
                       value={row.thue_suat}
+                      disabled={khoaDongLienKet}
                       onChange={(e) => updateRow(row.tempId, 'thue_suat', Number(e.target.value))}
-                      className="w-full px-0.5 py-0.5 text-[13px] text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white"
+                      className="w-full px-0.5 py-0.5 text-[13px] text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white disabled:text-gray-500 disabled:cursor-not-allowed"
                     >
                       <option value={0}>0%</option>
                       <option value={8}>8%</option>
@@ -744,9 +782,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="text-center align-middle">
                     <button
                       onClick={() => removeRow(row.tempId)}
-                      disabled={chiTiet.length <= 1}
+                      disabled={khoaDongLienKet || chiTiet.length <= 1}
                       className="p-0.5 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
-                      title="Xóa dòng"
+                      title={khoaDongLienKet ? 'Không xóa dòng khi đã có phiếu nhập hoặc hóa đơn nhập' : 'Xóa dòng'}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -757,12 +795,14 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           </table>
         </div>
 
+        {!khoaDongLienKet && (
         <button
           onClick={() => insertRowAfter(chiTiet[chiTiet.length - 1]?.tempId ?? null)}
           className="mt-3 w-full py-2 border-2 border-dashed border-gray-300 text-gray-500 rounded-lg text-sm hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50 transition-all font-medium"
         >
           + THÊM SẢN PHẨM
         </button>
+        )}
       </div>
 
       {/* Summary */}

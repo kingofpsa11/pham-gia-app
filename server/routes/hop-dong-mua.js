@@ -16,6 +16,51 @@ function insertId(result) {
   return Number(result?.insertId ?? result?.[0]?.insertId);
 }
 
+function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+/** Khi đã có phiếu nhập hoặc hóa đơn nhập: chỉ đổi mã, tên vật tư và tên theo HĐ. */
+async function assertLinkedLineFieldsLocked(hdmId, chiTiet) {
+  const linked = await loadLinkedChungTu(hdmId);
+  if (!linked.phieu_nhap.length && !linked.hoa_don_nhap.length) return;
+
+  const oldRows = await query(
+    `SELECT id, don_vi, so_luong, don_gia, thue_suat
+     FROM hop_dong_mua_chi_tiet
+     WHERE hop_dong_mua_id = ?`,
+    [hdmId],
+  );
+  const oldById = new Map((oldRows || []).map((r) => [Number(r.id), r]));
+  const seen = new Set();
+  const message =
+    'Hợp đồng mua đã có phiếu nhập hoặc hóa đơn nhập. Chỉ được sửa mã vật tư, tên vật tư và tên theo hợp đồng. Không được sửa số lượng, đơn vị, đơn giá, VAT hoặc thêm/xóa dòng.';
+
+  for (const ct of chiTiet || []) {
+    const id = Number(ct.id) || 0;
+    if (!(id > 0) || !oldById.has(id) || seen.has(id)) {
+      throw httpError(400, message);
+    }
+    seen.add(id);
+    const old = oldById.get(id);
+    const sameNumber = (a, b) => Number(a || 0) === Number(b || 0);
+    if (
+      String(ct.don_vi || '').trim() !== String(old.don_vi || '').trim() ||
+      !sameNumber(ct.so_luong, old.so_luong) ||
+      !sameNumber(ct.don_gia, old.don_gia) ||
+      !sameNumber(ct.thue_suat ?? 10, old.thue_suat ?? 10)
+    ) {
+      throw httpError(400, message);
+    }
+  }
+
+  if (seen.size !== oldById.size) {
+    throw httpError(400, message);
+  }
+}
+
 async function enrichChiTietWithNhap(hdmId, chiTiet) {
   if (!chiTiet?.length) return [];
   const nhapRows = await query(
@@ -542,6 +587,7 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
       if (linked.phieu_nhap.length || linked.hoa_don_nhap.length) {
         capNhatChungTu = true;
       }
+      await assertLinkedLineFieldsLocked(id, prepared);
       if (capNhatChungTu) {
         const check = await assertCanSyncLinkedChungTu(id, prepared);
         oldLinesForSync = check.oldLines || [];
@@ -603,7 +649,7 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
           const oldCatalogUnit = String(old.don_vi_tinh || '').trim();
           const unitStillFromOldProduct =
             String(donVi || '').trim() === oldUnit && (!oldCatalogUnit || oldUnit === oldCatalogUnit);
-          if (unitStillFromOldProduct && newVt?.don_vi_tinh) {
+          if (!capNhatChungTu && unitStillFromOldProduct && newVt?.don_vi_tinh) {
             donVi = String(newVt.don_vi_tinh).trim();
           }
         }
