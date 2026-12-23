@@ -1228,7 +1228,7 @@ export default function HopDongDetail() {
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-gray-600">Đã thu (dòng tiền)</span>
-              <span className="font-semibold text-green-600">− {formatVND(tongThuThucTe)}</span>
+              <span className="font-semibold text-green-600">{formatVND(tongThuThucTe)}</span>
             </div>
             <div className="border-t border-gray-200 pt-3 flex items-center justify-between">
               <span className="font-semibold text-gray-800">Công nợ còn lại</span>
