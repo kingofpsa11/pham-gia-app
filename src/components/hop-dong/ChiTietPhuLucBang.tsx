@@ -245,7 +245,7 @@ export default function ChiTietPhuLucBang({
             const { ct, sl, giaHD, giaVon, giaChua, vcPhanBo, giaBanCoVc, thanhTien, laiPct } = row;
             const src = sourceLines?.find((r) => lineKey(r) === (ct.dong_key || (ct.id != null ? `id-${ct.id}` : '')));
             const key = ct.dong_key || lineKey(src, `row-${idx}`) || `row-${idx}`;
-            const isNew = Boolean(src && !src.id);
+            const isNew = Boolean(src && src.loai === 'moi' && !src.id);
             const loai = src?.loai;
             const qtyChange = Number(src?.so_luong_thay_doi) || sl;
             const loaiNote =

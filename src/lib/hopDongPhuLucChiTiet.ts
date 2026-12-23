@@ -101,14 +101,20 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
   };
 }
 
-export function chiTietPhuLucDeXem(phuLucs: PhuLucKemChiTiet[]): ChiTietHopDongXem[] {
-  const rows: ChiTietHopDongXem[] = [];
-  for (const pl of sapXepPhuLuc(phuLucs)) {
-    for (const line of pl.chi_tiet || []) {
-      const mapped = dongPhuLucSangChiTietXem(line);
-      mapped.ghi_chu_dong = `PLHĐ ${pl.so_phu_luc}: ${mapped.ghi_chu_dong || ''}`.trim();
-      rows.push(mapped);
-    }
-  }
-  return rows;
+export function tenPhuLuc(pl: Pick<PhuLucHopDong, 'so_phu_luc' | 'tieu_de'>): string {
+  const so = String(pl.so_phu_luc || '').trim();
+  const tieuDe = String(pl.tieu_de || '').trim();
+  return tieuDe ? `PLHĐ ${so} — ${tieuDe}` : `PLHĐ ${so}`;
+}
+
+export function chiTietPhuLucTheoPhuLuc(phuLucs: PhuLucKemChiTiet[]): {
+  phuLuc: PhuLucKemChiTiet;
+  ten: string;
+  rows: ChiTietHopDongXem[];
+}[] {
+  return sapXepPhuLuc(phuLucs).map((pl) => ({
+    phuLuc: pl,
+    ten: tenPhuLuc(pl),
+    rows: (pl.chi_tiet || []).map((line) => dongPhuLucSangChiTietXem(line)),
+  }));
 }

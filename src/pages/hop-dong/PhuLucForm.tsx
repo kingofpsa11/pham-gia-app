@@ -127,7 +127,16 @@ export default function PhuLucForm({
       .catch(() => setVatTuList([]));
   }, []);
 
-  function patchInherited(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
+  function patchLine(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
+    if (news.some((row) => lineKey(row) === key)) {
+      setNews((rows) => rows.map((row) => {
+        if (lineKey(row) !== key) return row;
+        const next = { ...row, ...patch };
+        next.so_luong_moi = Number(next.so_luong_thay_doi) || 0;
+        return next;
+      }));
+      return;
+    }
     setInherited((rows) => rows.map((row) => {
       if (lineKey(row) !== key) return row;
       const delta = patch.so_luong_thay_doi != null ? Number(patch.so_luong_thay_doi) || 0 : Number(row.so_luong_thay_doi) || 0;
@@ -137,15 +146,6 @@ export default function PhuLucForm({
         so_luong_moi: (Number(row.so_luong_cu) || 0) + delta,
         loai: delta < 0 ? 'giam' : 'tang',
       };
-    }));
-  }
-
-  function patchNew(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
-    setNews((rows) => rows.map((row) => {
-      if (lineKey(row) !== key) return row;
-      const next = { ...row, ...patch };
-      next.so_luong_moi = Number(next.so_luong_thay_doi) || 0;
-      return next;
     }));
   }
 
@@ -273,6 +273,8 @@ export default function PhuLucForm({
 
   const cheDoVC = Number(hopDong.che_do_van_chuyen) || 0;
   const phiVC = Number(hopDong.phi_van_chuyen) || 0;
+  const formLines = [...inherited, ...news];
+  const newLineKeys = new Set(news.map((line) => lineKey(line)));
 
   return (
     <div className="space-y-6">
@@ -307,45 +309,27 @@ export default function PhuLucForm({
         <div className="card-body p-0">
           <ChiTietPhuLucBang
             mode="edit"
-            rows={inherited.map((line) => dongPhuLucSangChiTietXem(line))}
+            rows={formLines.map((line) => dongPhuLucSangChiTietXem(line))}
             cheDoVC={cheDoVC}
             phiVC={phiVC}
             emptyText="Hợp đồng chưa có dòng hàng"
-            sourceLines={inherited}
+            sourceLines={formLines}
             vcLines={chiTiet}
-            onPatchLine={patchInherited}
+            onPatchLine={patchLine}
+            onDeleteLine={(key) => setNews((rows) => rows.filter((row) => lineKey(row) !== key))}
+            canDeleteLine={(key) => newLineKeys.has(key)}
+            onPickVatTu={applyVatTuPick}
+            vatTuList={vatTuList}
           />
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold text-gray-900">Thêm hàng mới</h2>
-            <p className="text-xs text-gray-500 mt-0.5">Dòng chưa có trên hợp đồng gốc. Sau khi chọn hàng, chỉ sửa số lượng.</p>
+          <div className="px-4 sm:px-6 py-3 border-t border-gray-100">
+            <button
+              type="button"
+              className="btn-secondary flex items-center gap-1.5 text-sm"
+              onClick={() => setNews((rows) => [...rows, emptyNewLine()])}
+            >
+              <Plus className="w-4 h-4" /> Thêm dòng
+            </button>
           </div>
-          <button type="button" className="btn-secondary flex items-center gap-1.5 text-sm" onClick={() => setNews((rows) => [...rows, emptyNewLine()])}>
-            <Plus className="w-4 h-4" /> Thêm dòng
-          </button>
-        </div>
-        <div className="card-body p-0 overflow-x-auto">
-          {news.length === 0 ? (
-            <p className="px-6 py-4 text-sm text-gray-500">Chưa thêm hàng mới</p>
-          ) : (
-            <ChiTietPhuLucBang
-              mode="edit"
-              rows={news.map((line) => dongPhuLucSangChiTietXem(line))}
-              cheDoVC={cheDoVC}
-              phiVC={phiVC}
-              emptyText="Chưa thêm hàng mới"
-              sourceLines={news}
-              onPatchLine={patchNew}
-              onDeleteLine={(key) => setNews((rows) => rows.filter((row) => lineKey(row) !== key))}
-              onPickVatTu={applyVatTuPick}
-              vatTuList={vatTuList}
-              vcLines={chiTiet}
-            />
-          )}
         </div>
       </div>
 

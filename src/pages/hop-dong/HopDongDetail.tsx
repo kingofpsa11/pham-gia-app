@@ -26,7 +26,7 @@ import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemT
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import {
   chiTietHopDongGoc,
-  chiTietPhuLucDeXem,
+  chiTietPhuLucTheoPhuLuc,
   type PhuLucKemChiTiet,
 } from '../../lib/hopDongPhuLucChiTiet';
 import HopDongForm from './HopDongForm';
@@ -501,7 +501,7 @@ export default function HopDongDetail() {
     phiVC
   );
   const chiTietGoc = chiTietHopDongGoc(chiTiet, phuLucList);
-  const chiTietPhuLuc = chiTietPhuLucDeXem(phuLucList);
+  const chiTietPhuLucTheoNhom = chiTietPhuLucTheoPhuLuc(phuLucList);
   const profitRows = withVCChiTiet.map((ct) => ({
     so_luong: ct.so_luong,
     gia_ban_thuc_te: giaBanThuanChoLoiNhuan(ct, cheDoVC),
@@ -939,14 +939,30 @@ export default function HopDongDetail() {
           )}
         </div>
         <div className="card-body p-0">
-          <ChiTietPhuLucBang
-            mode="view"
-            rows={chiTietPhuLuc}
-            cheDoVC={cheDoVC}
-            phiVC={phiVC}
-            emptyText="Chưa có dòng phụ lục"
-            vcLines={chiTiet}
-          />
+          {chiTietPhuLucTheoNhom.length === 0 ? (
+            <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">Chưa có dòng phụ lục</p>
+          ) : (
+            chiTietPhuLucTheoNhom.map((group) => (
+              <div key={group.phuLuc.id} className="border-t border-gray-100 first:border-t-0">
+                <div className="px-4 sm:px-6 py-2 bg-gray-50">
+                  <Link
+                    to={`/hop-dong/${hopDong.id}/phu-luc/${group.phuLuc.id}`}
+                    className="text-sm font-semibold text-primary-700 hover:underline"
+                  >
+                    {group.ten}
+                  </Link>
+                </div>
+                <ChiTietPhuLucBang
+                  mode="view"
+                  rows={group.rows}
+                  cheDoVC={cheDoVC}
+                  phiVC={phiVC}
+                  emptyText="Phụ lục này chưa có dòng hàng"
+                  vcLines={chiTiet}
+                />
+              </div>
+            ))
+          )}
         </div>
       </div>
 
