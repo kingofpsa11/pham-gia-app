@@ -361,9 +361,9 @@ export default function PhuLucDetail() {
             cheDoVC={cheDoVC}
             phiVC={phiVC}
             emptyText="Chưa có sản phẩm nào"
-            sourceLines={editing ? draftLines : undefined}
+            sourceLines={editing ? draftLines : (pl.chi_tiet || [])}
             onPatchLine={editing ? patchLine : undefined}
-            onDeleteLine={editing ? (key) => setDeleteLineKey(key) : undefined}
+            onDeleteLine={(key) => setDeleteLineKey(key)}
             onPickVatTu={editing ? pickVatTu : undefined}
             vatTuList={vatTuList}
           />
@@ -402,9 +402,38 @@ export default function PhuLucDetail() {
         title="Xóa dòng phụ lục"
         description="Xóa dòng này khỏi phụ lục và hoàn tác khối lượng tương ứng trên hợp đồng? Các dòng hợp đồng khác giữ nguyên. Nếu dòng đã giao hàng, hệ thống sẽ từ chối."
         onConfirm={() => {
-          if (!deleteLineKey) return;
-          setDraftLines((rows) => rows.filter((r) => lineKey(r) !== deleteLineKey));
-          setDeleteLineKey(null);
+          if (!deleteLineKey || !pl) return;
+          if (editing) {
+            setDraftLines((rows) => rows.filter((r) => lineKey(r) !== deleteLineKey));
+            setDeleteLineKey(null);
+            return;
+          }
+          const nextLines = (pl.chi_tiet || []).filter((r) => lineKey(r) !== deleteLineKey);
+          setSaving(true);
+          phuLucHopDongApi.update(pl.id, {
+            chi_tiet: nextLines.map((r) => ({
+              id: r.id,
+              hop_dong_chi_tiet_id: r.hop_dong_chi_tiet_id,
+              ten_san_pham: r.ten_san_pham,
+              vat_tu_id: r.vat_tu_id,
+              ten_theo_vat_tu: r.ten_theo_vat_tu || r.ten_san_pham,
+              don_vi: r.don_vi || '',
+              so_luong_thay_doi: Number(r.so_luong_thay_doi) || 0,
+              don_gia_von: Number(r.don_gia_von) || 0,
+              gia_ban_thuc_te: Number(r.gia_ban_thuc_te) || 0,
+              thue_suat: Number(r.thue_suat) || 0,
+              chenh_lech_phan_tram: Number(r.chenh_lech_phan_tram) || 0,
+              gia_hop_dong: Number(r.gia_hop_dong) || 0,
+            })),
+          }).then((res) => {
+            setPl(res.data);
+            addToast('success', 'Đã xóa dòng phụ lục và hoàn tác khối lượng trên hợp đồng');
+          }).catch((err: unknown) => {
+            addToast('error', err instanceof Error ? err.message : 'Không thể xóa dòng phụ lục');
+          }).finally(() => {
+            setSaving(false);
+            setDeleteLineKey(null);
+          });
         }}
         confirmText="Xóa dòng"
         variant="danger"

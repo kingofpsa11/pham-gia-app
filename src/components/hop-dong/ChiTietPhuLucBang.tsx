@@ -188,7 +188,7 @@ export default function ChiTietPhuLucBang({
   sourceLines?: PhuLucHopDongChiTiet[];
   vatTuList?: VatTu[];
 }) {
-  const withDelete = mode === 'edit' && Boolean(onDeleteLine);
+  const withDelete = Boolean(onDeleteLine);
   if (rows.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
   }
@@ -374,7 +374,7 @@ export default function ChiTietPhuLucBang({
                   <td className="text-center align-middle py-1">
                     <button
                       type="button"
-                      className="p-1 rounded text-gray-300 hover:text-red-500 hover:bg-red-50"
+                      className="p-1 rounded text-gray-500 hover:text-red-500 hover:bg-red-50"
                       title="Xóa dòng phụ lục"
                       onClick={() => onDeleteLine?.(key)}
                     >

@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { phuLucHopDongApi, vatTuApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
-import { formatNumber, formatVND, todayVN, vnToISO } from '../../lib/utils';
+import { calcGiaBanGoiY, formatNumber, formatVND, todayVN, vnToISO } from '../../lib/utils';
 import NumInput from '../../components/ui/NumInput';
 import VnDateInput from '../../components/ui/VnDateInput';
-import HopDongVatTuFilterField from '../../components/hop-dong/HopDongVatTuFilterField';
-import { Plus, Save, Trash2 } from 'lucide-react';
-import type { HopDong, HopDongChiTiet, VatTu } from '../../types';
+import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
+import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
+import { Plus, Save } from 'lucide-react';
+import type { HopDong, HopDongChiTiet, PhuLucHopDongChiTiet, VatTu } from '../../types';
 
 interface ExistingRow {
   key: string;
@@ -25,16 +26,21 @@ interface ExistingRow {
   chenh_lech_phan_tram: number;
 }
 
-interface NewRow {
-  key: string;
-  vat_tu_id: number | null;
-  ma_vat_tu: string;
-  ten_san_pham: string;
-  don_vi: string;
-  so_luong_thay_doi: number;
-  gia_hop_dong: number;
-  don_gia_von: number;
-  thue_suat: number;
+function roundGia1K(value: number): number {
+  return Math.round(value / 1000) * 1000;
+}
+
+function giaHopDongFromBanVaChenh(giaBan: number, chenhPct: number): number {
+  return roundGia1K(calcGiaBanGoiY(giaBan, Number(chenhPct) || 0));
+}
+
+function chenhFromGiaHd(giaHD: number, giaBan: number): number {
+  if (giaBan <= 0) return 0;
+  return Math.round(((Number(giaHD) - giaBan) / giaBan) * 100 * 100) / 100;
+}
+
+function newLineKey(line: PhuLucHopDongChiTiet) {
+  return line.clientKey || '';
 }
 
 function lineGiaTri(sl: number, gia: number, thue: number) {
@@ -81,44 +87,63 @@ export default function PhuLucForm({
       chenh_lech_phan_tram: Number(ct.chenh_lech_phan_tram) || 0,
     })),
   );
-  const [news, setNews] = useState<NewRow[]>([]);
+  const [news, setNews] = useState<PhuLucHopDongChiTiet[]>([]);
 
   function updateExisting(key: string, delta: number) {
     setExisting((rows) => rows.map((r) => (r.key === key ? { ...r, so_luong_thay_doi: delta } : r)));
   }
 
-  function updateNew(key: string, patch: Partial<NewRow>) {
-    setNews((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  function patchNew(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
+    setNews((rows) => rows.map((r) => {
+      if (newLineKey(r) !== key) return r;
+      const next = { ...r, ...patch };
+      const giaBan = Number(next.gia_ban_thuc_te) || 0;
+      if ('gia_hop_dong' in patch && !('chenh_lech_phan_tram' in patch) && !('gia_ban_thuc_te' in patch)) {
+        next.chenh_lech_phan_tram = chenhFromGiaHd(Number(next.gia_hop_dong) || 0, giaBan);
+      } else if ('chenh_lech_phan_tram' in patch || 'gia_ban_thuc_te' in patch) {
+        next.gia_hop_dong = giaHopDongFromBanVaChenh(giaBan, Number(next.chenh_lech_phan_tram) || 0);
+      }
+      next.so_luong_moi = Number(next.so_luong_thay_doi) || 0;
+      return next;
+    }));
   }
 
   function applyVatTuPick(key: string, picked?: VatTu | null) {
     setNews((rows) => rows.map((r) => {
-      if (r.key !== key) return r;
+      if (newLineKey(r) !== key) return r;
       if (!picked) return { ...r, vat_tu_id: null, ma_vat_tu: '' };
       const ten = picked.ten_vat_tu || picked.ten_theo_hop_dong_mua || '';
       return {
         ...r,
         vat_tu_id: Number(picked.id) || null,
         ma_vat_tu: picked.ma_vat_tu || '',
-        ten_san_pham: ten || r.ten_san_pham,
+        ten_theo_vat_tu: ten,
+        ten_san_pham: r.ten_san_pham.trim() ? r.ten_san_pham : ten,
         don_vi: picked.don_vi_tinh || r.don_vi,
       };
     }));
   }
 
   function addNewRow() {
+    const key = crypto.randomUUID();
     setNews((rows) => [
       ...rows,
       {
-        key: crypto.randomUUID(),
+        clientKey: key,
+        loai: 'moi',
+        ten_san_pham: '',
         vat_tu_id: null,
         ma_vat_tu: '',
-        ten_san_pham: '',
+        ten_theo_vat_tu: '',
         don_vi: '',
-        so_luong_thay_doi: 0,
-        gia_hop_dong: 0,
+        so_luong_cu: 0,
+        so_luong_thay_doi: 1,
+        so_luong_moi: 1,
         don_gia_von: 0,
+        gia_ban_thuc_te: 0,
         thue_suat: 10,
+        chenh_lech_phan_tram: 0,
+        gia_hop_dong: 0,
       },
     ]);
   }
@@ -170,13 +195,14 @@ export default function PhuLucForm({
         ...validNews.map((r) => ({
           ten_san_pham: r.ten_san_pham.trim(),
           vat_tu_id: r.vat_tu_id,
-          ten_theo_vat_tu: r.ten_san_pham.trim(),
+          ten_theo_vat_tu: (r.ten_theo_vat_tu || r.ten_san_pham).trim(),
           don_vi: r.don_vi.trim(),
           so_luong_thay_doi: r.so_luong_thay_doi,
           gia_hop_dong: r.gia_hop_dong,
-          gia_ban_thuc_te: r.gia_hop_dong,
+          gia_ban_thuc_te: r.gia_ban_thuc_te,
           don_gia_von: r.don_gia_von,
           thue_suat: r.thue_suat,
+          chenh_lech_phan_tram: r.chenh_lech_phan_tram,
         })),
       ];
       const res = await phuLucHopDongApi.create(hopDong.id, {
@@ -289,95 +315,18 @@ export default function PhuLucForm({
           {news.length === 0 ? (
             <p className="px-6 py-4 text-sm text-gray-500">Chưa thêm hàng mới</p>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-100">
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 w-24">Mã</th>
-                  <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Sản phẩm</th>
-                  <th className="px-2 py-2 text-center text-xs font-semibold text-gray-500 w-16">ĐVT</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL HĐ</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-orange-600 w-24">Đã giao</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-blue-600 w-28">SL +/-</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL mới</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-32">Giá HĐ</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-20">VAT</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-36">Giá trị PL</th>
-                  <th className="w-10" />
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {news.map((r) => {
-                  const slMoi = Number(r.so_luong_thay_doi) || 0;
-                  const plVal = lineGiaTri(slMoi, r.gia_hop_dong, r.thue_suat);
-                  return (
-                  <tr key={r.key}>
-                    <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
-                    <td className="px-3 py-1.5 min-w-[220px]">
-                      <HopDongVatTuFilterField
-                        value={r.vat_tu_id ? String(r.vat_tu_id) : ''}
-                        onChange={(_id, picked) => applyVatTuPick(r.key, picked)}
-                        options={vatTuList}
-                        allowFreeText
-                        textValue={r.ten_san_pham}
-                        onTextChange={(text) => updateNew(r.key, { ten_san_pham: text })}
-                        getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || ''}
-                        hideTonKho
-                        placeholder="Tìm tên hoặc mã sản phẩm..."
-                        className="w-full"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <input
-                        className="w-full px-2 py-1 text-center border border-gray-200 rounded"
-                        value={r.don_vi}
-                        onChange={(e) => updateNew(r.key, { don_vi: e.target.value })}
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 text-right text-gray-500">0</td>
-                    <td className="px-2 py-1.5 text-right text-orange-600">0</td>
-                    <td className="px-2 py-1.5">
-                      <NumInput
-                        value={r.so_luong_thay_doi}
-                        onChange={(v) => updateNew(r.key, { so_luong_thay_doi: v })}
-                        min={0}
-                        className="w-full px-2 py-1 text-right border border-blue-300 bg-white rounded focus:outline-none focus:border-blue-500"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-semibold text-gray-900">{formatNumber(slMoi, 2)}</td>
-                    <td className="px-2 py-1.5">
-                      <NumInput
-                        value={r.gia_hop_dong}
-                        onChange={(v) => updateNew(r.key, { gia_hop_dong: v })}
-                        min={0}
-                        format="money"
-                        className="w-full px-2 py-1 text-right border border-gray-200 rounded"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <NumInput
-                        value={r.thue_suat}
-                        onChange={(v) => updateNew(r.key, { thue_suat: v })}
-                        min={0}
-                        className="w-full px-2 py-1 text-right border border-gray-200 rounded"
-                      />
-                    </td>
-                    <td className="px-2 py-1.5 text-right font-medium">
-                      {slMoi === 0 ? '—' : formatVND(plVal)}
-                    </td>
-                    <td className="px-2 py-1.5">
-                      <button
-                        type="button"
-                        className="p-1 text-gray-300 hover:text-red-500"
-                        onClick={() => setNews((rows) => rows.filter((x) => x.key !== r.key))}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <ChiTietPhuLucBang
+              mode="edit"
+              rows={news.map((line) => dongPhuLucSangChiTietXem(line))}
+              cheDoVC={Number(hopDong.che_do_van_chuyen) || 0}
+              phiVC={Number(hopDong.phi_van_chuyen) || 0}
+              emptyText="Chưa thêm hàng mới"
+              sourceLines={news}
+              onPatchLine={patchNew}
+              onDeleteLine={(key) => setNews((rows) => rows.filter((r) => newLineKey(r) !== key))}
+              onPickVatTu={applyVatTuPick}
+              vatTuList={vatTuList}
+            />
           )}
         </div>
       </div>
