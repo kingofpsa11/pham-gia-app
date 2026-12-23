@@ -23,6 +23,7 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
 import LoiNhuanGopSummary from '../../components/shared/LoiNhuanGopSummary';
 import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemTable';
+import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import {
   chiTietHopDongGoc,
   chiTietPhuLucDeXem,
@@ -938,11 +939,13 @@ export default function HopDongDetail() {
           )}
         </div>
         <div className="card-body p-0">
-          <ChiTietHopDongXemTable
+          <ChiTietPhuLucBang
+            mode="view"
             rows={chiTietPhuLuc}
             cheDoVC={cheDoVC}
             phiVC={phiVC}
             emptyText="Chưa có dòng phụ lục"
+            vcLines={chiTiet}
           />
         </div>
       </div>

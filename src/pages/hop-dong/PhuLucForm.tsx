@@ -2,45 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { phuLucHopDongApi, vatTuApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
-import { calcGiaBanGoiY, formatNumber, formatVND, todayVN, vnToISO } from '../../lib/utils';
-import NumInput from '../../components/ui/NumInput';
+import { formatNumber, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import VnDateInput from '../../components/ui/VnDateInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
 import { Plus, Save } from 'lucide-react';
-import type { HopDong, HopDongChiTiet, PhuLucHopDongChiTiet, VatTu } from '../../types';
+import type { HopDong, HopDongChiTiet, PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
 
-interface ExistingRow {
-  key: string;
-  hop_dong_chi_tiet_id: number;
-  ma_vat_tu: string;
-  ten_san_pham: string;
-  don_vi: string;
-  so_luong_cu: number;
-  da_giao: number;
-  so_luong_thay_doi: number;
-  gia_hop_dong: number;
-  gia_ban_thuc_te: number;
-  don_gia_von: number;
-  thue_suat: number;
-  chenh_lech_phan_tram: number;
-}
+type PhuLucEdit = PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] };
 
-function roundGia1K(value: number): number {
-  return Math.round(value / 1000) * 1000;
-}
-
-function giaHopDongFromBanVaChenh(giaBan: number, chenhPct: number): number {
-  return roundGia1K(calcGiaBanGoiY(giaBan, Number(chenhPct) || 0));
-}
-
-function chenhFromGiaHd(giaHD: number, giaBan: number): number {
-  if (giaBan <= 0) return 0;
-  return Math.round(((Number(giaHD) - giaBan) / giaBan) * 100 * 100) / 100;
-}
-
-function newLineKey(line: PhuLucHopDongChiTiet) {
-  return line.clientKey || '';
+function lineKey(line: PhuLucHopDongChiTiet) {
+  return line.clientKey || (line.id != null ? `id-${line.id}` : '');
 }
 
 function lineGiaTri(sl: number, gia: number, thue: number) {
@@ -48,21 +20,106 @@ function lineGiaTri(sl: number, gia: number, thue: number) {
   return base + (base * (Number(thue) || 0)) / 100;
 }
 
+function emptyNewLine(): PhuLucHopDongChiTiet {
+  const key = crypto.randomUUID();
+  return {
+    clientKey: key,
+    loai: 'moi',
+    ten_san_pham: '',
+    vat_tu_id: null,
+    ma_vat_tu: '',
+    ten_theo_vat_tu: '',
+    don_vi: '',
+    so_luong_cu: 0,
+    so_luong_thay_doi: 1,
+    so_luong_moi: 1,
+    don_gia_von: 0,
+    gia_ban_thuc_te: 0,
+    thue_suat: 10,
+    chenh_lech_phan_tram: 0,
+    gia_hop_dong: 0,
+  };
+}
+
+function inheritedFromContract(
+  chiTiet: HopDongChiTiet[],
+  appendixLines: PhuLucHopDongChiTiet[],
+): PhuLucHopDongChiTiet[] {
+  const moiIds = new Set(
+    appendixLines
+      .filter((line) => line.loai === 'moi' && Number(line.hop_dong_chi_tiet_id) > 0)
+      .map((line) => Number(line.hop_dong_chi_tiet_id)),
+  );
+  const byHdct = new Map(
+    appendixLines
+      .filter((line) => line.loai !== 'moi' && Number(line.hop_dong_chi_tiet_id) > 0)
+      .map((line) => [Number(line.hop_dong_chi_tiet_id), line]),
+  );
+
+  return (chiTiet || [])
+    .filter((ct) => ct.id && !moiIds.has(Number(ct.id)))
+    .map((ct) => {
+      const existing = byHdct.get(Number(ct.id));
+      const delta = existing ? Number(existing.so_luong_thay_doi) || 0 : 0;
+      const soLuongCu = existing ? Number(existing.so_luong_cu) || 0 : Number(ct.so_luong) || 0;
+      return {
+        id: existing?.id,
+        clientKey: existing?.id != null ? `id-${existing.id}` : `hdct-${ct.id}`,
+        hop_dong_chi_tiet_id: Number(ct.id),
+        loai: existing?.loai || (delta < 0 ? 'giam' : 'tang'),
+        ten_san_pham: existing?.ten_san_pham || ct.ten_san_pham,
+        vat_tu_id: existing?.vat_tu_id ?? ct.vat_tu_id ?? null,
+        ma_vat_tu: existing?.ma_vat_tu || ct.ma_vat_tu || '',
+        ten_theo_vat_tu: existing?.ten_theo_vat_tu || ct.ten_theo_vat_tu || ct.ten_san_pham,
+        don_vi: existing?.don_vi || ct.don_vi || '',
+        so_luong_cu: soLuongCu,
+        so_luong_thay_doi: delta,
+        so_luong_moi: soLuongCu + delta,
+        don_gia_von: Number(existing?.don_gia_von ?? ct.don_gia_von) || 0,
+        gia_ban_thuc_te: Number(existing?.gia_ban_thuc_te ?? ct.gia_ban_thuc_te) || 0,
+        thue_suat: Number(existing?.thue_suat ?? ct.thue_suat) || 0,
+        chenh_lech_phan_tram: Number(existing?.chenh_lech_phan_tram ?? ct.chenh_lech_phan_tram) || 0,
+        gia_hop_dong: Number(existing?.gia_hop_dong ?? ct.gia_hop_dong) || 0,
+      };
+    });
+}
+
 export default function PhuLucForm({
+  mode,
   hopDong,
   chiTiet,
   daGiaoMap,
+  phuLuc,
+  onCancel,
+  onSaved,
 }: {
+  mode: 'create' | 'edit';
   hopDong: HopDong;
   chiTiet: HopDongChiTiet[];
   daGiaoMap: Record<number, number>;
+  phuLuc?: PhuLucEdit | null;
+  onCancel?: () => void;
+  onSaved?: (saved: PhuLucEdit) => void;
 }) {
   const navigate = useNavigate();
   const addToast = useToastStore((s) => s.addToast);
-  const [ngayKy, setNgayKy] = useState(todayVN());
-  const [lyDo, setLyDo] = useState('');
+  const appendixLines = phuLuc?.chi_tiet || [];
+  const [ngayKy, setNgayKy] = useState(
+    mode === 'edit' && phuLuc?.ngay_ky ? isoToVN(String(phuLuc.ngay_ky).slice(0, 10)) : todayVN(),
+  );
+  const [lyDo, setLyDo] = useState(mode === 'edit' ? phuLuc?.ly_do || '' : '');
   const [saving, setSaving] = useState(false);
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+  const [inherited, setInherited] = useState<PhuLucHopDongChiTiet[]>(() =>
+    inheritedFromContract(chiTiet, mode === 'edit' ? appendixLines : []),
+  );
+  const [news, setNews] = useState<PhuLucHopDongChiTiet[]>(() =>
+    mode === 'edit'
+      ? appendixLines
+          .filter((line) => line.loai === 'moi')
+          .map((line) => ({ ...line, clientKey: line.id != null ? `id-${line.id}` : crypto.randomUUID() }))
+      : [],
+  );
 
   useEffect(() => {
     vatTuApi.list({ limit: 5000 })
@@ -70,154 +127,152 @@ export default function PhuLucForm({
       .catch(() => setVatTuList([]));
   }, []);
 
-  const [existing, setExisting] = useState<ExistingRow[]>(() =>
-    chiTiet.filter((ct) => ct.id).map((ct) => ({
-      key: `hdct-${ct.id}`,
-      hop_dong_chi_tiet_id: Number(ct.id),
-      ma_vat_tu: ct.ma_vat_tu || '',
-      ten_san_pham: ct.ten_san_pham,
-      don_vi: ct.don_vi || '',
-      so_luong_cu: Number(ct.so_luong) || 0,
-      da_giao: daGiaoMap[Number(ct.id)] || 0,
-      so_luong_thay_doi: 0,
-      gia_hop_dong: Number(ct.gia_hop_dong) || 0,
-      gia_ban_thuc_te: Number(ct.gia_ban_thuc_te) || 0,
-      don_gia_von: Number(ct.don_gia_von) || 0,
-      thue_suat: Number(ct.thue_suat) || 10,
-      chenh_lech_phan_tram: Number(ct.chenh_lech_phan_tram) || 0,
-    })),
-  );
-  const [news, setNews] = useState<PhuLucHopDongChiTiet[]>([]);
-
-  function updateExisting(key: string, delta: number) {
-    setExisting((rows) => rows.map((r) => (r.key === key ? { ...r, so_luong_thay_doi: delta } : r)));
+  function patchInherited(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
+    setInherited((rows) => rows.map((row) => {
+      if (lineKey(row) !== key) return row;
+      const delta = patch.so_luong_thay_doi != null ? Number(patch.so_luong_thay_doi) || 0 : Number(row.so_luong_thay_doi) || 0;
+      return {
+        ...row,
+        so_luong_thay_doi: delta,
+        so_luong_moi: (Number(row.so_luong_cu) || 0) + delta,
+        loai: delta < 0 ? 'giam' : 'tang',
+      };
+    }));
   }
 
   function patchNew(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
-    setNews((rows) => rows.map((r) => {
-      if (newLineKey(r) !== key) return r;
-      const next = { ...r, ...patch };
-      const giaBan = Number(next.gia_ban_thuc_te) || 0;
-      if ('gia_hop_dong' in patch && !('chenh_lech_phan_tram' in patch) && !('gia_ban_thuc_te' in patch)) {
-        next.chenh_lech_phan_tram = chenhFromGiaHd(Number(next.gia_hop_dong) || 0, giaBan);
-      } else if ('chenh_lech_phan_tram' in patch || 'gia_ban_thuc_te' in patch) {
-        next.gia_hop_dong = giaHopDongFromBanVaChenh(giaBan, Number(next.chenh_lech_phan_tram) || 0);
-      }
+    setNews((rows) => rows.map((row) => {
+      if (lineKey(row) !== key) return row;
+      const next = { ...row, ...patch };
       next.so_luong_moi = Number(next.so_luong_thay_doi) || 0;
       return next;
     }));
   }
 
   function applyVatTuPick(key: string, picked?: VatTu | null) {
-    setNews((rows) => rows.map((r) => {
-      if (newLineKey(r) !== key) return r;
-      if (!picked) return { ...r, vat_tu_id: null, ma_vat_tu: '' };
+    setNews((rows) => rows.map((row) => {
+      if (lineKey(row) !== key) return row;
+      if (!picked) return { ...row, vat_tu_id: null, ma_vat_tu: '' };
       const ten = picked.ten_vat_tu || picked.ten_theo_hop_dong_mua || '';
       return {
-        ...r,
+        ...row,
         vat_tu_id: Number(picked.id) || null,
         ma_vat_tu: picked.ma_vat_tu || '',
         ten_theo_vat_tu: ten,
-        ten_san_pham: r.ten_san_pham.trim() ? r.ten_san_pham : ten,
-        don_vi: picked.don_vi_tinh || r.don_vi,
+        ten_san_pham: ten,
+        don_vi: picked.don_vi_tinh || row.don_vi,
       };
     }));
   }
 
-  function addNewRow() {
-    const key = crypto.randomUUID();
-    setNews((rows) => [
-      ...rows,
-      {
-        clientKey: key,
-        loai: 'moi',
-        ten_san_pham: '',
-        vat_tu_id: null,
-        ma_vat_tu: '',
-        ten_theo_vat_tu: '',
-        don_vi: '',
-        so_luong_cu: 0,
-        so_luong_thay_doi: 1,
-        so_luong_moi: 1,
-        don_gia_von: 0,
-        gia_ban_thuc_te: 0,
-        thue_suat: 10,
-        chenh_lech_phan_tram: 0,
-        gia_hop_dong: 0,
-      },
-    ]);
-  }
-
-  const changedExisting = existing.filter((r) => r.so_luong_thay_doi !== 0);
-  const validNews = news.filter((r) => r.ten_san_pham.trim() && r.so_luong_thay_doi > 0);
+  const changedInherited = inherited.filter((row) => Number(row.so_luong_thay_doi) !== 0);
+  const validNews = news.filter((row) => String(row.ten_san_pham || '').trim() && Number(row.so_luong_thay_doi) > 0);
 
   const giaTriPhuLuc = useMemo(() => {
-    const fromOld = changedExisting.reduce(
-      (s, r) => s + lineGiaTri(r.so_luong_thay_doi, r.gia_hop_dong, r.thue_suat),
+    const fromOld = changedInherited.reduce(
+      (sum, row) => sum + lineGiaTri(Number(row.so_luong_thay_doi) || 0, Number(row.gia_hop_dong) || 0, Number(row.thue_suat) || 0),
       0,
     );
     const fromNew = validNews.reduce(
-      (s, r) => s + lineGiaTri(r.so_luong_thay_doi, r.gia_hop_dong, r.thue_suat),
+      (sum, row) => sum + lineGiaTri(Number(row.so_luong_thay_doi) || 0, Number(row.gia_hop_dong) || 0, Number(row.thue_suat) || 0),
       0,
     );
     return fromOld + fromNew;
-  }, [changedExisting, validNews]);
+  }, [changedInherited, validNews]);
 
-  const giaTriHdTruoc = useMemo(
-    () => chiTiet.reduce((s, ct) => s + lineGiaTri(Number(ct.so_luong) || 0, Number(ct.gia_hop_dong) || 0, Number(ct.thue_suat) || 0), 0),
-    [chiTiet],
-  );
+  const giaTriHdTruoc = useMemo(() => {
+    if (mode === 'edit' && phuLuc) return Number(phuLuc.gia_tri_hd_truoc) || 0;
+    return chiTiet.reduce(
+      (sum, ct) => sum + lineGiaTri(Number(ct.so_luong) || 0, Number(ct.gia_hop_dong) || 0, Number(ct.thue_suat) || 0),
+      0,
+    );
+  }, [chiTiet, mode, phuLuc]);
+
+  function cancel() {
+    if (onCancel) onCancel();
+    else navigate(`/hop-dong/${hopDong.id}`);
+  }
 
   async function handleSave() {
-    for (const r of changedExisting) {
-      const moi = r.so_luong_cu + r.so_luong_thay_doi;
+    for (const row of changedInherited) {
+      const moi = (Number(row.so_luong_cu) || 0) + (Number(row.so_luong_thay_doi) || 0);
       if (moi < 0) {
-        addToast('warning', `"${r.ten_san_pham}": số lượng mới không được âm`);
+        addToast('warning', `"${row.ten_san_pham}": số lượng mới không được âm`);
         return;
       }
-      if (moi < r.da_giao) {
-        addToast('warning', `"${r.ten_san_pham}": không giảm dưới số đã giao (${formatNumber(r.da_giao, 2)})`);
+      const daGiao = daGiaoMap[Number(row.hop_dong_chi_tiet_id)] || 0;
+      if (moi + 1e-9 < daGiao) {
+        addToast('warning', `"${row.ten_san_pham}": không giảm dưới số đã giao (${formatNumber(daGiao, 2)})`);
         return;
       }
     }
-    if (changedExisting.length === 0 && validNews.length === 0) {
+    if (news.some((row) => String(row.ten_san_pham || '').trim() && !(Number(row.so_luong_thay_doi) > 0))) {
+      addToast('warning', 'Hàng mới phải có số lượng lớn hơn 0');
+      return;
+    }
+    if (changedInherited.length === 0 && validNews.length === 0) {
       addToast('warning', 'Nhập số lượng thay đổi hoặc thêm hàng mới');
       return;
     }
 
+    const chi_tiet = [
+      ...changedInherited.map((row) => ({
+        id: row.id,
+        hop_dong_chi_tiet_id: row.hop_dong_chi_tiet_id,
+        ten_san_pham: row.ten_san_pham,
+        vat_tu_id: row.vat_tu_id,
+        ten_theo_vat_tu: row.ten_theo_vat_tu || row.ten_san_pham,
+        don_vi: row.don_vi || '',
+        so_luong_thay_doi: Number(row.so_luong_thay_doi) || 0,
+        don_gia_von: Number(row.don_gia_von) || 0,
+        gia_ban_thuc_te: Number(row.gia_ban_thuc_te) || 0,
+        thue_suat: Number(row.thue_suat) || 0,
+        chenh_lech_phan_tram: Number(row.chenh_lech_phan_tram) || 0,
+        gia_hop_dong: Number(row.gia_hop_dong) || 0,
+      })),
+      ...validNews.map((row) => ({
+        id: row.id,
+        ten_san_pham: row.ten_san_pham.trim(),
+        vat_tu_id: row.vat_tu_id,
+        ten_theo_vat_tu: (row.ten_theo_vat_tu || row.ten_san_pham).trim(),
+        don_vi: (row.don_vi || '').trim(),
+        so_luong_thay_doi: Number(row.so_luong_thay_doi) || 0,
+        gia_hop_dong: Number(row.gia_hop_dong) || 0,
+        gia_ban_thuc_te: Number(row.gia_ban_thuc_te) || 0,
+        don_gia_von: Number(row.don_gia_von) || 0,
+        thue_suat: Number(row.thue_suat) || 0,
+        chenh_lech_phan_tram: Number(row.chenh_lech_phan_tram) || 0,
+      })),
+    ];
+
     setSaving(true);
     try {
-      const chi_tiet = [
-        ...changedExisting.map((r) => ({
-          hop_dong_chi_tiet_id: r.hop_dong_chi_tiet_id,
-          so_luong_thay_doi: r.so_luong_thay_doi,
-        })),
-        ...validNews.map((r) => ({
-          ten_san_pham: r.ten_san_pham.trim(),
-          vat_tu_id: r.vat_tu_id,
-          ten_theo_vat_tu: (r.ten_theo_vat_tu || r.ten_san_pham).trim(),
-          don_vi: r.don_vi.trim(),
-          so_luong_thay_doi: r.so_luong_thay_doi,
-          gia_hop_dong: r.gia_hop_dong,
-          gia_ban_thuc_te: r.gia_ban_thuc_te,
-          don_gia_von: r.don_gia_von,
-          thue_suat: r.thue_suat,
-          chenh_lech_phan_tram: r.chenh_lech_phan_tram,
-        })),
-      ];
-      const res = await phuLucHopDongApi.create(hopDong.id, {
-        ngay_ky: vnToISO(ngayKy),
-        ly_do: lyDo.trim(),
-        chi_tiet,
-      });
-      addToast('success', `Đã lập PLHĐ ${res.data?.so_phu_luc || ''} và cập nhật khối lượng hợp đồng`);
-      navigate(`/hop-dong/${hopDong.id}/phu-luc/${res.data.id}`);
+      if (mode === 'edit' && phuLuc) {
+        const res = await phuLucHopDongApi.update(phuLuc.id, {
+          ngay_ky: vnToISO(ngayKy),
+          ly_do: lyDo.trim(),
+          chi_tiet,
+        });
+        addToast('success', 'Đã cập nhật phụ lục và dòng hàng trên hợp đồng');
+        onSaved?.(res.data);
+      } else {
+        const res = await phuLucHopDongApi.create(hopDong.id, {
+          ngay_ky: vnToISO(ngayKy),
+          ly_do: lyDo.trim(),
+          chi_tiet,
+        });
+        addToast('success', `Đã lập PLHĐ ${res.data?.so_phu_luc || ''} và cập nhật khối lượng hợp đồng`);
+        navigate(`/hop-dong/${hopDong.id}/phu-luc/${res.data.id}`);
+      }
     } catch (err: unknown) {
-      addToast('error', err instanceof Error ? err.message : 'Không thể tạo phụ lục');
+      addToast('error', err instanceof Error ? err.message : mode === 'edit' ? 'Không thể lưu phụ lục' : 'Không thể tạo phụ lục');
     } finally {
       setSaving(false);
     }
   }
+
+  const cheDoVC = Number(hopDong.che_do_van_chuyen) || 0;
+  const phiVC = Number(hopDong.phi_van_chuyen) || 0;
 
   return (
     <div className="space-y-6">
@@ -244,60 +299,22 @@ export default function PhuLucForm({
 
       <div className="card">
         <div className="card-header">
-          <h2 className="text-lg font-semibold text-gray-900">Điều chỉnh khối lượng hàng hiện có</h2>
-          <p className="text-xs text-gray-500 mt-0.5">Số dương = tăng, số âm = giảm. Không giảm dưới số đã giao.</p>
+          <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Dòng hàng kế thừa từ hợp đồng. Chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.
+          </p>
         </div>
-        <div className="card-body p-0 overflow-x-auto">
-          {existing.length === 0 ? (
-            <p className="px-6 py-4 text-sm text-gray-500">Hợp đồng chưa có dòng hàng</p>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-gray-50 border-b border-gray-100">
-                  <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 w-24">Mã</th>
-                  <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Sản phẩm</th>
-                  <th className="px-2 py-2 text-center text-xs font-semibold text-gray-500 w-16">ĐV</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL HĐ</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-orange-600 w-24">Đã giao</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-blue-600 w-28">SL +/-</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL mới</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-32">Giá HĐ</th>
-                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-36">Giá trị PL</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {existing.map((r) => {
-                  const moi = r.so_luong_cu + r.so_luong_thay_doi;
-                  const invalid = moi < r.da_giao || moi < 0;
-                  const plVal = lineGiaTri(r.so_luong_thay_doi, r.gia_hop_dong, r.thue_suat);
-                  return (
-                    <tr key={r.key} className={r.so_luong_thay_doi !== 0 ? 'bg-blue-50/40' : ''}>
-                      <td className="px-2 py-2 text-gray-600 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
-                      <td className="px-3 py-2 font-medium text-gray-900">{r.ten_san_pham}</td>
-                      <td className="px-2 py-2 text-center text-gray-500">{r.don_vi}</td>
-                      <td className="px-2 py-2 text-right">{formatNumber(r.so_luong_cu, 2)}</td>
-                      <td className="px-2 py-2 text-right text-orange-600">{formatNumber(r.da_giao, 2)}</td>
-                      <td className="px-2 py-2">
-                        <NumInput
-                          value={r.so_luong_thay_doi}
-                          onChange={(v) => updateExisting(r.key, v)}
-                          min={-(r.so_luong_cu)}
-                          className="w-full px-2 py-1 text-sm text-right border border-blue-300 bg-white rounded focus:outline-none focus:border-blue-500"
-                        />
-                      </td>
-                      <td className={`px-2 py-2 text-right font-semibold ${invalid ? 'text-red-600' : 'text-gray-900'}`}>
-                        {formatNumber(moi, 2)}
-                      </td>
-                      <td className="px-2 py-2 text-right text-gray-600">{formatVND(r.gia_hop_dong)}</td>
-                      <td className={`px-2 py-2 text-right font-medium ${plVal >= 0 ? 'text-gray-800' : 'text-red-600'}`}>
-                        {r.so_luong_thay_doi === 0 ? '—' : formatVND(plVal)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+        <div className="card-body p-0">
+          <ChiTietPhuLucBang
+            mode="edit"
+            rows={inherited.map((line) => dongPhuLucSangChiTietXem(line))}
+            cheDoVC={cheDoVC}
+            phiVC={phiVC}
+            emptyText="Hợp đồng chưa có dòng hàng"
+            sourceLines={inherited}
+            vcLines={chiTiet}
+            onPatchLine={patchInherited}
+          />
         </div>
       </div>
 
@@ -305,9 +322,9 @@ export default function PhuLucForm({
         <div className="card-header flex items-center justify-between">
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Thêm hàng mới</h2>
-            <p className="text-xs text-gray-500 mt-0.5">Dòng chưa có trên hợp đồng gốc</p>
+            <p className="text-xs text-gray-500 mt-0.5">Dòng chưa có trên hợp đồng gốc. Sau khi chọn hàng, chỉ sửa số lượng.</p>
           </div>
-          <button type="button" className="btn-secondary flex items-center gap-1.5 text-sm" onClick={addNewRow}>
+          <button type="button" className="btn-secondary flex items-center gap-1.5 text-sm" onClick={() => setNews((rows) => [...rows, emptyNewLine()])}>
             <Plus className="w-4 h-4" /> Thêm dòng
           </button>
         </div>
@@ -318,14 +335,15 @@ export default function PhuLucForm({
             <ChiTietPhuLucBang
               mode="edit"
               rows={news.map((line) => dongPhuLucSangChiTietXem(line))}
-              cheDoVC={Number(hopDong.che_do_van_chuyen) || 0}
-              phiVC={Number(hopDong.phi_van_chuyen) || 0}
+              cheDoVC={cheDoVC}
+              phiVC={phiVC}
               emptyText="Chưa thêm hàng mới"
               sourceLines={news}
               onPatchLine={patchNew}
-              onDeleteLine={(key) => setNews((rows) => rows.filter((r) => newLineKey(r) !== key))}
+              onDeleteLine={(key) => setNews((rows) => rows.filter((row) => lineKey(row) !== key))}
               onPickVatTu={applyVatTuPick}
               vatTuList={vatTuList}
+              vcLines={chiTiet}
             />
           )}
         </div>
@@ -334,7 +352,7 @@ export default function PhuLucForm({
       <div className="card">
         <div className="card-body space-y-2 text-sm">
           <div className="flex justify-between">
-            <span className="text-gray-500">Giá trị hợp đồng hiện tại</span>
+            <span className="text-gray-500">{mode === 'edit' ? 'Giá trị HĐ trước PL' : 'Giá trị hợp đồng hiện tại'}</span>
             <span className="font-semibold">{formatVND(giaTriHdTruoc)}</span>
           </div>
           <div className="flex justify-between">
@@ -351,12 +369,12 @@ export default function PhuLucForm({
       </div>
 
       <div className="flex justify-end gap-2">
-        <button type="button" className="btn-secondary" onClick={() => navigate(`/hop-dong/${hopDong.id}`)} disabled={saving}>
+        <button type="button" className="btn-secondary" onClick={cancel} disabled={saving}>
           Hủy
         </button>
         <button type="button" className="btn-primary flex items-center gap-2" onClick={handleSave} disabled={saving}>
           <Save className="w-4 h-4" />
-          {saving ? 'Đang lưu...' : 'Lập phụ lục và cập nhật HĐ'}
+          {saving ? 'Đang lưu...' : mode === 'edit' ? 'Lưu chi tiết' : 'Lập phụ lục và cập nhật HĐ'}
         </button>
       </div>
     </div>
