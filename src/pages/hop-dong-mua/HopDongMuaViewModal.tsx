@@ -12,6 +12,7 @@ interface HopDongMuaViewModalProps {
   onEdit?: (id: number) => void;
   onDelete?: (hdm: { id: number; so_hop_dong: string }) => void;
   canDelete?: boolean;
+  panelClassName?: string;
 }
 
 export default function HopDongMuaViewModal({
@@ -21,6 +22,7 @@ export default function HopDongMuaViewModal({
   onEdit,
   onDelete,
   canDelete = false,
+  panelClassName = 'max-w-[96vw] w-[96vw] sm:max-h-[95vh] h-[95dvh] sm:h-[95vh]',
 }: HopDongMuaViewModalProps) {
   const addToast = useToastStore((s) => s.addToast);
   const [hdm, setHdm] = useState<any | null>(null);
@@ -77,7 +79,7 @@ export default function HopDongMuaViewModal({
       open={open}
       onOpenChange={onOpenChange}
       title={hdm ? `Hợp đồng mua ${hdm.so_hop_dong}` : 'Xem hợp đồng mua'}
-      panelClassName="max-w-[96vw] w-[96vw] sm:max-h-[95vh] h-[95dvh] sm:h-[95vh]"
+      panelClassName={panelClassName}
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={() => onOpenChange(false)}>

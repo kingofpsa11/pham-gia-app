@@ -20,6 +20,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import NhaCungCapFilterField from '../../components/shared/NhaCungCapFilterField';
 import VatTuFilterField from '../../components/shared/VatTuFilterField';
 import HoaDonNhapViewModal from './HoaDonNhapViewModal';
+import HopDongMuaViewModal from '../hop-dong-mua/HopDongMuaViewModal';
 import {
   FileInput,
   FileUp,
@@ -27,17 +28,57 @@ import {
   Pencil,
   Trash2,
   Eye,
-  ChevronDown,
-  ChevronRight,
   ClipboardList,
   PackagePlus,
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
 } from 'lucide-react';
-import type { HoaDonNhap, HoaDonNhapChiTiet, NhaCungCap, HopDongMua, VatTu } from '../../types';
+import type { HoaDonNhap, NhaCungCap, HopDongMua, VatTu } from '../../types';
 
 const PAGE_SIZE = 10;
+
+/** Modal xem hóa đơn nhập / hợp đồng mua: khoảng 4/5 màn hình. */
+const VIEW_MODAL_PANEL =
+  'w-full sm:w-[80vw] sm:max-w-[80vw] h-[80dvh] sm:h-[80vh] max-h-[80dvh] sm:max-h-[80vh]';
+
+type HoaDonNhapListRow = HoaDonNhap & {
+  ten_nha_cung_cap?: string;
+  so_hop_dong_mua?: string;
+  so_hop_dong_mua_lien_quan?: string;
+  hop_dong_mua_ids_lien_quan?: string;
+  ten_du_an?: string | null;
+  hop_dong_mua?: { so_hop_dong?: string };
+};
+
+function tenDuAnCuaHoaDon(hdn: HoaDonNhapListRow): string {
+  return String(hdn.ten_du_an || '').trim();
+}
+
+function hopDongMuaCuaHoaDon(hdn: HoaDonNhapListRow): Array<{ id: number; so: string }> {
+  const items: Array<{ id: number; so: string }> = [];
+  const seen = new Set<number>();
+  const primaryId = Number(hdn.hop_dong_mua_id) || 0;
+  const primarySo = String(hdn.so_hop_dong_mua || hdn.hop_dong_mua?.so_hop_dong || '').trim();
+  if (primaryId > 0) {
+    items.push({ id: primaryId, so: primarySo || `#${primaryId}` });
+    seen.add(primaryId);
+  }
+  const relatedIds = String(hdn.hop_dong_mua_ids_lien_quan || '')
+    .split(',')
+    .map((s) => Number(s.trim()))
+    .filter((id) => id > 0);
+  const relatedSos = String(hdn.so_hop_dong_mua_lien_quan || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  relatedIds.forEach((id, idx) => {
+    if (seen.has(id)) return;
+    items.push({ id, so: relatedSos[idx] || `#${id}` });
+    seen.add(id);
+  });
+  return items;
+}
 
 interface ChiTietForm {
   vat_tu_id: string;
@@ -205,6 +246,8 @@ export default function HoaDonNhapList() {
   const [deleteTarget, setDeleteTarget] = useState<HoaDonNhap | null>(null);
   const [viewId, setViewId] = useState<number | null>(null);
   const [viewOpen, setViewOpen] = useState(false);
+  const [viewHdmId, setViewHdmId] = useState<number | null>(null);
+  const [viewHdmOpen, setViewHdmOpen] = useState(false);
   /** Tạo mới: HĐ mua → phiếu nhập → HĐN cùng lúc */
   const [taoDongThoi, setTaoDongThoi] = useState(false);
   const [importingXml, setImportingXml] = useState(false);
@@ -255,12 +298,6 @@ export default function HoaDonNhapList() {
   >([]);
   const [xmlLinkSelectedIdx, setXmlLinkSelectedIdx] = useState(0);
   const [pendingXmlForm, setPendingXmlForm] = useState<FormValues | null>(null);
-
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [expandedData, setExpandedData] = useState<{
-    chi_tiet: (HoaDonNhapChiTiet & { vat_tu?: VatTu })[];
-    loading: boolean;
-  }>({ chi_tiet: [], loading: false });
 
   const [inheritOpen, setInheritOpen] = useState(false);
   const [inheritLoading, setInheritLoading] = useState(false);
@@ -380,6 +417,13 @@ export default function HoaDonNhapList() {
   function openViewModal(hdn: { id: number }) {
     setViewId(hdn.id);
     setViewOpen(true);
+  }
+
+  function openHopDongMuaModal(hopDongMuaId: number | undefined) {
+    const id = Number(hopDongMuaId);
+    if (!(id > 0)) return;
+    setViewHdmId(id);
+    setViewHdmOpen(true);
   }
 
   useEffect(() => {
@@ -1353,7 +1397,6 @@ export default function HoaDonNhapList() {
       }
       setModalOpen(false);
       fetchHoaDonNhap();
-      if (editingId && expandedId === editingId) fetchExpandedData(editingId);
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : 'Không thể lưu hóa đơn nhập');
     } finally {
@@ -1367,38 +1410,10 @@ export default function HoaDonNhapList() {
       await hoaDonNhapApi.delete(deleteTarget.id);
       addToast('success', 'Xóa hóa đơn nhập thành công');
       fetchHoaDonNhap();
-      if (expandedId === deleteTarget.id) {
-        setExpandedId(null);
-        setExpandedData({ chi_tiet: [], loading: false });
-      }
     } catch {
       addToast('error', 'Không thể xóa hóa đơn nhập');
     } finally {
       setDeleteTarget(null);
-    }
-  }
-
-  async function fetchExpandedData(hdnId: number) {
-    setExpandedData((prev) => ({ ...prev, loading: true }));
-    try {
-      const hdnDetail = await hoaDonNhapApi.get(hdnId);
-      setExpandedData({
-        chi_tiet: ((hdnDetail.data as any).chi_tiet || []) as any[],
-        loading: false,
-      });
-    } catch {
-      addToast('error', 'Không thể tải dữ liệu chi tiết');
-      setExpandedData({ chi_tiet: [], loading: false });
-    }
-  }
-
-  function toggleExpand(hdnId: number) {
-    if (expandedId === hdnId) {
-      setExpandedId(null);
-      setExpandedData({ chi_tiet: [], loading: false });
-    } else {
-      setExpandedId(hdnId);
-      fetchExpandedData(hdnId);
     }
   }
 
@@ -1446,69 +1461,70 @@ export default function HoaDonNhapList() {
         </div>
       </div>
 
-      <div className="space-y-4">
-        <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số hóa đơn..." />
-        <div className="flex items-end gap-4 flex-wrap">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-            <input
-              type="date"
-              value={filterDateFrom}
-              onChange={(e) => setFilterDateFrom(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-            <input
-              type="date"
-              value={filterDateTo}
-              onChange={(e) => setFilterDateTo(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Nhà cung cấp</label>
-            <NhaCungCapFilterField
-              value={filterNhaCungCap}
-              onChange={(id) => {
-                setFilterNhaCungCap(id);
-                setCurrentPage(1);
-              }}
-              options={nhaCungCapList}
-              placeholder="Lọc NCC..."
-              className="w-56"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Hợp đồng mua</label>
-            <select
-              value={filterHopDongMua}
-              onChange={(e) => setFilterHopDongMua(e.target.value)}
-              className="select-field"
-            >
-              <option value="">Tất cả</option>
-              {hopDongMuaList.map((hdm) => (
-                <option key={hdm.id} value={hdm.id}>
-                  {hdm.so_hop_dong}
-                </option>
-              ))}
-            </select>
-          </div>
-          {hasFilters && (
-            <button
-              onClick={() => {
-                setFilterNhaCungCap('');
-                setFilterHopDongMua('');
-                setFilterDateFrom('');
-                setFilterDateTo('');
-              }}
-              className="btn-secondary text-sm"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+        <div className="min-w-0 md:flex-[1.4] [&>div]:max-w-none">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số hóa đơn..." />
         </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
+          <input
+            type="date"
+            value={filterDateFrom}
+            onChange={(e) => setFilterDateFrom(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
+          <input
+            type="date"
+            value={filterDateTo}
+            onChange={(e) => setFilterDateTo(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:flex-1">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Nhà cung cấp</label>
+          <NhaCungCapFilterField
+            value={filterNhaCungCap}
+            onChange={(id) => {
+              setFilterNhaCungCap(id);
+              setCurrentPage(1);
+            }}
+            options={nhaCungCapList}
+            placeholder="Lọc NCC..."
+            className="min-w-0 w-full"
+          />
+        </div>
+        <div className="min-w-0 md:w-[11rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Hợp đồng mua</label>
+          <select
+            value={filterHopDongMua}
+            onChange={(e) => setFilterHopDongMua(e.target.value)}
+            className="select-field"
+          >
+            <option value="">Tất cả</option>
+            {hopDongMuaList.map((hdm) => (
+              <option key={hdm.id} value={hdm.id}>
+                {hdm.so_hop_dong}
+              </option>
+            ))}
+          </select>
+        </div>
+        {hasFilters && (
+          <button
+            onClick={() => {
+              setFilterNhaCungCap('');
+              setFilterHopDongMua('');
+              setFilterDateFrom('');
+              setFilterDateTo('');
+            }}
+            className="btn-secondary text-sm w-full md:w-auto md:shrink-0"
+          >
+            Xóa bộ lọc
+          </button>
+        )}
       </div>
 
       {loading || data.length > 0 ? (
@@ -1517,11 +1533,11 @@ export default function HoaDonNhapList() {
             <table className="w-full list-table-mua">
               <thead>
                 <tr>
-                  <th className="table-header w-10" />
                   <SortHeader column="so_hoa_don" label="Số HĐN" />
                   <SortHeader column="ngay_nhap" label="Ngày" />
                   <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
                   <SortHeader column="so_hop_dong_mua" label="Hợp đồng mua" />
+                  <SortHeader column="ten_du_an" label="Dự án" />
                   <SortHeader column="tong_tien" label="Tổng tiền" align="right" />
                   <th className="table-header">Ghi chú</th>
                   <th className="table-header w-24" />
@@ -1535,23 +1551,8 @@ export default function HoaDonNhapList() {
                     </td>
                   </tr>
                 ) : (
-                  data.map((hdn) => {
-                    const isExpanded = expandedId === hdn.id;
-                    return [
+                  data.map((hdn) => (
                       <tr key={hdn.id} className="hover:bg-gray-50">
-                        <td className="table-cell">
-                          <button
-                            type="button"
-                            onClick={() => toggleExpand(hdn.id)}
-                            className="p-1 text-gray-400 hover:text-gray-700"
-                          >
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4" />
-                            )}
-                          </button>
-                        </td>
                         <td className="table-cell">
                           <button
                             type="button"
@@ -1565,28 +1566,36 @@ export default function HoaDonNhapList() {
                         <td className="table-cell">
                           {hdn.ten_nha_cung_cap || hdn.nha_cung_cap?.ten_nha_cung_cap || '—'}
                         </td>
-                        <td className="table-cell text-gray-500 max-w-[200px]">
+                        <td className="table-cell text-gray-500 max-w-[220px]">
                           {(() => {
-                            const primary =
-                              hdn.so_hop_dong_mua || hdn.hop_dong_mua?.so_hop_dong || '';
-                            const lienQuan = String(
-                              (hdn as { so_hop_dong_mua_lien_quan?: string })
-                                .so_hop_dong_mua_lien_quan || '',
-                            )
-                              .split(',')
-                              .map((s) => s.trim())
-                              .filter(Boolean);
-                            const extras = lienQuan.filter((s) => s !== primary);
-                            if (!primary && !extras.length) return '—';
+                            const hopDongs = hopDongMuaCuaHoaDon(hdn as HoaDonNhapListRow);
+                            if (!hopDongs.length) return '—';
                             return (
-                              <span className="break-words" title={[primary, ...extras].filter(Boolean).join(', ')}>
-                                {primary || extras[0]}
-                                {extras.length > 0 ? (
-                                  <span className="text-amber-700"> +{extras.length}</span>
-                                ) : null}
+                              <span
+                                className="break-words"
+                                title={hopDongs.map((h) => h.so).join(', ')}
+                              >
+                                {hopDongs.map((h, idx) => (
+                                  <span key={h.id}>
+                                    {idx > 0 ? ', ' : null}
+                                    <button
+                                      type="button"
+                                      onClick={() => openHopDongMuaModal(h.id)}
+                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                                    >
+                                      {h.so}
+                                    </button>
+                                  </span>
+                                ))}
                               </span>
                             );
                           })()}
+                        </td>
+                        <td
+                          className="table-cell text-gray-700 max-w-[14rem] truncate"
+                          title={tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow) || undefined}
+                        >
+                          {tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow)}
                         </td>
                         <td className="table-cell text-right font-semibold">
                           {formatVND(hdn.tong_tien)}
@@ -1624,68 +1633,8 @@ export default function HoaDonNhapList() {
                             )}
                           </div>
                         </td>
-                      </tr>,
-                      isExpanded ? (
-                        <tr key={`${hdn.id}-exp`}>
-                          <td colSpan={8} className="bg-slate-50 px-4 py-3">
-                            {expandedData.loading ? (
-                              <p className="text-xs text-gray-500">Đang tải...</p>
-                            ) : expandedData.chi_tiet.length === 0 ? (
-                              <p className="text-xs text-gray-500">Không có dòng chi tiết</p>
-                            ) : (
-                              <table className="w-full text-xs table-fixed">
-                                <thead>
-                                  <tr className="text-gray-500">
-                                    <th className="text-left py-1 w-[10%]">Mã VT</th>
-                                    <th className="text-left py-1 w-[22%]">Theo HĐ</th>
-                                    <th className="text-left py-1 w-[24%]">Trên hóa đơn</th>
-                                    <th className="text-left py-1 w-[6%]">ĐVT</th>
-                                    <th className="text-right py-1 w-[7%]">SL</th>
-                                    <th className="text-right py-1 w-[9%]">Đơn giá</th>
-                                    <th className="text-right py-1 w-[10%]">Thành tiền</th>
-                                    <th className="text-right py-1 w-[6%]">Thuế</th>
-                                    <th className="text-right py-1 w-[6%]">Sau thuế</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {expandedData.chi_tiet.map((ct) => {
-                                    const thue = Number(ct.thue_suat) || 0;
-                                    const tt = Number(ct.thanh_tien) || 0;
-                                    const tienThue = tt * (thue / 100);
-                                    return (
-                                      <tr key={ct.id} className="align-top">
-                                        <td className="py-1 pr-2 whitespace-nowrap font-medium text-slate-600">
-                                          {ct.ma_vat_tu || ct.vat_tu?.ma_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 pr-2 whitespace-normal break-words overflow-hidden">
-                                          {ct.ten_theo_hop_dong || ct.vat_tu?.ten_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 pr-2 whitespace-normal break-words overflow-hidden">
-                                          {ct.ten_tren_hoa_don || ct.vat_tu?.ten_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 whitespace-normal break-words">
-                                          {ct.don_vi_hien_thi || ct.don_vi || ct.vat_tu?.don_vi_tinh || '—'}
-                                        </td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatNumber(ct.so_luong)}</td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatVND(ct.don_gia)}</td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatVND(tt)}</td>
-                                        <td className="py-1 text-right text-red-600 whitespace-nowrap">
-                                          {thue}% · {formatVND(tienThue)}
-                                        </td>
-                                        <td className="py-1 text-right font-medium whitespace-nowrap">
-                                          {formatVND(tt + tienThue)}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            )}
-                          </td>
-                        </tr>
-                      ) : null,
-                    ];
-                  })
+                      </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -1719,6 +1668,17 @@ export default function HoaDonNhapList() {
           if (!open) setViewId(null);
         }}
         onEdit={(id) => void openEditModal({ id })}
+        panelClassName={VIEW_MODAL_PANEL}
+      />
+
+      <HopDongMuaViewModal
+        open={viewHdmOpen}
+        hopDongMuaId={viewHdmId}
+        onOpenChange={(open) => {
+          setViewHdmOpen(open);
+          if (!open) setViewHdmId(null);
+        }}
+        panelClassName={VIEW_MODAL_PANEL}
       />
 
       <Modal
