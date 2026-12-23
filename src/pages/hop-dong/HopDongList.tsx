@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { hopDongApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
@@ -57,6 +58,29 @@ function writeListState(state: HopDongListState) {
   }
 }
 
+interface RowMenuState {
+  id: number | string;
+  x: number;
+  y: number;
+}
+
+const ROW_MENU_WIDTH = 168;
+const ROW_MENU_HEIGHT = 44;
+
+function clampMenuPosition(x: number, y: number) {
+  const pad = 8;
+  const maxX = Math.max(pad, window.innerWidth - ROW_MENU_WIDTH - pad);
+  const maxY = Math.max(pad, window.innerHeight - ROW_MENU_HEIGHT - pad);
+  return {
+    x: Math.min(Math.max(pad, x), maxX),
+    y: Math.min(Math.max(pad, y), maxY),
+  };
+}
+
+function hopDongDetailPath(id: number | string) {
+  return `/hop-dong/${id}`;
+}
+
 export default function HopDongList() {
   const navigate = useNavigate();
   const addToast = useToastStore((s) => s.addToast);
@@ -83,6 +107,8 @@ export default function HopDongList() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const [deleteTarget, setDeleteTarget] = useState<HopDongRow | null>(null);
+  const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
+  const rowMenuRef = useRef<HTMLDivElement | null>(null);
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
 
@@ -104,10 +130,36 @@ export default function HopDongList() {
   const openDetail = useCallback(
     (id: number | string) => {
       persist(window.scrollY || 0);
-      navigate(`/hop-dong/${id}`);
+      navigate(hopDongDetailPath(id));
     },
     [navigate, persist],
   );
+
+  const openDetailInNewTab = useCallback((id: number | string) => {
+    const url = `${window.location.origin}${hopDongDetailPath(id)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
+
+  const handleRowMouseDown = useCallback((e: ReactMouseEvent) => {
+    if (e.button === 1) e.preventDefault();
+  }, []);
+
+  const handleRowAuxClick = useCallback(
+    (e: ReactMouseEvent, id: number | string) => {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openDetailInNewTab(id);
+    },
+    [openDetailInNewTab],
+  );
+
+  const handleRowContextMenu = useCallback((e: ReactMouseEvent, id: number | string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = clampMenuPosition(e.clientX, e.clientY);
+    setRowMenu({ id, ...pos });
+  }, []);
 
   const fetchHopDong = useCallback(async () => {
     setLoading(true);
@@ -219,6 +271,34 @@ export default function HopDongList() {
       window.scrollTo(0, y);
     });
   }, [loading, data]);
+
+  useEffect(() => {
+    if (!rowMenu) return;
+
+    function closeMenu() {
+      setRowMenu(null);
+    }
+
+    function onPointerDown(e: MouseEvent) {
+      if (rowMenuRef.current?.contains(e.target as Node)) return;
+      closeMenu();
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') closeMenu();
+    }
+
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('resize', closeMenu);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('resize', closeMenu);
+    };
+  }, [rowMenu]);
 
   async function handleDelete() {
     if (!deleteTarget) return;
@@ -337,7 +417,11 @@ export default function HopDongList() {
                   <div
                     key={hd.id}
                     className="mobile-list-card"
+                    data-hop-dong-id={hd.id}
                     onClick={() => openDetail(hd.id)}
+                    onMouseDown={handleRowMouseDown}
+                    onAuxClick={(e) => handleRowAuxClick(e, hd.id)}
+                    onContextMenu={(e) => handleRowContextMenu(e, hd.id)}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -359,6 +443,9 @@ export default function HopDongList() {
                               e.stopPropagation();
                               setDeleteTarget(hd);
                             }}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onAuxClick={(e) => e.stopPropagation()}
+                            onContextMenu={(e) => e.stopPropagation()}
                             className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
                             title="Xóa"
                           >
@@ -408,7 +495,11 @@ export default function HopDongList() {
                         <tr
                           key={hd.id}
                           className="hover:bg-gray-50 transition-colors cursor-pointer"
+                          data-hop-dong-id={hd.id}
                           onClick={() => openDetail(hd.id)}
+                          onMouseDown={handleRowMouseDown}
+                          onAuxClick={(e) => handleRowAuxClick(e, hd.id)}
+                          onContextMenu={(e) => handleRowContextMenu(e, hd.id)}
                         >
                           <td className="table-cell">
                             <span className="font-medium text-gray-900">{hd.so_hop_dong}</span>
@@ -433,7 +524,13 @@ export default function HopDongList() {
                             {formatVND(hd.tong_gia_tri)}
                           </td>
                           <td className="table-cell">
-                            <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                            <div
+                              className="flex items-center justify-end gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onAuxClick={(e) => e.stopPropagation()}
+                              onContextMenu={(e) => e.stopPropagation()}
+                            >
                               {isAdmin() && (
                                 <button
                                   onClick={() => setDeleteTarget(hd)}
@@ -482,6 +579,31 @@ export default function HopDongList() {
         cancelText="Hủy"
         variant="danger"
       />
+
+      {rowMenu &&
+        createPortal(
+          <div
+            ref={rowMenuRef}
+            role="menu"
+            aria-label="Mở hợp đồng"
+            className="fixed z-[80] min-w-[10.5rem] rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+            style={{ left: rowMenu.x, top: rowMenu.y }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              className="w-full px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50"
+              onClick={() => {
+                openDetailInNewTab(rowMenu.id);
+                setRowMenu(null);
+              }}
+            >
+              Mở trang mới
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
