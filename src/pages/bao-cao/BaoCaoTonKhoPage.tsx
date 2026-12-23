@@ -456,62 +456,37 @@ export default function BaoCaoTonKhoPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium text-gray-500 uppercase">Mặt hàng</p>
-          <p className="mt-1 text-2xl font-bold text-gray-900">{formatNumber(summary.so_mat_hang)}</p>
-          <p className="text-xs text-gray-500 mt-1">
-            Còn tồn {formatNumber(summary.so_con_ton)} · Hết {formatNumber(summary.so_het_hang)}
-          </p>
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+        <div className="min-w-0 flex-1 [&>div]:max-w-none">
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã / tên vật tư..." />
         </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4">
-          <p className="text-xs font-medium text-gray-500 uppercase">Tồn đầu kỳ</p>
-          <p className="mt-1 text-2xl font-bold text-gray-900">{formatNumber(summary.tong_ton_dau)}</p>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
+          <input
+            type="date"
+            className="input-field"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+          />
         </div>
-        <div className="rounded-xl border border-emerald-100 bg-emerald-50/60 p-4">
-          <p className="text-xs font-medium text-emerald-700 uppercase">Nhập trong kỳ</p>
-          <p className="mt-1 text-2xl font-bold text-emerald-800">{formatNumber(summary.tong_nhap)}</p>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
+          <input
+            type="date"
+            className="input-field"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+          />
         </div>
-        <div className="rounded-xl border border-amber-100 bg-amber-50/60 p-4">
-          <p className="text-xs font-medium text-amber-700 uppercase">Xuất trong kỳ</p>
-          <p className="mt-1 text-2xl font-bold text-amber-800">{formatNumber(summary.tong_xuat)}</p>
-          <p className="text-xs text-gray-600 mt-1">
-            Tồn cuối: <span className="font-semibold">{formatNumber(summary.tong_ton_cuoi)}</span>
-          </p>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã / tên vật tư..." />
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-            <input
-              type="date"
-              className="input-field"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-            <input
-              type="date"
-              className="input-field"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-            />
-          </div>
-          <label className="inline-flex items-center gap-2 text-sm text-gray-700 pb-2 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              className="rounded border-gray-300 text-blue-600"
-              checked={chiConTon}
-              onChange={(e) => setChiConTon(e.target.checked)}
-            />
-            Chỉ còn tồn cuối kỳ
-          </label>
-        </div>
+        <label className="inline-flex items-center gap-2 text-sm text-gray-700 md:h-[38px] md:shrink-0 cursor-pointer select-none whitespace-nowrap">
+          <input
+            type="checkbox"
+            className="rounded border-gray-300 text-blue-600"
+            checked={chiConTon}
+            onChange={(e) => setChiConTon(e.target.checked)}
+          />
+          Chỉ còn tồn cuối kỳ
+        </label>
       </div>
 
       {loading || rows.length > 0 ? (
