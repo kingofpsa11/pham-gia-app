@@ -23,7 +23,6 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
 import LoiNhuanGopSummary from '../../components/shared/LoiNhuanGopSummary';
 import ChiTietHopDongXemTable from '../../components/hop-dong/ChiTietHopDongXemTable';
-import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import {
   chiTietHopDongGoc,
   chiTietPhuLucDeXem,
@@ -799,10 +798,10 @@ export default function HopDongDetail() {
           <button
             onClick={() => navigate(`/hop-dong/${hopDong.id}/phu-luc/tao-moi`)}
             className="btn-secondary flex items-center gap-2"
-            title="Lập phụ lục tăng/giảm khối lượng"
+            title="Tạo phụ lục tăng/giảm khối lượng"
           >
             <FilePlus className="w-4 h-4" />
-            Phụ lục
+            Tạo phụ lục
           </button>
           <button
             onClick={() => openDeNghiModal('tam_ung')}
@@ -922,12 +921,24 @@ export default function HopDongDetail() {
       </div>
 
       <div className="card">
-        <div className="card-header">
+        <div className="card-header flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-gray-900">Chi tiết phụ lục</h2>
+          {phuLucList.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {phuLucList.map((pl) => (
+                <Link
+                  key={pl.id}
+                  to={`/hop-dong/${hopDong.id}/phu-luc/${pl.id}`}
+                  className="text-sm font-semibold text-primary-600 hover:underline"
+                >
+                  PLHĐ {pl.so_phu_luc}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
         <div className="card-body p-0">
-          <ChiTietPhuLucBang
-            mode="view"
+          <ChiTietHopDongXemTable
             rows={chiTietPhuLuc}
             cheDoVC={cheDoVC}
             phiVC={phiVC}
@@ -994,61 +1005,6 @@ export default function HopDongDetail() {
         </div>
       </div>
 
-      {/* Phu luc hop dong — trước phiếu giao hàng */}
-      <div className="card">
-        <div className="card-header flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-            <FilePlus className="w-5 h-5 text-primary-600" />
-            Phụ lục hợp đồng
-          </h2>
-          <button
-            type="button"
-            className="btn-secondary text-sm"
-            onClick={() => navigate(`/hop-dong/${hopDong.id}/phu-luc/tao-moi`)}
-          >
-            Lập phụ lục
-          </button>
-        </div>
-        <div className="card-body p-0">
-          {phuLucList.length === 0 ? (
-            <p className="px-6 py-4 text-sm text-gray-500">
-              Chưa có phụ lục. Dùng phụ lục để tăng/giảm khối lượng hàng mà không sửa trực tiếp hợp đồng gốc.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr>
-                    <th className="table-header">Số PL</th>
-                    <th className="table-header">Ngày ký</th>
-                    <th className="table-header text-right">Giá trị PL</th>
-                    <th className="table-header text-right">Giá trị HĐ sau PL</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {phuLucList.map((pl) => (
-                    <tr key={pl.id} className="hover:bg-gray-50">
-                      <td className="table-cell">
-                        <Link
-                          to={`/hop-dong/${hopDong.id}/phu-luc/${pl.id}`}
-                          className="font-semibold text-primary-600 hover:underline"
-                        >
-                          PLHĐ {pl.so_phu_luc}
-                        </Link>
-                      </td>
-                      <td className="table-cell text-gray-500">{formatDate(pl.ngay_ky) || '—'}</td>
-                      <td className={`table-cell text-right font-medium ${Number(pl.gia_tri_phu_luc) < 0 ? 'text-red-600' : 'text-gray-900'}`}>
-                        {formatVND(pl.gia_tri_phu_luc)}
-                      </td>
-                      <td className="table-cell text-right font-semibold">{formatVND(pl.gia_tri_hd_sau)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </div>
       </>
       )}
 
