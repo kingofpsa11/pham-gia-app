@@ -68,7 +68,7 @@ export default function PhuLucCreate() {
           </p>
         </div>
       </div>
-      <PhuLucForm hopDong={hopDong} chiTiet={chiTiet} daGiaoMap={daGiaoMap} />
+      <PhuLucForm mode="create" hopDong={hopDong} chiTiet={chiTiet} daGiaoMap={daGiaoMap} />
     </div>
   );
 }

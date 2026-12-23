@@ -7,6 +7,7 @@ export type ChiTietHopDongXem = HopDongChiTiet & {
   chi_phi_van_chuyen_phan_bo?: number;
   ghi_chu_dong?: string;
   dong_key?: string;
+  hop_dong_chi_tiet_id?: number | null;
 };
 
 function so(n: unknown): number {
@@ -81,6 +82,7 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
   const giaBan = so(line.gia_ban_thuc_te);
   return {
     id: line.id,
+    hop_dong_chi_tiet_id: line.hop_dong_chi_tiet_id ?? null,
     dong_key: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
     ten_san_pham: line.ten_san_pham,
     vat_tu_id: line.vat_tu_id ?? null,
@@ -99,14 +101,20 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
   };
 }
 
-export function chiTietPhuLucDeXem(phuLucs: PhuLucKemChiTiet[]): ChiTietHopDongXem[] {
-  const rows: ChiTietHopDongXem[] = [];
-  for (const pl of sapXepPhuLuc(phuLucs)) {
-    for (const line of pl.chi_tiet || []) {
-      const mapped = dongPhuLucSangChiTietXem(line);
-      mapped.ghi_chu_dong = `PLHĐ ${pl.so_phu_luc}: ${mapped.ghi_chu_dong || ''}`.trim();
-      rows.push(mapped);
-    }
-  }
-  return rows;
+export function tenPhuLuc(pl: Pick<PhuLucHopDong, 'so_phu_luc' | 'tieu_de'>): string {
+  const so = String(pl.so_phu_luc || '').trim();
+  const tieuDe = String(pl.tieu_de || '').trim();
+  return tieuDe ? `PLHĐ ${so} — ${tieuDe}` : `PLHĐ ${so}`;
+}
+
+export function chiTietPhuLucTheoPhuLuc(phuLucs: PhuLucKemChiTiet[]): {
+  phuLuc: PhuLucKemChiTiet;
+  ten: string;
+  rows: ChiTietHopDongXem[];
+}[] {
+  return sapXepPhuLuc(phuLucs).map((pl) => ({
+    phuLuc: pl,
+    ten: tenPhuLuc(pl),
+    rows: (pl.chi_tiet || []).map((line) => dongPhuLucSangChiTietXem(line)),
+  }));
 }

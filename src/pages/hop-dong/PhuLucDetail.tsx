@@ -1,66 +1,65 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { hopDongApi, phuLucHopDongApi, vatTuApi } from '../../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { hopDongApi, phieuGiaoHangApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
-import { calcGiaBanGoiY, formatDate, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
+import { formatDate, formatVND } from '../../lib/utils';
+import { buildDaGiaoMapFromPhieuList } from '../../lib/hopDongGiaoHang';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
-import VnDateInput from '../../components/ui/VnDateInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
-import { ArrowLeft, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
-import type { PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
+import PhuLucForm from './PhuLucForm';
+import { ArrowLeft, FileText, Pencil, Trash2 } from 'lucide-react';
+import type { HopDong, HopDongChiTiet, PhieuGiaoHang, PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
 
-function roundGia1K(value: number): number {
-  return Math.round(value / 1000) * 1000;
-}
-
-function giaHopDongFromBanVaChenh(giaBan: number, chenhPct: number): number {
-  return roundGia1K(calcGiaBanGoiY(giaBan, Number(chenhPct) || 0));
-}
-
-function chenhFromGiaHd(giaHD: number, giaBan: number): number {
-  if (giaBan <= 0) return 0;
-  return Math.round(((Number(giaHD) - giaBan) / giaBan) * 100 * 100) / 100;
-}
+type PhuLucEdit = PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] };
 
 export default function PhuLucDetail() {
   const { id, plId } = useParams<{ id: string; plId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const openedEditFromQuery = useRef(false);
   const addToast = useToastStore((s) => s.addToast);
-  const [pl, setPl] = useState<(PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] }) | null>(null);
+  const [pl, setPl] = useState<PhuLucEdit | null>(null);
+  const [hopDong, setHopDong] = useState<HopDong | null>(null);
+  const [chiTiet, setChiTiet] = useState<HopDongChiTiet[]>([]);
+  const [daGiaoMap, setDaGiaoMap] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [draftNgayKy, setDraftNgayKy] = useState('');
-  const [draftLyDo, setDraftLyDo] = useState('');
-  const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
   const [cheDoVC, setCheDoVC] = useState(0);
   const [phiVC, setPhiVC] = useState(0);
-  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
-  const [deleteLineKey, setDeleteLineKey] = useState<string | null>(null);
+
+  async function loadAppendix(appendixId: number) {
+    const res = await phuLucHopDongApi.get(appendixId);
+    if (!res.data) return null;
+    setPl(res.data);
+    const hdId = Number(res.data.hop_dong_id || id);
+    const [hdRes, pghRes] = await Promise.all([
+      hopDongApi.get(hdId),
+      phieuGiaoHangApi.byHopDong(hdId),
+    ]);
+    if (hdRes.data) {
+      setHopDong(hdRes.data as HopDong);
+      setChiTiet((hdRes.data.chi_tiet || []) as HopDongChiTiet[]);
+      setCheDoVC(Number(hdRes.data.che_do_van_chuyen ?? 0));
+      setPhiVC(Number(hdRes.data.phi_van_chuyen || 0));
+    }
+    setDaGiaoMap(buildDaGiaoMapFromPhieuList((pghRes.data || []) as PhieuGiaoHang[]));
+    return res.data as PhuLucEdit;
+  }
+
   useEffect(() => {
     if (!plId) return;
     (async () => {
       setLoading(true);
       try {
-        const res = await phuLucHopDongApi.get(Number(plId));
-        if (!res.data) {
+        const loaded = await loadAppendix(Number(plId));
+        if (!loaded) {
           addToast('error', 'Không tìm thấy phụ lục');
           navigate(`/hop-dong/${id}`);
-          return;
-        }
-        setPl(res.data);
-        try {
-          const hdRes = await hopDongApi.get(Number(res.data.hop_dong_id || id));
-          setCheDoVC(Number(hdRes.data?.che_do_van_chuyen ?? 0));
-          setPhiVC(Number(hdRes.data?.phi_van_chuyen || 0));
-        } catch {
-          setCheDoVC(0);
-          setPhiVC(0);
         }
       } catch {
         addToast('error', 'Không thể tải phụ lục');
@@ -71,14 +70,12 @@ export default function PhuLucDetail() {
   }, [plId, id]);
 
   useEffect(() => {
-    vatTuApi.list({ limit: 5000 })
-      .then(({ data }) => setVatTuList((data as VatTu[]) || []))
-      .catch(() => setVatTuList([]));
-  }, []);
-
-  function lineKey(line: PhuLucHopDongChiTiet) {
-    return line.clientKey || (line.id != null ? `id-${line.id}` : '');
-  }
+    if (openedEditFromQuery.current || loading || !pl || !hopDong) return;
+    if (searchParams.get('sua') !== '1') return;
+    openedEditFromQuery.current = true;
+    setEditing(true);
+    setSearchParams({}, { replace: true });
+  }, [loading, pl, hopDong, searchParams, setSearchParams]);
 
   async function handleExport() {
     if (!pl) return;
@@ -128,108 +125,6 @@ export default function PhuLucDetail() {
     }
   }
 
-  function startEdit() {
-    if (!pl) return;
-    setDraftNgayKy(pl.ngay_ky ? isoToVN(String(pl.ngay_ky).slice(0, 10)) : todayVN());
-    setDraftLyDo(pl.ly_do || '');
-    setDraftLines((pl.chi_tiet || []).map((ct) => ({ ...ct, clientKey: ct.id != null ? `id-${ct.id}` : crypto.randomUUID() })));
-    setEditing(true);
-  }
-
-  function patchLine(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
-    setDraftLines((rows) => rows.map((r) => {
-      if (lineKey(r) !== key) return r;
-      const next = { ...r, ...patch };
-      const giaBan = Number(next.gia_ban_thuc_te) || 0;
-      if ('gia_hop_dong' in patch && !('chenh_lech_phan_tram' in patch) && !('gia_ban_thuc_te' in patch)) {
-        next.chenh_lech_phan_tram = chenhFromGiaHd(Number(next.gia_hop_dong) || 0, giaBan);
-      } else if ('chenh_lech_phan_tram' in patch || 'gia_ban_thuc_te' in patch) {
-        next.gia_hop_dong = giaHopDongFromBanVaChenh(giaBan, Number(next.chenh_lech_phan_tram) || 0);
-      }
-      return next;
-    }));
-  }
-
-  function addDraftLine() {
-    const key = crypto.randomUUID();
-    setDraftLines((rows) => [
-      ...rows,
-      {
-        clientKey: key,
-        loai: 'moi',
-        ten_san_pham: '',
-        vat_tu_id: null,
-        ma_vat_tu: '',
-        ten_theo_vat_tu: '',
-        don_vi: '',
-        so_luong_cu: 0,
-        so_luong_thay_doi: 1,
-        so_luong_moi: 1,
-        don_gia_von: 0,
-        gia_ban_thuc_te: 0,
-        thue_suat: 10,
-        chenh_lech_phan_tram: 0,
-        gia_hop_dong: 0,
-      },
-    ]);
-  }
-
-  function pickVatTu(key: string, picked?: VatTu | null) {
-    setDraftLines((rows) => rows.map((r) => {
-      if (lineKey(r) !== key) return r;
-      if (!picked) return { ...r, vat_tu_id: null, ma_vat_tu: '' };
-      const ten = picked.ten_vat_tu || picked.ten_theo_hop_dong_mua || '';
-      return {
-        ...r,
-        vat_tu_id: Number(picked.id) || null,
-        ma_vat_tu: picked.ma_vat_tu || '',
-        ten_theo_vat_tu: ten,
-        ten_san_pham: r.ten_san_pham.trim() ? r.ten_san_pham : ten,
-        don_vi: picked.don_vi_tinh || r.don_vi,
-      };
-    }));
-  }
-
-  async function handleSaveEdit() {
-    if (!pl) return;
-    if (draftLines.some((r) => !String(r.ten_san_pham || '').trim())) {
-      addToast('warning', 'Tên sản phẩm không được để trống');
-      return;
-    }
-    if (draftLines.some((r) => !Number(r.so_luong_thay_doi))) {
-      addToast('warning', 'Số lượng thay đổi của mỗi dòng phải khác 0');
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await phuLucHopDongApi.update(pl.id, {
-        ngay_ky: vnToISO(draftNgayKy),
-        ly_do: draftLyDo.trim(),
-        chi_tiet: draftLines.map((r) => ({
-          id: r.id,
-          hop_dong_chi_tiet_id: r.hop_dong_chi_tiet_id,
-          ten_san_pham: r.ten_san_pham.trim(),
-          vat_tu_id: r.vat_tu_id,
-          ten_theo_vat_tu: r.ten_theo_vat_tu || r.ten_san_pham.trim(),
-          don_vi: r.don_vi || '',
-          so_luong_thay_doi: Number(r.so_luong_thay_doi) || 0,
-          don_gia_von: Number(r.don_gia_von) || 0,
-          gia_ban_thuc_te: Number(r.gia_ban_thuc_te) || 0,
-          thue_suat: Number(r.thue_suat) || 0,
-          chenh_lech_phan_tram: Number(r.chenh_lech_phan_tram) || 0,
-          gia_hop_dong: Number(r.gia_hop_dong) || 0,
-        })),
-      });
-      setPl(res.data);
-      setEditing(false);
-      addToast('success', 'Đã cập nhật phụ lục và dòng hàng trên hợp đồng');
-    } catch (err: unknown) {
-      addToast('error', err instanceof Error ? err.message : 'Không thể lưu phụ lục');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function handleDelete() {
     if (!pl) return;
     setDeleting(true);
@@ -253,7 +148,7 @@ export default function PhuLucDetail() {
     );
   }
 
-  const chiTiet = editing ? draftLines : (pl.chi_tiet || []);
+  const chiTietPl = pl.chi_tiet || [];
 
   return (
     <div className="space-y-6">
@@ -274,22 +169,12 @@ export default function PhuLucDetail() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
-          {editing ? (
-            <>
-              <button className="btn-primary flex items-center gap-2" onClick={handleSaveEdit} disabled={saving}>
-                {saving ? 'Đang lưu...' : 'Lưu chi tiết'}
-              </button>
-              <button className="btn-secondary flex items-center gap-2" onClick={() => setEditing(false)} disabled={saving}>
-                <X className="w-4 h-4" />
-                Hủy
-              </button>
-            </>
-          ) : (
-            <button className="btn-secondary flex items-center gap-2" onClick={startEdit}>
+          {!editing ? (
+            <button className="btn-secondary flex items-center gap-2" onClick={() => setEditing(true)} disabled={!hopDong}>
               <Pencil className="w-4 h-4" />
               Sửa chi tiết
             </button>
-          )}
+          ) : null}
           <button className="btn-secondary flex items-center gap-2" onClick={handleExport} disabled={exporting}>
             <FileText className="w-4 h-4" />
             {exporting ? 'Đang xuất...' : 'Xuất Word'}
@@ -304,88 +189,92 @@ export default function PhuLucDetail() {
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <p className="text-xs text-gray-500">Số phụ lục</p>
-            <p className="text-sm font-semibold">{pl.so_phu_luc}</p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Ngày ký</p>
-            {editing ? (
-              <VnDateInput value={draftNgayKy} onChange={setDraftNgayKy} />
-            ) : (
-              <p className="text-sm font-semibold">{formatDate(pl.ngay_ky) || '—'}</p>
-            )}
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Giá trị PL (sau thuế)</p>
-            <p className={`text-sm font-semibold ${Number(pl.gia_tri_phu_luc) >= 0 ? 'text-blue-700' : 'text-red-600'}`}>
-              {formatVND(pl.gia_tri_phu_luc)}
-            </p>
-          </div>
-          <div>
-            <p className="text-xs text-gray-500">Giá trị HĐ sau PL</p>
-            <p className="text-sm font-semibold text-primary-600">{formatVND(pl.gia_tri_hd_sau)}</p>
-          </div>
-          {(editing || pl.ly_do) && (
-            <div className="sm:col-span-2 lg:col-span-4">
-              <p className="text-xs text-gray-500 mb-1">Lý do</p>
-              {editing ? (
-                <input className="input-field w-full" value={draftLyDo} onChange={(e) => setDraftLyDo(e.target.value)} />
-              ) : (
-                <p className="text-sm text-gray-800">{pl.ly_do}</p>
-              )}
+      {editing && hopDong ? (
+        <PhuLucForm
+          mode="edit"
+          hopDong={hopDong}
+          chiTiet={chiTiet}
+          daGiaoMap={daGiaoMap}
+          phuLuc={pl}
+          onCancel={() => setEditing(false)}
+          onSaved={async () => {
+            try {
+              await loadAppendix(pl.id);
+            } catch {
+              addToast('error', 'Đã lưu nhưng không tải lại được phụ lục');
+            }
+            setEditing(false);
+          }}
+        />
+      ) : (
+        <>
+          <div className="card">
+            <div className="card-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div>
+                <p className="text-xs text-gray-500">Số phụ lục</p>
+                <p className="text-sm font-semibold">{pl.so_phu_luc}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500">Ngày ký</p>
+                <p className="text-sm font-semibold">{formatDate(pl.ngay_ky) || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500">Giá trị PL (sau thuế)</p>
+                <p className={`text-sm font-semibold ${Number(pl.gia_tri_phu_luc) >= 0 ? 'text-blue-700' : 'text-red-600'}`}>
+                  {formatVND(pl.gia_tri_phu_luc)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500">Giá trị HĐ sau PL</p>
+                <p className="text-sm font-semibold text-primary-600">{formatVND(pl.gia_tri_hd_sau)}</p>
+              </div>
+              {pl.ly_do ? (
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <p className="text-xs text-gray-500 mb-1">Lý do</p>
+                  <p className="text-sm text-gray-800">{pl.ly_do}</p>
+                </div>
+              ) : null}
             </div>
-          )}
-        </div>
-      </div>
+          </div>
 
-      <div className="card">
-        <div className="card-header flex items-center justify-between gap-2">
-          <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
-          {editing ? (
-            <button type="button" className="btn-secondary flex items-center gap-1.5 text-sm" onClick={addDraftLine}>
-              <Plus className="w-4 h-4" />
-              Thêm hàng mới
-            </button>
-          ) : null}
-        </div>
-        <div className="card-body p-0">
-          <ChiTietPhuLucBang
-            mode={editing ? 'edit' : 'view'}
-            rows={chiTiet.map((line) => dongPhuLucSangChiTietXem({
-              ...line,
-              clientKey: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
-            }))}
-            cheDoVC={cheDoVC}
-            phiVC={phiVC}
-            emptyText="Chưa có sản phẩm nào"
-            sourceLines={editing ? draftLines : (pl.chi_tiet || [])}
-            onPatchLine={editing ? patchLine : undefined}
-            onDeleteLine={(key) => setDeleteLineKey(key)}
-            onPickVatTu={editing ? pickVatTu : undefined}
-            vatTuList={vatTuList}
-          />
-        </div>
-      </div>
+          <div className="card">
+            <div className="card-header">
+              <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
+            </div>
+            <div className="card-body p-0">
+              <ChiTietPhuLucBang
+                mode="view"
+                rows={chiTietPl.map((line) => dongPhuLucSangChiTietXem({
+                  ...line,
+                  clientKey: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
+                }))}
+                cheDoVC={cheDoVC}
+                phiVC={phiVC}
+                emptyText="Chưa có sản phẩm nào"
+                sourceLines={chiTietPl}
+                vcLines={chiTiet}
+              />
+            </div>
+          </div>
 
-      <div className="card">
-        <div className="card-body space-y-2 text-sm">
-          <div className="flex justify-between">
-            <span className="text-gray-500">Giá trị HĐ trước PL</span>
-            <span className="font-semibold">{formatVND(pl.gia_tri_hd_truoc)}</span>
+          <div className="card">
+            <div className="card-body space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-gray-500">Giá trị HĐ trước PL</span>
+                <span className="font-semibold">{formatVND(pl.gia_tri_hd_truoc)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-gray-500">Giá trị phụ lục</span>
+                <span className="font-semibold">{formatVND(pl.gia_tri_phu_luc)}</span>
+              </div>
+              <div className="flex justify-between border-t pt-2">
+                <span className="font-semibold">Giá trị HĐ + PL</span>
+                <span className="text-lg font-bold text-primary-600">{formatVND(pl.gia_tri_hd_sau)}</span>
+              </div>
+            </div>
           </div>
-          <div className="flex justify-between">
-            <span className="text-gray-500">Giá trị phụ lục</span>
-            <span className="font-semibold">{formatVND(pl.gia_tri_phu_luc)}</span>
-          </div>
-          <div className="flex justify-between border-t pt-2">
-            <span className="font-semibold">Giá trị HĐ + PL</span>
-            <span className="text-lg font-bold text-primary-600">{formatVND(pl.gia_tri_hd_sau)}</span>
-          </div>
-        </div>
-      </div>
+        </>
+      )}
 
       <ConfirmDialog
         open={showDelete}
@@ -394,48 +283,6 @@ export default function PhuLucDetail() {
         description={`Xóa PLHĐ ${pl.so_phu_luc} và hoàn tác khối lượng của phụ lục này trên hợp đồng? Dữ liệu hợp đồng khác không bị xóa. Nếu dòng đã có phiếu giao hàng, hệ thống sẽ từ chối và không xóa tồn kho đã ghi.`}
         onConfirm={handleDelete}
         confirmText={deleting ? 'Đang xóa...' : 'Xóa và hoàn tác'}
-        variant="danger"
-      />
-      <ConfirmDialog
-        open={Boolean(deleteLineKey)}
-        onOpenChange={(open) => { if (!open) setDeleteLineKey(null); }}
-        title="Xóa dòng phụ lục"
-        description="Xóa dòng này khỏi phụ lục và hoàn tác khối lượng tương ứng trên hợp đồng? Các dòng hợp đồng khác giữ nguyên. Nếu dòng đã giao hàng, hệ thống sẽ từ chối."
-        onConfirm={() => {
-          if (!deleteLineKey || !pl) return;
-          if (editing) {
-            setDraftLines((rows) => rows.filter((r) => lineKey(r) !== deleteLineKey));
-            setDeleteLineKey(null);
-            return;
-          }
-          const nextLines = (pl.chi_tiet || []).filter((r) => lineKey(r) !== deleteLineKey);
-          setSaving(true);
-          phuLucHopDongApi.update(pl.id, {
-            chi_tiet: nextLines.map((r) => ({
-              id: r.id,
-              hop_dong_chi_tiet_id: r.hop_dong_chi_tiet_id,
-              ten_san_pham: r.ten_san_pham,
-              vat_tu_id: r.vat_tu_id,
-              ten_theo_vat_tu: r.ten_theo_vat_tu || r.ten_san_pham,
-              don_vi: r.don_vi || '',
-              so_luong_thay_doi: Number(r.so_luong_thay_doi) || 0,
-              don_gia_von: Number(r.don_gia_von) || 0,
-              gia_ban_thuc_te: Number(r.gia_ban_thuc_te) || 0,
-              thue_suat: Number(r.thue_suat) || 0,
-              chenh_lech_phan_tram: Number(r.chenh_lech_phan_tram) || 0,
-              gia_hop_dong: Number(r.gia_hop_dong) || 0,
-            })),
-          }).then((res) => {
-            setPl(res.data);
-            addToast('success', 'Đã xóa dòng phụ lục và hoàn tác khối lượng trên hợp đồng');
-          }).catch((err: unknown) => {
-            addToast('error', err instanceof Error ? err.message : 'Không thể xóa dòng phụ lục');
-          }).finally(() => {
-            setSaving(false);
-            setDeleteLineKey(null);
-          });
-        }}
-        confirmText="Xóa dòng"
         variant="danger"
       />
     </div>
