@@ -40,7 +40,6 @@ import {
   Package,
   FileText,
   Wallet,
-  TrendingUp,
   TrendingDown,
   Banknote,
   FilePlus,
@@ -1057,45 +1056,6 @@ export default function HopDongDetail() {
 
       {activeTab === 'tai-chinh' && (
       <div className="space-y-6">
-        {/* Tổng quan tài chính */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Đã thu (dòng tiền)</p>
-            <p className="text-xl font-bold text-green-600">{formatVND(tongThuThucTe)}</p>
-            <p className="text-xs text-gray-400 mt-1">{thuDongTien.length} giao dịch thu</p>
-          </div>
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Chi phí thực tế</p>
-            <p className="text-xl font-bold text-red-600">{formatVND(tongChiPhi)}</p>
-            <p className="text-xs text-gray-400 mt-1">{chiDongTien.length} giao dịch chi</p>
-          </div>
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Lãi thực tế</p>
-            <p className={`text-xl font-bold flex items-center gap-1.5 ${loiThucTe >= 0 ? 'text-green-700' : 'text-red-600'}`}>
-              {loiThucTe >= 0 ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
-              {formatVND(loiThucTe)}
-            </p>
-            <p className="text-xs text-gray-400 mt-1">
-              = Thu − Chi (Kế hoạch: {formatVND(loiNhuanGop)})
-            </p>
-          </div>
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Ghi nợ PGH (sau VAT)</p>
-            <p className="text-xl font-bold text-gray-900">{formatVND(tongGhiNoPGH)}</p>
-          </div>
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Công nợ còn lại</p>
-            <p className={`text-xl font-bold ${congNo > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-              {formatVND(congNo)}
-            </p>
-            <p className="text-xs text-gray-400 mt-1">Ghi nợ PGH − Đã thu</p>
-          </div>
-          <div className="card p-4">
-            <p className="text-xs font-medium text-gray-500 mb-1">Giá trị hợp đồng</p>
-            <p className="text-xl font-bold text-primary-600">{formatVND(tongThanhToan)}</p>
-          </div>
-        </div>
-
         <div className="card">
           <div className="card-header flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
@@ -1268,7 +1228,7 @@ export default function HopDongDetail() {
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-gray-600">Đã thu (dòng tiền)</span>
-              <span className="font-semibold text-green-600">− {formatVND(tongThuThucTe)}</span>
+              <span className="font-semibold text-green-600">{formatVND(tongThuThucTe)}</span>
             </div>
             <div className="border-t border-gray-200 pt-3 flex items-center justify-between">
               <span className="font-semibold text-gray-800">Công nợ còn lại</span>
