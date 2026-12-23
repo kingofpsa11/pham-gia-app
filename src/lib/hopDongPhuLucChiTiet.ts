@@ -6,6 +6,7 @@ export type ChiTietHopDongXem = HopDongChiTiet & {
   gia_ban_chua_van_chuyen?: number;
   chi_phi_van_chuyen_phan_bo?: number;
   ghi_chu_dong?: string;
+  dong_key?: string;
 };
 
 function so(n: unknown): number {
@@ -80,6 +81,7 @@ export function dongPhuLucSangChiTietXem(line: PhuLucHopDongChiTiet): ChiTietHop
   const giaBan = so(line.gia_ban_thuc_te);
   return {
     id: line.id,
+    dong_key: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
     ten_san_pham: line.ten_san_pham,
     vat_tu_id: line.vat_tu_id ?? null,
     ma_vat_tu: line.ma_vat_tu ?? null,

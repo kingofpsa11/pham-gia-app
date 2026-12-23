@@ -293,17 +293,23 @@ export default function PhuLucForm({
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-100">
                   <th className="px-2 py-2 text-left text-xs font-semibold text-gray-500 w-24">Mã</th>
-                  <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Tên sản phẩm</th>
-                  <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-20">ĐV</th>
-                  <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-24">SL tăng</th>
-                  <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-32">Giá HĐ</th>
-                  <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-20">Thuế %</th>
-                  <th className="px-2 py-2 text-xs font-semibold text-gray-500 w-32">Giá trị PL</th>
+                  <th className="px-3 py-2 text-left text-xs font-semibold text-gray-500">Sản phẩm</th>
+                  <th className="px-2 py-2 text-center text-xs font-semibold text-gray-500 w-16">ĐVT</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL HĐ</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-orange-600 w-24">Đã giao</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-blue-600 w-28">SL +/-</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-24">SL mới</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-32">Giá HĐ</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-20">VAT</th>
+                  <th className="px-2 py-2 text-right text-xs font-semibold text-gray-500 w-36">Giá trị PL</th>
                   <th className="w-10" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {news.map((r) => (
+                {news.map((r) => {
+                  const slMoi = Number(r.so_luong_thay_doi) || 0;
+                  const plVal = lineGiaTri(slMoi, r.gia_hop_dong, r.thue_suat);
+                  return (
                   <tr key={r.key}>
                     <td className="px-2 py-1.5 text-gray-700 whitespace-nowrap">{r.ma_vat_tu || '—'}</td>
                     <td className="px-3 py-1.5 min-w-[220px]">
@@ -322,19 +328,22 @@ export default function PhuLucForm({
                     </td>
                     <td className="px-2 py-1.5">
                       <input
-                        className="w-full px-2 py-1 border border-gray-200 rounded"
+                        className="w-full px-2 py-1 text-center border border-gray-200 rounded"
                         value={r.don_vi}
                         onChange={(e) => updateNew(r.key, { don_vi: e.target.value })}
                       />
                     </td>
+                    <td className="px-2 py-1.5 text-right text-gray-500">0</td>
+                    <td className="px-2 py-1.5 text-right text-orange-600">0</td>
                     <td className="px-2 py-1.5">
                       <NumInput
                         value={r.so_luong_thay_doi}
                         onChange={(v) => updateNew(r.key, { so_luong_thay_doi: v })}
                         min={0}
-                        className="w-full px-2 py-1 text-right border border-gray-200 rounded"
+                        className="w-full px-2 py-1 text-right border border-blue-300 bg-white rounded focus:outline-none focus:border-blue-500"
                       />
                     </td>
+                    <td className="px-2 py-1.5 text-right font-semibold text-gray-900">{formatNumber(slMoi, 2)}</td>
                     <td className="px-2 py-1.5">
                       <NumInput
                         value={r.gia_hop_dong}
@@ -353,7 +362,7 @@ export default function PhuLucForm({
                       />
                     </td>
                     <td className="px-2 py-1.5 text-right font-medium">
-                      {formatVND(lineGiaTri(r.so_luong_thay_doi, r.gia_hop_dong, r.thue_suat))}
+                      {slMoi === 0 ? '—' : formatVND(plVal)}
                     </td>
                     <td className="px-2 py-1.5">
                       <button
@@ -365,7 +374,8 @@ export default function PhuLucForm({
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

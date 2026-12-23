@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { hopDongApi, phuLucHopDongApi } from '../../lib/api';
+import { hopDongApi, phuLucHopDongApi, vatTuApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
 import { calcGiaBanGoiY, formatDate, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
@@ -8,8 +8,8 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import VnDateInput from '../../components/ui/VnDateInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
-import { ArrowLeft, FileText, Pencil, Trash2, X } from 'lucide-react';
-import type { PhuLucHopDong, PhuLucHopDongChiTiet } from '../../types';
+import { ArrowLeft, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
+import type { PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
 
 function roundGia1K(value: number): number {
   return Math.round(value / 1000) * 1000;
@@ -40,6 +40,8 @@ export default function PhuLucDetail() {
   const [draftLines, setDraftLines] = useState<PhuLucHopDongChiTiet[]>([]);
   const [cheDoVC, setCheDoVC] = useState(0);
   const [phiVC, setPhiVC] = useState(0);
+  const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+  const [deleteLineKey, setDeleteLineKey] = useState<string | null>(null);
   useEffect(() => {
     if (!plId) return;
     (async () => {
@@ -67,6 +69,16 @@ export default function PhuLucDetail() {
       }
     })();
   }, [plId, id]);
+
+  useEffect(() => {
+    vatTuApi.list({ limit: 5000 })
+      .then(({ data }) => setVatTuList((data as VatTu[]) || []))
+      .catch(() => setVatTuList([]));
+  }, []);
+
+  function lineKey(line: PhuLucHopDongChiTiet) {
+    return line.clientKey || (line.id != null ? `id-${line.id}` : '');
+  }
 
   async function handleExport() {
     if (!pl) return;
@@ -120,13 +132,13 @@ export default function PhuLucDetail() {
     if (!pl) return;
     setDraftNgayKy(pl.ngay_ky ? isoToVN(String(pl.ngay_ky).slice(0, 10)) : todayVN());
     setDraftLyDo(pl.ly_do || '');
-    setDraftLines((pl.chi_tiet || []).map((ct) => ({ ...ct })));
+    setDraftLines((pl.chi_tiet || []).map((ct) => ({ ...ct, clientKey: ct.id != null ? `id-${ct.id}` : crypto.randomUUID() })));
     setEditing(true);
   }
 
-  function patchLine(id: number | undefined, patch: Partial<PhuLucHopDongChiTiet>) {
+  function patchLine(key: string, patch: Partial<PhuLucHopDongChiTiet>) {
     setDraftLines((rows) => rows.map((r) => {
-      if (r.id !== id) return r;
+      if (lineKey(r) !== key) return r;
       const next = { ...r, ...patch };
       const giaBan = Number(next.gia_ban_thuc_te) || 0;
       if ('gia_hop_dong' in patch && !('chenh_lech_phan_tram' in patch) && !('gia_ban_thuc_te' in patch)) {
@@ -138,10 +150,54 @@ export default function PhuLucDetail() {
     }));
   }
 
+  function addDraftLine() {
+    const key = crypto.randomUUID();
+    setDraftLines((rows) => [
+      ...rows,
+      {
+        clientKey: key,
+        loai: 'moi',
+        ten_san_pham: '',
+        vat_tu_id: null,
+        ma_vat_tu: '',
+        ten_theo_vat_tu: '',
+        don_vi: '',
+        so_luong_cu: 0,
+        so_luong_thay_doi: 1,
+        so_luong_moi: 1,
+        don_gia_von: 0,
+        gia_ban_thuc_te: 0,
+        thue_suat: 10,
+        chenh_lech_phan_tram: 0,
+        gia_hop_dong: 0,
+      },
+    ]);
+  }
+
+  function pickVatTu(key: string, picked?: VatTu | null) {
+    setDraftLines((rows) => rows.map((r) => {
+      if (lineKey(r) !== key) return r;
+      if (!picked) return { ...r, vat_tu_id: null, ma_vat_tu: '' };
+      const ten = picked.ten_vat_tu || picked.ten_theo_hop_dong_mua || '';
+      return {
+        ...r,
+        vat_tu_id: Number(picked.id) || null,
+        ma_vat_tu: picked.ma_vat_tu || '',
+        ten_theo_vat_tu: ten,
+        ten_san_pham: r.ten_san_pham.trim() ? r.ten_san_pham : ten,
+        don_vi: picked.don_vi_tinh || r.don_vi,
+      };
+    }));
+  }
+
   async function handleSaveEdit() {
     if (!pl) return;
     if (draftLines.some((r) => !String(r.ten_san_pham || '').trim())) {
       addToast('warning', 'Tên sản phẩm không được để trống');
+      return;
+    }
+    if (draftLines.some((r) => !Number(r.so_luong_thay_doi))) {
+      addToast('warning', 'Số lượng thay đổi của mỗi dòng phải khác 0');
       return;
     }
     setSaving(true);
@@ -151,8 +207,12 @@ export default function PhuLucDetail() {
         ly_do: draftLyDo.trim(),
         chi_tiet: draftLines.map((r) => ({
           id: r.id,
+          hop_dong_chi_tiet_id: r.hop_dong_chi_tiet_id,
           ten_san_pham: r.ten_san_pham.trim(),
+          vat_tu_id: r.vat_tu_id,
+          ten_theo_vat_tu: r.ten_theo_vat_tu || r.ten_san_pham.trim(),
           don_vi: r.don_vi || '',
+          so_luong_thay_doi: Number(r.so_luong_thay_doi) || 0,
           don_gia_von: Number(r.don_gia_von) || 0,
           gia_ban_thuc_te: Number(r.gia_ban_thuc_te) || 0,
           thue_suat: Number(r.thue_suat) || 0,
@@ -162,7 +222,7 @@ export default function PhuLucDetail() {
       });
       setPl(res.data);
       setEditing(false);
-      addToast('success', 'Đã cập nhật nội dung phụ lục và dòng hàng trên hợp đồng');
+      addToast('success', 'Đã cập nhật phụ lục và dòng hàng trên hợp đồng');
     } catch (err: unknown) {
       addToast('error', err instanceof Error ? err.message : 'Không thể lưu phụ lục');
     } finally {
@@ -282,18 +342,30 @@ export default function PhuLucDetail() {
       </div>
 
       <div className="card">
-        <div className="card-header">
+        <div className="card-header flex items-center justify-between gap-2">
           <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
+          {editing ? (
+            <button type="button" className="btn-secondary flex items-center gap-1.5 text-sm" onClick={addDraftLine}>
+              <Plus className="w-4 h-4" />
+              Thêm hàng mới
+            </button>
+          ) : null}
         </div>
         <div className="card-body p-0">
           <ChiTietPhuLucBang
             mode={editing ? 'edit' : 'view'}
-            rows={chiTiet.map(dongPhuLucSangChiTietXem)}
+            rows={chiTiet.map((line) => dongPhuLucSangChiTietXem({
+              ...line,
+              clientKey: line.clientKey || (line.id != null ? `id-${line.id}` : undefined),
+            }))}
             cheDoVC={cheDoVC}
             phiVC={phiVC}
             emptyText="Chưa có sản phẩm nào"
             sourceLines={editing ? draftLines : undefined}
             onPatchLine={editing ? patchLine : undefined}
+            onDeleteLine={editing ? (key) => setDeleteLineKey(key) : undefined}
+            onPickVatTu={editing ? pickVatTu : undefined}
+            vatTuList={vatTuList}
           />
         </div>
       </div>
@@ -319,9 +391,22 @@ export default function PhuLucDetail() {
         open={showDelete}
         onOpenChange={setShowDelete}
         title="Xóa phụ lục"
-        description={`Xóa PLHĐ ${pl.so_phu_luc} và hoàn tác khối lượng về trước khi lập phụ lục? Chỉ xóa được phụ lục mới nhất.`}
+        description={`Xóa PLHĐ ${pl.so_phu_luc} và hoàn tác khối lượng của phụ lục này trên hợp đồng? Dữ liệu hợp đồng khác không bị xóa. Nếu dòng đã có phiếu giao hàng, hệ thống sẽ từ chối và không xóa tồn kho đã ghi.`}
         onConfirm={handleDelete}
         confirmText={deleting ? 'Đang xóa...' : 'Xóa và hoàn tác'}
+        variant="danger"
+      />
+      <ConfirmDialog
+        open={Boolean(deleteLineKey)}
+        onOpenChange={(open) => { if (!open) setDeleteLineKey(null); }}
+        title="Xóa dòng phụ lục"
+        description="Xóa dòng này khỏi phụ lục và hoàn tác khối lượng tương ứng trên hợp đồng? Các dòng hợp đồng khác giữ nguyên. Nếu dòng đã giao hàng, hệ thống sẽ từ chối."
+        onConfirm={() => {
+          if (!deleteLineKey) return;
+          setDraftLines((rows) => rows.filter((r) => lineKey(r) !== deleteLineKey));
+          setDeleteLineKey(null);
+        }}
+        confirmText="Xóa dòng"
         variant="danger"
       />
     </div>
