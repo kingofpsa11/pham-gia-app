@@ -67,6 +67,7 @@ async function rematchChiTietToHopDong(chiTiet, hopDongMuaId) {
       return {
         ...ct,
         hop_dong_mua_chi_tiet_id: hdmctId,
+        // Giữ mã đã ghi trên phiếu. Đổi mã phải đi cùng tính lại tồn, không làm khi chỉ mở phiếu.
         vat_tu_id: Number(ct.vat_tu_id) || Number(line.vat_tu_id) || null,
       };
     }
@@ -79,7 +80,7 @@ async function rematchChiTietToHopDong(chiTiet, hopDongMuaId) {
       return {
         ...ct,
         hop_dong_mua_chi_tiet_id: Number(pick.id),
-        vat_tu_id: Number(pick.vat_tu_id) || vtId || null,
+        vat_tu_id: vtId || Number(pick.vat_tu_id) || null,
       };
     }
 
@@ -100,7 +101,7 @@ async function rematchChiTietToHopDong(chiTiet, hopDongMuaId) {
         return {
           ...ct,
           hop_dong_mua_chi_tiet_id: Number(pick.id),
-          vat_tu_id: Number(pick.vat_tu_id) || vtId || null,
+          vat_tu_id: vtId || Number(pick.vat_tu_id) || null,
         };
       }
     }
@@ -314,7 +315,7 @@ router.get('/phieu-nhap-hang/:id', async (req, res) => {
       })),
       pnh.hop_dong_mua_id,
     );
-    // Tự chữa FK đã lệch trên DB (im lặng)
+    // Chỉ gắn lại FK. Không đổi mã vật tư khi mở phiếu: báo cáo đọc sổ tồn, không đọc dòng phiếu.
     for (const ct of chiTiet) {
       const oldId = Number(
         (chiTietRaw || []).find((r) => Number(r.id) === Number(ct.id))?.hop_dong_mua_chi_tiet_id,
@@ -323,9 +324,9 @@ router.get('/phieu-nhap-hang/:id', async (req, res) => {
       if (ct.id && newId > 0 && oldId !== newId) {
         await query(
           `UPDATE phieu_nhap_hang_chi_tiet
-           SET hop_dong_mua_chi_tiet_id = ?, vat_tu_id = COALESCE(?, vat_tu_id)
+           SET hop_dong_mua_chi_tiet_id = ?
            WHERE id = ?`,
-          [newId, ct.vat_tu_id || null, ct.id],
+          [newId, ct.id],
         );
       }
     }

@@ -173,21 +173,28 @@ function tinhTrangGiaoHangTuDong(lines) {
 }
 
 /**
- * Dòng HĐ chỉ có 1 thành phần BOM đang trỏ đúng mã cũ của dòng:
- * khi đổi mã vật tư trên dòng, đổi luôn thành phần đó sang mã mới.
+ * Dòng HĐ chỉ có 1 thành phần BOM:
+ * khi đổi mã vật tư trên dòng, đổi thành phần nếu nó đang là mã cũ.
+ * Khi lưu lại mà dòng đã mang mã mới nhưng thành phần còn mã khác, kéo thành phần về mã dòng.
  * Phiếu giao đọc mã từ dòng HĐ; xuất kho đọc BOM. Không đổi thì phiếu hiện mã mới
- * nhưng kho vẫn trừ mã cũ. BOM nhiều thành phần, hoặc thành phần khác mã cũ, giữ nguyên.
+ * nhưng kho vẫn trừ mã cũ. BOM nhiều thành phần giữ nguyên. Khi đổi mã, thành phần
+ * không phải mã cũ cũng giữ nguyên.
  */
 async function syncBomMotThanhPhanKhiDoiMa(hdctId, oldVatTuId, newVatTuId) {
   const oldId = Number(oldVatTuId) || 0;
   const newId = Number(newVatTuId) || 0;
-  if (!hdctId || !oldId || !newId || oldId === newId) return;
+  if (!hdctId || !newId) return;
   const rows = await query(
     'SELECT id, vat_tu_id FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?',
     [hdctId],
   );
   if (rows.length !== 1) return;
-  if (Number(rows[0].vat_tu_id) !== oldId) return;
+  const bomId = Number(rows[0].vat_tu_id) || 0;
+  if (bomId === newId) return;
+  // Đổi mã trong lần lưu này: chỉ kéo BOM nếu thành phần đang là mã cũ.
+  // Lần lưu sau, dòng đã mang mã mới mà BOM còn mã khác: phiếu đang hiện mã dòng,
+  // kho vẫn trừ mã BOM. Kéo thành phần duy nhất về mã dòng rồi tính lại xuất.
+  if (oldId && oldId !== newId && bomId !== oldId) return;
   await query('UPDATE hop_dong_chi_tiet_thanh_phan SET vat_tu_id = ? WHERE id = ?', [
     newId,
     rows[0].id,

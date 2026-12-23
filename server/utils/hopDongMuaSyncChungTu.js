@@ -88,15 +88,21 @@ function matchDocLine(docLine, oldLines, keepIds, usedOldIds) {
   if (candidates.length === 1) {
     return { ok: true, oldLine: candidates[0], hopDongChiTietId: Number(candidates[0].id) };
   }
-  if (candidates.length === 0) {
+  if (candidates.length > 1) {
     return {
       ok: false,
-      reason: 'Có dòng phiếu/hóa đơn không gắn được với dòng hợp đồng (thiếu liên kết và mã vật tư không khớp duy nhất).',
+      reason: 'Có nhiều dòng hợp đồng cùng mã vật tư và chứng từ không gắn đúng dòng, nên không đoán để cập nhật.',
     };
+  }
+  // Hợp đồng đã đổi mã từ lần lưu trước, phiếu còn mã cũ và mất liên kết dòng.
+  // Chỉ ghép khi hợp đồng còn đúng một dòng, để không đoán nhầm giữa nhiều dòng.
+  const unused = oldLines.filter((l) => keepIds.has(Number(l.id)) && !usedOldIds.has(Number(l.id)));
+  if (unused.length === 1) {
+    return { ok: true, oldLine: unused[0], hopDongChiTietId: Number(unused[0].id) };
   }
   return {
     ok: false,
-    reason: 'Có nhiều dòng hợp đồng cùng mã vật tư và chứng từ không gắn đúng dòng, nên không đoán để cập nhật.',
+    reason: 'Có dòng phiếu/hóa đơn không gắn được với dòng hợp đồng (thiếu liên kết và mã vật tư không khớp duy nhất).',
   };
 }
 
@@ -166,21 +172,56 @@ export async function linkedChungTuCanDongBoMa(hdmId, chiTietPayload) {
     if (!nextVtByLine.has(id)) nextVtByLine.set(id, Number(old.vat_tu_id) || 0);
   }
 
-  for (const pnh of linked.phieu_nhap) {
-    const lines = await loadPhieuLines(pnh.id);
+  const keepIds = intendedKeepIds(chiTietPayload, oldLines);
+
+  async function docLechMa(lines) {
+    const used = new Set();
     for (const line of lines || []) {
-      const fk = Number(line.hop_dong_mua_chi_tiet_id) || 0;
-      const nextVt = fk > 0 ? nextVtByLine.get(fk) : 0;
+      const matched = matchDocLine(line, oldLines, keepIds, used);
+      if (!matched.ok) continue;
+      used.add(matched.hopDongChiTietId);
+      const nextVt = nextVtByLine.get(matched.hopDongChiTietId) || 0;
       if (nextVt > 0 && Number(line.vat_tu_id) !== nextVt) return true;
     }
+    return false;
+  }
+
+  for (const pnh of linked.phieu_nhap) {
+    const lines = await loadPhieuLines(pnh.id);
+    if (await docLechMa(lines)) return true;
+    if (await phieuStockLechDongPhieu(pnh.id, lines)) return true;
   }
   for (const hdn of linked.hoa_don_nhap) {
     const lines = await loadHoaDonLines(hdn.id);
-    for (const line of lines || []) {
-      const fk = Number(line.hop_dong_mua_chi_tiet_id) || 0;
-      const nextVt = fk > 0 ? nextVtByLine.get(fk) : 0;
-      if (nextVt > 0 && Number(line.vat_tu_id) !== nextVt) return true;
+    if (await docLechMa(lines)) return true;
+  }
+  return false;
+}
+
+/** Sổ tồn của phiếu còn mã hoặc số lượng khác dòng phiếu hiện tại. */
+async function phieuStockLechDongPhieu(pnhId, lines) {
+  const ledger = await query(
+    `SELECT vat_tu_id, so_luong, ref_chi_tiet_id
+     FROM ton_kho_phat_sinh
+     WHERE ref_type = 'phieu_nhap_hang' AND ref_id = ? AND loai = 'nhap'
+     ORDER BY id`,
+    [pnhId],
+  );
+  const sumByVt = (rows, vtKey, qtyKey) => {
+    const bag = new Map();
+    for (const row of rows || []) {
+      const vt = Number(row[vtKey]) || 0;
+      const qty = num(row[qtyKey]);
+      if (!(vt > 0) || !(qty > 0)) continue;
+      bag.set(vt, (bag.get(vt) || 0) + qty);
     }
+    return bag;
+  };
+  const expected = sumByVt(lines, 'vat_tu_id', 'so_luong');
+  const actual = sumByVt(ledger, 'vat_tu_id', 'so_luong');
+  if (expected.size !== actual.size) return true;
+  for (const [vt, qty] of expected) {
+    if (!nearlyEqual(qty, actual.get(vt) || 0)) return true;
   }
   return false;
 }
@@ -364,7 +405,8 @@ export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
         if (vtChanged || qtyChanged) changedStock = true;
       }
     }
-    if (changedStock) {
+    const linesAfter = await loadPhieuLines(pnh.id);
+    if (changedStock || (await phieuStockLechDongPhieu(pnh.id, linesAfter))) {
       await rebuildPhieuStock(pnh.id);
     }
     phieuUpdated += 1;
