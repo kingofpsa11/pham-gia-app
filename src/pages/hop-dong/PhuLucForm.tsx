@@ -5,8 +5,9 @@ import { useToastStore } from '../../store/toast';
 import { formatNumber, formatVND, isoToVN, todayVN, vnToISO } from '../../lib/utils';
 import VnDateInput from '../../components/ui/VnDateInput';
 import ChiTietPhuLucBang from '../../components/hop-dong/ChiTietPhuLucBang';
+import KeThuaChiTietHopDongModal from '../../components/hop-dong/KeThuaChiTietHopDongModal';
 import { dongPhuLucSangChiTietXem } from '../../lib/hopDongPhuLucChiTiet';
-import { Plus, Save } from 'lucide-react';
+import { CopyPlus, Plus, Save } from 'lucide-react';
 import type { HopDong, HopDongChiTiet, PhuLucHopDong, PhuLucHopDongChiTiet, VatTu } from '../../types';
 
 type PhuLucEdit = PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] };
@@ -41,47 +42,35 @@ function emptyNewLine(): PhuLucHopDongChiTiet {
   };
 }
 
-function inheritedFromContract(
-  chiTiet: HopDongChiTiet[],
-  appendixLines: PhuLucHopDongChiTiet[],
-): PhuLucHopDongChiTiet[] {
-  const moiIds = new Set(
-    appendixLines
-      .filter((line) => line.loai === 'moi' && Number(line.hop_dong_chi_tiet_id) > 0)
-      .map((line) => Number(line.hop_dong_chi_tiet_id)),
-  );
-  const byHdct = new Map(
-    appendixLines
-      .filter((line) => line.loai !== 'moi' && Number(line.hop_dong_chi_tiet_id) > 0)
-      .map((line) => [Number(line.hop_dong_chi_tiet_id), line]),
-  );
+function inheritedLineFromContract(ct: HopDongChiTiet): PhuLucHopDongChiTiet {
+  const soLuongCu = Number(ct.so_luong) || 0;
+  return {
+    clientKey: `hdct-${ct.id}`,
+    hop_dong_chi_tiet_id: Number(ct.id),
+    loai: 'tang',
+    ten_san_pham: ct.ten_san_pham,
+    vat_tu_id: ct.vat_tu_id ?? null,
+    ma_vat_tu: ct.ma_vat_tu || '',
+    ten_theo_vat_tu: ct.ten_theo_vat_tu || ct.ten_san_pham,
+    don_vi: ct.don_vi || '',
+    so_luong_cu: soLuongCu,
+    so_luong_thay_doi: 0,
+    so_luong_moi: soLuongCu,
+    don_gia_von: Number(ct.don_gia_von) || 0,
+    gia_ban_thuc_te: Number(ct.gia_ban_thuc_te) || 0,
+    thue_suat: Number(ct.thue_suat) || 0,
+    chenh_lech_phan_tram: Number(ct.chenh_lech_phan_tram) || 0,
+    gia_hop_dong: Number(ct.gia_hop_dong) || 0,
+  };
+}
 
-  return (chiTiet || [])
-    .filter((ct) => ct.id && !moiIds.has(Number(ct.id)))
-    .map((ct) => {
-      const existing = byHdct.get(Number(ct.id));
-      const delta = existing ? Number(existing.so_luong_thay_doi) || 0 : 0;
-      const soLuongCu = existing ? Number(existing.so_luong_cu) || 0 : Number(ct.so_luong) || 0;
-      return {
-        id: existing?.id,
-        clientKey: existing?.id != null ? `id-${existing.id}` : `hdct-${ct.id}`,
-        hop_dong_chi_tiet_id: Number(ct.id),
-        loai: existing?.loai || (delta < 0 ? 'giam' : 'tang'),
-        ten_san_pham: existing?.ten_san_pham || ct.ten_san_pham,
-        vat_tu_id: existing?.vat_tu_id ?? ct.vat_tu_id ?? null,
-        ma_vat_tu: existing?.ma_vat_tu || ct.ma_vat_tu || '',
-        ten_theo_vat_tu: existing?.ten_theo_vat_tu || ct.ten_theo_vat_tu || ct.ten_san_pham,
-        don_vi: existing?.don_vi || ct.don_vi || '',
-        so_luong_cu: soLuongCu,
-        so_luong_thay_doi: delta,
-        so_luong_moi: soLuongCu + delta,
-        don_gia_von: Number(existing?.don_gia_von ?? ct.don_gia_von) || 0,
-        gia_ban_thuc_te: Number(existing?.gia_ban_thuc_te ?? ct.gia_ban_thuc_te) || 0,
-        thue_suat: Number(existing?.thue_suat ?? ct.thue_suat) || 0,
-        chenh_lech_phan_tram: Number(existing?.chenh_lech_phan_tram ?? ct.chenh_lech_phan_tram) || 0,
-        gia_hop_dong: Number(existing?.gia_hop_dong ?? ct.gia_hop_dong) || 0,
-      };
-    });
+function savedInheritedLines(appendixLines: PhuLucHopDongChiTiet[]): PhuLucHopDongChiTiet[] {
+  return appendixLines
+    .filter((line) => line.loai !== 'moi')
+    .map((line) => ({
+      ...line,
+      clientKey: line.id != null ? `id-${line.id}` : crypto.randomUUID(),
+    }));
 }
 
 export default function PhuLucForm({
@@ -110,8 +99,9 @@ export default function PhuLucForm({
   const [lyDo, setLyDo] = useState(mode === 'edit' ? phuLuc?.ly_do || '' : '');
   const [saving, setSaving] = useState(false);
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
+  const [showInherit, setShowInherit] = useState(false);
   const [inherited, setInherited] = useState<PhuLucHopDongChiTiet[]>(() =>
-    inheritedFromContract(chiTiet, mode === 'edit' ? appendixLines : []),
+    mode === 'edit' ? savedInheritedLines(appendixLines) : [],
   );
   const [news, setNews] = useState<PhuLucHopDongChiTiet[]>(() =>
     mode === 'edit'
@@ -120,6 +110,25 @@ export default function PhuLucForm({
           .map((line) => ({ ...line, clientKey: line.id != null ? `id-${line.id}` : crypto.randomUUID() }))
       : [],
   );
+
+  const inheritedIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const row of [...inherited, ...news]) {
+      const id = Number(row.hop_dong_chi_tiet_id);
+      if (id > 0) ids.add(id);
+    }
+    return ids;
+  }, [inherited, news]);
+
+  function inheritSelected(selected: HopDongChiTiet[]) {
+    setInherited((rows) => {
+      const existing = new Set(rows.map((row) => Number(row.hop_dong_chi_tiet_id)));
+      const added = selected
+        .filter((ct) => ct.id && !existing.has(Number(ct.id)) && !inheritedIds.has(Number(ct.id)))
+        .map(inheritedLineFromContract);
+      return [...rows, ...added];
+    });
+  }
 
   useEffect(() => {
     vatTuApi.list({ limit: 5000 })
@@ -303,7 +312,9 @@ export default function PhuLucForm({
         <div className="card-header">
           <h2 className="text-lg font-semibold text-gray-900">Chi tiết điều chỉnh</h2>
           <p className="text-xs text-gray-500 mt-0.5">
-            Dòng hàng kế thừa từ hợp đồng. Chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.
+            {mode === 'create'
+              ? 'Chi tiết điều chỉnh bắt đầu trống. Kế thừa sản phẩm từ chi tiết hợp đồng, rồi chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.'
+              : 'Hiện các dòng đã lưu của phụ lục. Chỉ nhập số lượng tăng hoặc giảm. Số dương = tăng, số âm = giảm.'}
           </p>
         </div>
         <div className="card-body p-0">
@@ -312,7 +323,7 @@ export default function PhuLucForm({
             rows={formLines.map((line) => dongPhuLucSangChiTietXem(line))}
             cheDoVC={cheDoVC}
             phiVC={phiVC}
-            emptyText="Hợp đồng chưa có dòng hàng"
+            emptyText="Chưa có dòng điều chỉnh"
             sourceLines={formLines}
             vcLines={chiTiet}
             onPatchLine={patchLine}
@@ -321,7 +332,14 @@ export default function PhuLucForm({
             onPickVatTu={applyVatTuPick}
             vatTuList={vatTuList}
           />
-          <div className="px-4 sm:px-6 py-3 border-t border-gray-100">
+          <div className="px-4 sm:px-6 py-3 border-t border-gray-100 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-secondary flex items-center gap-1.5 text-sm"
+              onClick={() => setShowInherit(true)}
+            >
+              <CopyPlus className="w-4 h-4" /> Kế thừa từ chi tiết hợp đồng
+            </button>
             <button
               type="button"
               className="btn-secondary flex items-center gap-1.5 text-sm"
@@ -332,6 +350,14 @@ export default function PhuLucForm({
           </div>
         </div>
       </div>
+
+      <KeThuaChiTietHopDongModal
+        open={showInherit}
+        onOpenChange={setShowInherit}
+        products={chiTiet}
+        alreadyIds={inheritedIds}
+        onConfirm={inheritSelected}
+      />
 
       <div className="card">
         <div className="card-body space-y-2 text-sm">
