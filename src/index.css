@@ -117,6 +117,14 @@
     @apply px-1.5 py-2;
   }
 
+  .bang-chi-tiet-table .table-header {
+    @apply px-1 py-1.5 text-xs font-semibold text-gray-500 normal-case tracking-normal;
+  }
+
+  .bang-chi-tiet-table .table-cell {
+    @apply px-1 py-1.5;
+  }
+
   .page-header {
     @apply flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between;
   }

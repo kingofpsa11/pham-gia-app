@@ -6,7 +6,17 @@ import { formatVND, formatDate } from '../../lib/utils';
 import Modal from '../../components/ui/Modal';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
+import ListTableFooter from '../../components/ui/ListTableFooter';
 import { CreditCard, Plus, Pencil, Trash2, ChevronDown, ChevronRight, Wallet, Banknote, Smartphone } from 'lucide-react';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_BODY_CLASS,
+  LIST_DOC_NO_CELL,
+  LIST_MONEY_CELL,
+  LIST_PAGE_SHELL_NESTED,
+  LIST_TABLE_CLASS,
+  LIST_WRAP_CELL,
+} from '../../lib/listTable';
 import type { TaiKhoanTien, DongTienMoi } from '../../types';
 
 interface TaiKhoanWithBalance extends TaiKhoanTien {
@@ -62,6 +72,12 @@ export default function TaiKhoanList() {
 
   const [data, setData] = useState<TaiKhoanWithBalance[]>([]);
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && data.length === 0,
+    visibleCount: data.length,
+    totalCount: data.length,
+  });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -184,10 +200,16 @@ export default function TaiKhoanList() {
   }
 
   const tongSoDu = data.reduce((sum, tk) => sum + tk.so_du_hien_tai, 0);
+  const totalPages = Math.max(1, Math.ceil(data.length / pageSize) || 1);
+  const pageRows = data.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className={LIST_PAGE_SHELL_NESTED}>
+      <div className="flex items-center justify-between shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Tài khoản</h1>
           <p className="mt-1 text-sm text-gray-500">Quản lý tài khoản ngân hàng và tiền mặt</p>
@@ -200,8 +222,7 @@ export default function TaiKhoanList() {
         )}
       </div>
 
-      {/* Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 shrink-0">
         <div className="bg-white rounded-xl border border-gray-200 p-5">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-lg bg-primary-50">
@@ -226,10 +247,22 @@ export default function TaiKhoanList() {
         </div>
       </div>
 
-      {/* Account List */}
-      {loading || data.length > 0 ? (
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full list-table-mua">
+      {loading && data.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+          <p className="text-sm text-gray-500">Đang tải...</p>
+        </div>
+      ) : data.length === 0 ? (
+        <EmptyState
+          icon={CreditCard}
+          title="Chưa có tài khoản"
+          description="Bắt đầu thêm tài khoản tiền để quản lý dòng tiền"
+          action={isAdmin() ? { label: 'Thêm tài khoản', onClick: openAddModal } : undefined}
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-auto">
+          <table className={LIST_TABLE_CLASS}>
             <thead>
               <tr>
                 <th className="table-header w-10"></th>
@@ -242,70 +275,61 @@ export default function TaiKhoanList() {
                 <th className="table-header w-20"></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                      <p className="text-sm text-gray-500">Đang tải...</p>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                data.map((tk) => (
+            <tbody className={LIST_BODY_CLASS}>
+                {pageRows.map((tk) => (
                   <>
                     <tr
                       key={tk.id}
+                      data-list-row=""
                       className="hover:bg-gray-50 transition-colors cursor-pointer"
                       onClick={() => toggleExpand(tk.id)}
                     >
-                      <td className="table-cell">
+                      <td className="table-cell align-middle">
                         {expandedId === tk.id
-                          ? <ChevronDown className="w-4 h-4 text-gray-400" />
-                          : <ChevronRight className="w-4 h-4 text-gray-400" />}
+                          ? <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
+                          : <ChevronRight className="w-3.5 h-3.5 text-gray-400" />}
                       </td>
-                      <td className="table-cell">
+                      <td className={LIST_DOC_NO_CELL}>
                         <div className="flex items-center gap-2">
                           {loaiTkIcon(tk.loai_tai_khoan)}
-                          <span className="font-medium text-gray-900">{tk.ten_tai_khoan}</span>
+                          <span className="text-gray-900">{tk.ten_tai_khoan}</span>
                           {tk.trang_thai !== 'hoat_dong' && (
                             <span className="px-1.5 py-0.5 rounded text-xs bg-gray-100 text-gray-400">Không HĐ</span>
                           )}
                         </div>
                       </td>
-                      <td className="table-cell text-sm text-gray-600">{loaiTkLabel(tk.loai_tai_khoan)}</td>
-                      <td className="table-cell text-sm text-gray-600">
+                      <td className={`${LIST_WRAP_CELL} text-gray-600`}>{loaiTkLabel(tk.loai_tai_khoan)}</td>
+                      <td className={`${LIST_WRAP_CELL} text-gray-600`}>
                         {tk.ngan_hang && <span>{tk.ngan_hang}</span>}
                         {tk.ngan_hang && tk.so_tai_khoan && <span className="text-gray-300 mx-1">·</span>}
-                        {tk.so_tai_khoan && <span className="font-mono text-xs">{tk.so_tai_khoan}</span>}
+                        {tk.so_tai_khoan && <span className="font-mono text-[13px]">{tk.so_tai_khoan}</span>}
                         {!tk.ngan_hang && !tk.so_tai_khoan && <span className="text-gray-300">--</span>}
                       </td>
-                      <td className="table-cell text-sm text-gray-600">
+                      <td className={`${LIST_WRAP_CELL} text-gray-600`}>
                         {PHAM_VI_OPTIONS.find((o) => o.value === tk.pham_vi)?.label ?? tk.pham_vi}
                       </td>
-                      <td className="table-cell text-right text-sm text-gray-500">{formatVND(tk.so_du_dau_ky)}</td>
-                      <td className="table-cell text-right">
+                      <td className={`${LIST_MONEY_CELL} text-gray-500`}>{formatVND(tk.so_du_dau_ky)}</td>
+                      <td className={LIST_MONEY_CELL}>
                         <span className={`font-semibold ${tk.so_du_hien_tai >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                           {formatVND(tk.so_du_hien_tai)}
                         </span>
                       </td>
-                      <td className="table-cell">
-                        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+                      <td className="table-cell align-middle">
+                        <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
                           {isAdmin() && (
                             <button
                               onClick={() => openEditModal(tk)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
+                              className="p-0.5 rounded text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
                             >
-                              <Pencil className="w-4 h-4" />
+                              <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {isAdmin() && (
                             <button
                               onClick={() => setDeleteTarget(tk)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                              className="p-0.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
@@ -378,18 +402,19 @@ export default function TaiKhoanList() {
                       </tr>
                     )}
                   </>
-                ))
-              )}
+                ))}
             </tbody>
           </table>
+          </div>
+          <ListTableFooter
+            total={data.length}
+            unit="tài khoản"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={CreditCard}
-          title="Chưa có tài khoản"
-          description="Bắt đầu thêm tài khoản tiền để quản lý dòng tiền"
-          action={isAdmin() ? { label: 'Thêm tài khoản', onClick: openAddModal } : undefined}
-        />
       )}
 
       <Modal

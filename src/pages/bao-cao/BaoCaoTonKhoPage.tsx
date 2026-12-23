@@ -14,6 +14,16 @@ import { useAuthStore } from '../../store/auth';
 import { formatNumber, formatDate, getTodayInputValue } from '../../lib/utils';
 import SearchInput from '../../components/ui/SearchInput';
 import EmptyState from '../../components/ui/EmptyState';
+import ListTableFooter from '../../components/ui/ListTableFooter';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_BODY_CLASS,
+  LIST_DOC_NO_CELL,
+  LIST_MONEY_CELL,
+  LIST_PAGE_SHELL,
+  LIST_TABLE_CLASS,
+  LIST_WRAP_CELL,
+} from '../../lib/listTable';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
 import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
@@ -153,11 +163,19 @@ export default function BaoCaoTonKhoPage() {
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>('ma_vat_tu');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [currentPage, setCurrentPage] = useState(1);
 
   const sortedRows = useMemo(
     () => [...rows].sort((a, b) => compareRows(a, b, sortKey, sortDir)),
     [rows, sortKey, sortDir],
   );
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && sortedRows.length === 0,
+    visibleCount: sortedRows.length,
+    totalCount: sortedRows.length,
+  });
+  const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize) || 1);
+  const pageRows = sortedRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const tongPhatSinh = (Number(summary.tong_xuat) || 0) - (Number(summary.tong_nhap) || 0);
 
   function toggleSort(column: SortKey) {
@@ -248,6 +266,14 @@ export default function BaoCaoTonKhoPage() {
     const t = setTimeout(fetchReport, 200);
     return () => clearTimeout(t);
   }, [fetchReport]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, dateFrom, dateTo, chiConTon, sortKey, sortDir]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   function toggleExpand(vatTuId: number) {
     setExpandedIds((prev) => {
@@ -514,8 +540,8 @@ export default function BaoCaoTonKhoPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className={LIST_PAGE_SHELL}>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Báo cáo tồn kho</h1>
           <p className="mt-1 text-sm text-gray-500">
@@ -545,7 +571,7 @@ export default function BaoCaoTonKhoPage() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end shrink-0">
         <div className="min-w-0 flex-1 [&>div]:max-w-none">
           <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã / tên vật tư..." />
         </div>
@@ -578,9 +604,20 @@ export default function BaoCaoTonKhoPage() {
         </label>
       </div>
 
-      {loading || sortedRows.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-          <table className="w-full min-w-[1040px] list-table-mua">
+      {loading && sortedRows.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <p className="text-sm text-gray-500">Đang tải báo cáo...</p>
+        </div>
+      ) : sortedRows.length === 0 ? (
+        <EmptyState
+          icon={Warehouse}
+          title="Không có dữ liệu tồn kho"
+          description="Thử đổi khoảng ngày hoặc bỏ bộ lọc. Tồn phát sinh từ phiếu nhập / phiếu giao."
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-auto">
+          <table className={LIST_TABLE_CLASS}>
             <thead className="bg-gray-50">
               <tr>
                 <th className="table-header w-10" />
@@ -595,16 +632,9 @@ export default function BaoCaoTonKhoPage() {
                 <SortHeader column="ton_cuoi" label="Tồn cuối" align="right" />
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={10} className="py-12 text-center text-sm text-gray-500">
-                    Đang tải báo cáo...
-                  </td>
-                </tr>
-              ) : (
+            <tbody className={LIST_BODY_CLASS}>
                 <>
-                  {sortedRows.map((r, idx) => {
+                  {pageRows.map((r, idx) => {
                     const isExpanded = expandedIds.has(r.vat_tu_id);
                     const nguon = r.nguon_nhap || [];
                     const nguonXuat = r.nguon_xuat || [];
@@ -612,30 +642,33 @@ export default function BaoCaoTonKhoPage() {
                     return [
                       <tr
                         key={r.vat_tu_id}
+                        data-list-row=""
                         className={`hover:bg-gray-50 ${canExpand ? 'cursor-pointer' : ''}`}
                         onClick={() => canExpand && toggleExpand(r.vat_tu_id)}
                       >
-                        <td className="table-cell">
+                        <td className="table-cell align-middle">
                           {canExpand ? (
                             <span className="text-gray-400 inline-flex">
                               {isExpanded ? (
-                                <ChevronDown className="w-4 h-4" />
+                                <ChevronDown className="w-3.5 h-3.5" />
                               ) : (
-                                <ChevronRight className="w-4 h-4" />
+                                <ChevronRight className="w-3.5 h-3.5" />
                               )}
                             </span>
                           ) : null}
                         </td>
-                        <td className="table-cell text-gray-400">{idx + 1}</td>
-                        <td className="table-cell font-medium text-gray-900 whitespace-nowrap">
+                        <td className="table-cell align-top text-gray-400">
+                          {(currentPage - 1) * pageSize + idx + 1}
+                        </td>
+                        <td className={LIST_DOC_NO_CELL}>
                           {r.ma_vat_tu}
                         </td>
-                        <td className="table-cell text-gray-800 whitespace-normal break-words">
+                        <td className={`${LIST_WRAP_CELL} text-gray-800`}>
                           {r.ten_vat_tu}
                         </td>
-                        <td className="table-cell text-gray-500">{r.don_vi_tinh || '—'}</td>
-                        <td className="table-cell text-right">{formatNumber(r.ton_dau)}</td>
-                        <td className="table-cell text-right text-emerald-700 font-medium">
+                        <td className="table-cell align-top text-gray-500">{r.don_vi_tinh || '—'}</td>
+                        <td className={LIST_MONEY_CELL}>{formatNumber(r.ton_dau)}</td>
+                        <td className={`${LIST_MONEY_CELL} text-emerald-700 font-medium`}>
                           {r.nhap_ky ? formatNumber(r.nhap_ky) : '—'}
                           {nguon.length > 0 ? (
                             <span className="block text-[10px] font-normal text-emerald-600/80">
@@ -643,7 +676,7 @@ export default function BaoCaoTonKhoPage() {
                             </span>
                           ) : null}
                         </td>
-                        <td className="table-cell text-right text-amber-700 font-medium">
+                        <td className={`${LIST_MONEY_CELL} text-amber-700 font-medium`}>
                           {r.xuat_ky ? formatNumber(r.xuat_ky) : '—'}
                           {nguonXuat.length > 0 ? (
                             <span className="block text-[10px] font-normal text-amber-600/80">
@@ -652,7 +685,7 @@ export default function BaoCaoTonKhoPage() {
                           ) : null}
                         </td>
                         <td
-                          className={`table-cell text-right font-semibold ${
+                          className={`${LIST_MONEY_CELL} font-semibold ${
                             phatSinhTrongKy(r) > 0
                               ? 'text-amber-800'
                               : phatSinhTrongKy(r) < 0
@@ -663,7 +696,7 @@ export default function BaoCaoTonKhoPage() {
                           {formatNumber(phatSinhTrongKy(r))}
                         </td>
                         <td
-                          className={`table-cell text-right font-semibold ${
+                          className={`${LIST_MONEY_CELL} font-semibold ${
                             r.ton_cuoi > 0 ? 'text-gray-900' : 'text-gray-400'
                           }`}
                         >
@@ -850,37 +883,39 @@ export default function BaoCaoTonKhoPage() {
                     ];
                   })}
                   <tr className="bg-slate-50 font-semibold">
-                    <td className="table-cell" colSpan={5}>
+                    <td className="table-cell align-top" colSpan={5}>
                       Tổng ({formatNumber(summary.so_mat_hang)} mặt hàng)
                     </td>
-                    <td className="table-cell text-right">{formatNumber(summary.tong_ton_dau)}</td>
-                    <td className="table-cell text-right text-emerald-800">
+                    <td className={LIST_MONEY_CELL}>{formatNumber(summary.tong_ton_dau)}</td>
+                    <td className={`${LIST_MONEY_CELL} text-emerald-800`}>
                       {formatNumber(summary.tong_nhap)}
                     </td>
-                    <td className="table-cell text-right text-amber-800">
+                    <td className={`${LIST_MONEY_CELL} text-amber-800`}>
                       {formatNumber(summary.tong_xuat)}
                     </td>
-                    <td className="table-cell text-right text-blue-700">
+                    <td className={`${LIST_MONEY_CELL} text-blue-700`}>
                       {formatNumber(tongPhatSinh)}
                     </td>
-                    <td className="table-cell text-right text-blue-700">
+                    <td className={`${LIST_MONEY_CELL} text-blue-700`}>
                       {formatNumber(summary.tong_ton_cuoi)}
                     </td>
                   </tr>
                 </>
-              )}
             </tbody>
           </table>
+          </div>
+          <ListTableFooter
+            total={sortedRows.length}
+            unit="mặt hàng"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={Warehouse}
-          title="Không có dữ liệu tồn kho"
-          description="Thử đổi khoảng ngày hoặc bỏ bộ lọc. Tồn phát sinh từ phiếu nhập / phiếu giao."
-        />
       )}
 
-      <p className="text-xs text-gray-400 flex items-start gap-2">
+      <p className="text-xs text-gray-400 flex items-start gap-2 shrink-0">
         <Package className="w-3.5 h-3.5 mt-0.5 shrink-0" />
         <span>
           Nhập từ phiếu nhập hàng · Xuất từ phiếu giao hàng (BOM hoặc khớp tên sản phẩm HĐ bán).

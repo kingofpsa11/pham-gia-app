@@ -4,9 +4,17 @@ import { useAuthStore } from '../../store/auth';
 import { DANH_MUC_TABS } from '../../lib/danhMucNav';
 import { cn } from '../../lib/utils';
 
+const LIST_PATHS = new Set([
+  '/danh-muc',
+  '/danh-muc/khach-hang',
+  '/danh-muc/nha-cung-cap',
+  '/danh-muc/tai-khoan',
+]);
+
 export default function DanhMucLayout() {
   const location = useLocation();
   const isAdmin = useAuthStore((s) => s.isAdmin());
+  const isList = LIST_PATHS.has(location.pathname);
 
   const visibleTabs = DANH_MUC_TABS.filter((tab) => !tab.adminOnly || isAdmin);
 
@@ -15,8 +23,14 @@ export default function DanhMucLayout() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-3">
+    <div
+      className={
+        isList
+          ? 'flex flex-col gap-3 min-h-0 h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden'
+          : 'space-y-6'
+      }
+    >
+      <div className="flex items-center gap-3 shrink-0">
         <div className="w-10 h-10 rounded-lg bg-gray-100 flex items-center justify-center">
           <BookMarked className="w-5 h-5 text-gray-600" />
         </div>
@@ -26,8 +40,14 @@ export default function DanhMucLayout() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-        <div className="border-b border-gray-200">
+      <div
+        className={
+          isList
+            ? 'bg-white rounded-xl border border-gray-200 overflow-hidden flex-1 min-h-0 flex flex-col'
+            : 'bg-white rounded-xl border border-gray-200 overflow-hidden'
+        }
+      >
+        <div className="border-b border-gray-200 shrink-0">
           <nav className="flex gap-0 overflow-x-auto px-2" aria-label="Danh mục">
             {visibleTabs.map((tab) => {
               const Icon = tab.icon;
@@ -53,7 +73,7 @@ export default function DanhMucLayout() {
           </nav>
         </div>
 
-        <div className="p-4 lg:p-6">
+        <div className={isList ? 'p-3 lg:p-4 flex-1 min-h-0 overflow-hidden' : 'p-4 lg:p-6'}>
           <Outlet />
         </div>
       </div>

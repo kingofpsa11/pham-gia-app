@@ -5,15 +5,22 @@ import { useAuthStore } from '../../store/auth';
 import { useNavigate } from 'react-router-dom';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
-import Pagination from '../../components/ui/Pagination';
+import ListTableFooter from '../../components/ui/ListTableFooter';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
 import { Plus, Pencil, Trash2, Users } from 'lucide-react';
 import KhachHangEmailFields from '../../components/khach-hang/KhachHangEmailFields';
 import { cleanedEmails, emailsForForm } from '../../lib/khachHangEmails';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_ACTION_BTN,
+  LIST_BODY_CLASS,
+  LIST_DOC_NO_CELL,
+  LIST_PAGE_SHELL_NESTED,
+  LIST_TABLE_CLASS,
+  LIST_WRAP_CELL,
+} from '../../lib/listTable';
 import type { KhachHang } from '../../types';
-
-const PAGE_SIZE = 10;
 
 interface FormValues {
   ten_cong_ty: string;
@@ -47,6 +54,11 @@ export default function KhachHangList() {
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && data.length === 0,
+    visibleCount: data.length,
+    totalCount,
+  });
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -55,7 +67,7 @@ export default function KhachHangList() {
 
   const [deleteTarget, setDeleteTarget] = useState<KhachHang | null>(null);
 
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1);
 
   const fetchKhachHang = useCallback(async () => {
     setLoading(true);
@@ -63,7 +75,7 @@ export default function KhachHangList() {
       const result = await khachHangApi.list({
         search: search.trim() || undefined,
         page: currentPage,
-        limit: PAGE_SIZE,
+        limit: pageSize,
       });
       setData((result.data as KhachHang[]) || []);
       setTotalCount(result.total || 0);
@@ -73,7 +85,7 @@ export default function KhachHangList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, search, addToast]);
+  }, [currentPage, pageSize, search, addToast]);
 
   useEffect(() => {
     fetchKhachHang();
@@ -82,6 +94,10 @@ export default function KhachHangList() {
   useEffect(() => {
     setCurrentPage(1);
   }, [search]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   function openAddModal() {
     setEditingId(null);
@@ -183,9 +199,8 @@ export default function KhachHangList() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
+    <div className={LIST_PAGE_SHELL_NESTED}>
+      <div className="flex items-center justify-between shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Khách hàng</h1>
           <p className="mt-1 text-sm text-gray-500">Quản lý danh sách khách hàng</p>
@@ -196,8 +211,7 @@ export default function KhachHangList() {
         </button>
       </div>
 
-      {/* Search */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-4 shrink-0">
         <SearchInput
           value={search}
           onChange={setSearch}
@@ -205,11 +219,22 @@ export default function KhachHangList() {
         />
       </div>
 
-      {/* Data Table or Empty State */}
-      {loading || data.length > 0 ? (
-        <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full list-table-mua">
+      {loading && data.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+          <p className="text-sm text-gray-500">Đang tải...</p>
+        </div>
+      ) : data.length === 0 ? (
+        <EmptyState
+          icon={Users}
+          title="Chưa có khách hàng"
+          description="Bắt đầu thêm khách hàng để quản lý thông tin"
+          action={{ label: 'Thêm khách hàng', onClick: openAddModal }}
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+            <table className={LIST_TABLE_CLASS}>
               <thead>
                 <tr>
                   <th className="table-header">Tên công ty</th>
@@ -219,71 +244,54 @@ export default function KhachHangList() {
                   <th className="table-header w-20"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
-                {loading ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center">
-                      <div className="flex flex-col items-center gap-3">
-                        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                        <p className="text-sm text-gray-500">Đang tải...</p>
+              <tbody className={LIST_BODY_CLASS}>
+                {data.map((kh) => (
+                  <tr
+                    key={kh.id}
+                    data-list-row=""
+                    className="hover:bg-gray-50 transition-colors cursor-pointer"
+                    onClick={() => navigate(`/danh-muc/khach-hang/${kh.id}`)}
+                  >
+                    <td className={LIST_DOC_NO_CELL}>
+                      <span className="text-gray-900">{kh.ten_cong_ty}</span>
+                    </td>
+                    <td className={LIST_WRAP_CELL}>{kh.dien_thoai || '--'}</td>
+                    <td className={LIST_WRAP_CELL}>{kh.email || '--'}</td>
+                    <td className={LIST_WRAP_CELL}>{kh.ma_so_thue || '--'}</td>
+                    <td className="table-cell align-middle">
+                      <div className="flex items-center justify-end gap-0.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          onClick={() => openEditModal(kh)}
+                          className={`${LIST_ACTION_BTN} hover:text-primary-600`}
+                          title="Sửa"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {isAdmin() && (
+                          <button
+                            onClick={() => setDeleteTarget(kh)}
+                            className={`${LIST_ACTION_BTN} hover:text-red-600`}
+                            title="Xóa"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ) : (
-                  data.map((kh) => (
-                    <tr
-                      key={kh.id}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
-                      onClick={() => navigate(`/danh-muc/khach-hang/${kh.id}`)}
-                    >
-                      <td className="table-cell">
-                        <span className="font-medium text-gray-900">{kh.ten_cong_ty}</span>
-                      </td>
-                      <td className="table-cell">{kh.dien_thoai || '--'}</td>
-                      <td className="table-cell">{kh.email || '--'}</td>
-                      <td className="table-cell">{kh.ma_so_thue || '--'}</td>
-                      <td className="table-cell">
-                        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => openEditModal(kh)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
-                            title="Sửa"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          {isAdmin() && (
-                            <button
-                              onClick={() => setDeleteTarget(kh)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                              title="Xóa"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
-
-          {totalPages > 1 && (
-            <Pagination
-              currentPage={currentPage}
-              totalPages={totalPages}
-              onPageChange={setCurrentPage}
-            />
-          )}
+          <ListTableFooter
+            total={totalCount}
+            unit="khách hàng"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={Users}
-          title="Chưa có khách hàng"
-          description="Bắt đầu thêm khách hàng để quản lý thông tin"
-          action={{ label: 'Thêm khách hàng', onClick: openAddModal }}
-        />
       )}
 
       {/* Add/Edit Modal */}
