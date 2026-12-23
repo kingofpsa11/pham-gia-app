@@ -890,6 +890,13 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
     return vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || '';
   }
 
+  // BOM chỉ 1 thành phần nhưng khác mã vật tư của dòng → xuất kho sẽ trừ nhầm mã
+  function bomLechMaDong(row: ChiTietRow) {
+    const dong = Number(row.vat_tu_id) || 0;
+    const tp = row.thanh_phan || [];
+    return dong > 0 && tp.length === 1 && Number(tp[0].vat_tu_id) > 0 && Number(tp[0].vat_tu_id) !== dong;
+  }
+
   function maVatTuOfRow(row: { vat_tu_id?: number | null; ma_vat_tu?: string | null }) {
     if (row.ma_vat_tu) return row.ma_vat_tu;
     if (!row.vat_tu_id) return '';
@@ -905,8 +912,18 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         }
         const tenVt = hopDongVatTuPickText(picked);
         const tenHdTrong = !(row.ten_san_pham || '').trim();
+        const oldVtId = Number(row.vat_tu_id) || 0;
+        const newVtId = Number(picked.id) || 0;
+        // BOM chỉ 1 thành phần đang trỏ đúng mã cũ của dòng → đổi theo mã mới,
+        // tránh xuất kho trừ nhầm vật tư cũ.
+        const thanhPhan = row.thanh_phan || [];
+        const syncThanhPhan =
+          oldVtId && newVtId && thanhPhan.length === 1 && Number(thanhPhan[0].vat_tu_id) === oldVtId
+            ? thanhPhan.map((tp) => ({ ...tp, vat_tu_id: newVtId }))
+            : row.thanh_phan;
         return {
           ...row,
+          thanh_phan: syncThanhPhan,
           vat_tu_id: Number(picked.id) || null,
           ma_vat_tu: picked.ma_vat_tu || null,
           ten_theo_vat_tu: tenVt,
@@ -1750,12 +1767,18 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
                       <div className="flex items-center justify-center gap-px">
                         <button
                           type="button"
-                          title="Thành phần vật tư (BOM)"
+                          title={
+                            bomLechMaDong(row)
+                              ? 'Cảnh báo: BOM đang trỏ vật tư khác mã của dòng — kiểm tra lại'
+                              : 'Thành phần vật tư (BOM)'
+                          }
                           onClick={() => openBomModal(row.tempId)}
                           className={`p-0.5 rounded transition-colors ${
-                            (row.thanh_phan || []).some((tp) => Number(tp.vat_tu_id) > 0)
-                              ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
-                              : 'text-gray-300 hover:text-amber-600 hover:bg-amber-50'
+                            bomLechMaDong(row)
+                              ? 'text-red-600 bg-red-50 hover:bg-red-100'
+                              : (row.thanh_phan || []).some((tp) => Number(tp.vat_tu_id) > 0)
+                                ? 'text-amber-600 bg-amber-50 hover:bg-amber-100'
+                                : 'text-gray-300 hover:text-amber-600 hover:bg-amber-50'
                           }`}
                         >
                           <Layers className="w-3 h-3" />
