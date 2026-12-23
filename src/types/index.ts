@@ -123,6 +123,8 @@ export interface PhuLucHopDong {
 
 export interface PhuLucHopDongChiTiet {
   id?: number;
+  /** Khóa tạm trên form khi dòng chưa lưu */
+  clientKey?: string;
   phu_luc_id?: number;
   hop_dong_chi_tiet_id?: number | null;
   loai: 'tang' | 'giam' | 'moi';

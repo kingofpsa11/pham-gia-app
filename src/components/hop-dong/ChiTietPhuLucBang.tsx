@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Search } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Search, Trash2 } from 'lucide-react';
 import {
   applyVanChuyenToChiTiet,
   formatNumber,
@@ -8,8 +8,9 @@ import {
   giaBanThuanChoLoiNhuan,
 } from '../../lib/utils';
 import type { ChiTietHopDongXem } from '../../lib/hopDongPhuLucChiTiet';
-import type { PhuLucHopDongChiTiet } from '../../types';
+import type { PhuLucHopDongChiTiet, VatTu } from '../../types';
 import NumInput from '../ui/NumInput';
+import HopDongVatTuFilterField from '../hop-dong/HopDongVatTuFilterField';
 
 const inputCls =
   'w-full px-1 py-0.5 text-[13px] border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
@@ -26,8 +27,8 @@ const LOAI_CLASS: Record<string, string> = {
   tang: 'text-green-700',
 };
 
-/** Cùng độ rộng cột như `HopDongForm` (chế độ sửa), không cột Xóa. */
-function colGroup() {
+/** Cùng độ rộng cột như `HopDongForm` (chế độ sửa). */
+function colGroup(withDelete: boolean) {
   return (
     <colgroup>
       <col className="w-[3.25rem]" />
@@ -44,11 +45,12 @@ function colGroup() {
       <col className="w-[5.2rem]" />
       <col className="w-[5.85rem]" />
       <col className="w-[3.1rem]" />
+      {withDelete ? <col className="w-[2.4rem]" /> : null}
     </colgroup>
   );
 }
 
-function tableHead() {
+function tableHead(withDelete: boolean) {
   return (
     <thead>
       <tr className="bg-gray-50 border-b border-gray-200">
@@ -66,6 +68,7 @@ function tableHead() {
         <th className="text-right text-blue-700">Giá HĐ</th>
         <th className="text-right text-gray-600">Thành tiền</th>
         <th className="text-right text-gray-600">VAT</th>
+        {withDelete ? <th className="text-center text-gray-600">Xóa</th> : null}
       </tr>
     </thead>
   );
@@ -157,6 +160,11 @@ function buildRowCalcs(rows: ChiTietHopDongXem[], cheDoVC: number, phiVC: number
 }
 
 /** Bảng chi tiết phụ lục — bố cục form chi tiết HĐ bán (ảnh tham chiếu). */
+function lineKey(line: PhuLucHopDongChiTiet | undefined, fallback = ''): string {
+  if (!line) return fallback;
+  return line.clientKey || (line.id != null ? `id-${line.id}` : fallback);
+}
+
 export default function ChiTietPhuLucBang({
   mode,
   rows,
@@ -164,16 +172,23 @@ export default function ChiTietPhuLucBang({
   phiVC,
   emptyText,
   onPatchLine,
+  onDeleteLine,
+  onPickVatTu,
   sourceLines,
+  vatTuList,
 }: {
   mode: 'view' | 'edit';
   rows: ChiTietHopDongXem[];
   cheDoVC: number;
   phiVC: number;
   emptyText: string;
-  onPatchLine?: (id: number | undefined, patch: Partial<PhuLucHopDongChiTiet>) => void;
+  onPatchLine?: (key: string, patch: Partial<PhuLucHopDongChiTiet>) => void;
+  onDeleteLine?: (key: string) => void;
+  onPickVatTu?: (key: string, picked?: VatTu | null) => void;
   sourceLines?: PhuLucHopDongChiTiet[];
+  vatTuList?: VatTu[];
 }) {
+  const withDelete = Boolean(onDeleteLine);
   if (rows.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
   }
@@ -183,12 +198,14 @@ export default function ChiTietPhuLucBang({
   return (
     <div className="overflow-x-auto px-2 pb-2">
       <table className="chi-tiet-compact w-full min-w-[980px]">
-        {colGroup()}
-        {tableHead()}
+        {colGroup(withDelete)}
+        {tableHead(withDelete)}
         <tbody>
           {calcs.map((row, idx) => {
             const { ct, sl, giaHD, giaVon, giaChua, giaBanCoVc, thanhTien, laiPct } = row;
-            const src = sourceLines?.find((r) => r.id === ct.id);
+            const src = sourceLines?.find((r) => lineKey(r) === (ct.dong_key || (ct.id != null ? `id-${ct.id}` : '')));
+            const key = ct.dong_key || lineKey(src, `row-${idx}`) || `row-${idx}`;
+            const isNew = Boolean(src && !src.id);
             const loai = src?.loai;
             const loaiNote =
               mode === 'edit' && loai
@@ -206,15 +223,30 @@ export default function ChiTietPhuLucBang({
             const tenCsdl = ct.ten_theo_vat_tu || '';
 
             return (
-              <tr key={ct.id ?? idx} className="border-b border-gray-100 hover:bg-blue-50/30 transition-colors">
+              <tr key={key} className="border-b border-gray-100 hover:bg-blue-50/30 transition-colors">
                 <td className="text-center align-middle px-0.5 py-1">
                   <div className="flex justify-center">{sttBadge(idx + 1)}</div>
                 </td>
                 <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px] py-1 overflow-visible">
-                  <span className="inline-block max-w-full">{ct.ma_vat_tu || '—'}</span>
+                  <span className="inline-block max-w-full">{ct.ma_vat_tu || src?.ma_vat_tu || '—'}</span>
                 </td>
                 <td className="chi-tiet-name align-top py-1 overflow-visible">
-                  {cellTenSpCsdl(tenCsdl)}
+                  {mode === 'edit' && isNew && onPickVatTu ? (
+                    <HopDongVatTuFilterField
+                      value={src?.vat_tu_id ? String(src.vat_tu_id) : ''}
+                      onChange={(_id, picked) => onPickVatTu(key, picked)}
+                      options={vatTuList || []}
+                      allowFreeText
+                      textValue={src?.ten_theo_vat_tu || src?.ten_san_pham || ''}
+                      onTextChange={(text) => onPatchLine?.(key, { ten_theo_vat_tu: text, ten_san_pham: src?.ten_san_pham || text })}
+                      getPickText={(vt) => vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || ''}
+                      hideTonKho
+                      placeholder="Tìm tên hoặc mã sản phẩm..."
+                      className="w-full"
+                    />
+                  ) : (
+                    cellTenSpCsdl(tenCsdl)
+                  )}
                 </td>
                 <td className="chi-tiet-name font-medium text-gray-900 align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
@@ -222,7 +254,7 @@ export default function ChiTietPhuLucBang({
                       <textarea
                         value={src.ten_san_pham}
                         rows={textareaRows(src.ten_san_pham || '')}
-                        onChange={(e) => onPatchLine(src.id, { ten_san_pham: e.target.value })}
+                        onChange={(e) => onPatchLine(key, { ten_san_pham: e.target.value })}
                         className={`${inputCls} resize-y min-h-[3.25rem] whitespace-pre-wrap break-words leading-snug border border-gray-200 bg-white hover:border-gray-300`}
                         placeholder="Tên trên HĐ..."
                       />
@@ -242,7 +274,7 @@ export default function ChiTietPhuLucBang({
                     <input
                       type="text"
                       value={src.don_vi || ''}
-                      onChange={(e) => onPatchLine(src.id, { don_vi: e.target.value })}
+                      onChange={(e) => onPatchLine(key, { don_vi: e.target.value })}
                       className={`${inputCls} text-center border border-gray-200 bg-white`}
                       placeholder="ĐV"
                     />
@@ -250,12 +282,22 @@ export default function ChiTietPhuLucBang({
                     ct.don_vi
                   )}
                 </td>
-                <td className="num-col align-top py-1">{formatNumber(sl)}</td>
+                <td className="num-col align-top py-1">
+                  {mode === 'edit' && onPatchLine && src ? (
+                    <NumInput
+                      value={Number(src.so_luong_thay_doi) || 0}
+                      onChange={(v) => onPatchLine(key, { so_luong_thay_doi: v })}
+                      className={`${inputCls} text-right tabular-nums`}
+                    />
+                  ) : (
+                    formatNumber(sl)
+                  )}
+                </td>
                 <td className="num-col align-top py-1">
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={giaVon}
-                      onChange={(v) => onPatchLine(src.id, { don_gia_von: v })}
+                      onChange={(v) => onPatchLine(key, { don_gia_von: v })}
                       format="money"
                       className={`${inputCls} text-right tabular-nums text-blue-700`}
                       min={0}
@@ -271,7 +313,7 @@ export default function ChiTietPhuLucBang({
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={giaChua}
-                      onChange={(v) => onPatchLine(src.id, { gia_ban_thuc_te: v })}
+                      onChange={(v) => onPatchLine(key, { gia_ban_thuc_te: v })}
                       format="money"
                       className={`${inputCls} text-right tabular-nums text-gray-700`}
                       min={0}
@@ -287,7 +329,7 @@ export default function ChiTietPhuLucBang({
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={Number(src.chenh_lech_phan_tram) || 0}
-                      onChange={(v) => onPatchLine(src.id, { chenh_lech_phan_tram: v })}
+                      onChange={(v) => onPatchLine(key, { chenh_lech_phan_tram: v })}
                       className={`${inputCls} text-right tabular-nums text-orange-600 font-medium`}
                       min={-9999}
                       step={0.01}
@@ -301,7 +343,7 @@ export default function ChiTietPhuLucBang({
                   {mode === 'edit' && onPatchLine && src ? (
                     <NumInput
                       value={giaHD}
-                      onChange={(v) => onPatchLine(src.id, { gia_hop_dong: v })}
+                      onChange={(v) => onPatchLine(key, { gia_hop_dong: v })}
                       format="money"
                       className={`${inputCls} text-right tabular-nums text-blue-700 font-semibold`}
                       min={0}
@@ -317,7 +359,7 @@ export default function ChiTietPhuLucBang({
                   {mode === 'edit' && onPatchLine && src ? (
                     <select
                       value={Number(src.thue_suat) || 0}
-                      onChange={(e) => onPatchLine(src.id, { thue_suat: Number(e.target.value) })}
+                      onChange={(e) => onPatchLine(key, { thue_suat: Number(e.target.value) })}
                       className="w-full px-0.5 py-0.5 text-[13px] text-right tabular-nums border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white"
                     >
                       <option value={0}>0%</option>
@@ -328,6 +370,18 @@ export default function ChiTietPhuLucBang({
                     formatPercent(ct.thue_suat)
                   )}
                 </td>
+                {withDelete ? (
+                  <td className="text-center align-middle py-1">
+                    <button
+                      type="button"
+                      className="p-1 rounded text-gray-500 hover:text-red-500 hover:bg-red-50"
+                      title="Xóa dòng phụ lục"
+                      onClick={() => onDeleteLine?.(key)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                ) : null}
               </tr>
             );
           })}

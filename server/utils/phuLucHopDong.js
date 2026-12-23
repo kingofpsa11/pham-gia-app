@@ -120,3 +120,98 @@ export function calcGiaTriPhuLuc(lines) {
     0,
   );
 }
+
+function httpError(message, status = 400) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+export async function laterAppendixUsingLine(conn, hopDongId, phuLucId, hopDongChiTietId) {
+  if (!hopDongChiTietId) return null;
+  return qOne(
+    conn,
+    `SELECT pl.id, pl.so_phu_luc
+     FROM phu_luc_hop_dong_chi_tiet plct
+     JOIN phu_luc_hop_dong pl ON pl.id = plct.phu_luc_id
+     WHERE pl.hop_dong_id = ? AND pl.id > ? AND plct.hop_dong_chi_tiet_id = ?
+     LIMIT 1`,
+    [hopDongId, phuLucId, hopDongChiTietId],
+  );
+}
+
+export async function assertContractQtyAllowed(ten, soLuongMoi, daGiao) {
+  if (soLuongMoi < -1e-9) {
+    throw httpError(`"${ten}": số lượng mới không được âm`);
+  }
+  if (soLuongMoi + 1e-9 < daGiao) {
+    throw httpError(
+      `Không thể giảm "${ten}": số lượng mới (${soLuongMoi}) nhỏ hơn đã giao (${daGiao}) trên phiếu giao hàng`,
+    );
+  }
+}
+
+/** Hoàn tác một dòng phụ lục trên hợp đồng. Không đụng phiếu giao hay tồn kho đã ghi. */
+export async function reverseAppendixLine(conn, { hopDongId, phuLucId, line, daGiaoMap }) {
+  const hdctId = Number(line.hop_dong_chi_tiet_id) || 0;
+  const ten = String(line.ten_san_pham || '').trim() || 'dòng phụ lục';
+  if (!hdctId) return;
+
+  const hdct = await qOne(conn, 'SELECT * FROM hop_dong_chi_tiet WHERE id = ? AND hop_dong_id = ?', [
+    hdctId,
+    hopDongId,
+  ]);
+  if (!hdct) return;
+
+  const daGiao = Number(daGiaoMap[String(hdctId)] || 0);
+  const later = await laterAppendixUsingLine(conn, hopDongId, phuLucId, hdctId);
+
+  if (line.loai === 'moi') {
+    if (daGiao > 0) {
+      throw httpError(
+        `Không thể xóa "${ten}": đã có phiếu giao hàng (đã giao ${daGiao}). Hãy sửa hoặc xóa phiếu giao trước. Tồn kho đã ghi không bị xóa tự động.`,
+      );
+    }
+    if (later) {
+      throw httpError(
+        `Không thể xóa "${ten}": phụ lục ${later.so_phu_luc} đã điều chỉnh dòng này. Hãy xóa hoặc sửa phụ lục sau trước.`,
+      );
+    }
+    await q(conn, 'DELETE FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?', [hdctId]);
+    await q(conn, 'DELETE FROM hop_dong_chi_tiet WHERE id = ? AND hop_dong_id = ?', [hdctId, hopDongId]);
+    return;
+  }
+
+  const restored = (Number(hdct.so_luong) || 0) - (Number(line.so_luong_thay_doi) || 0);
+  await assertContractQtyAllowed(ten, restored, daGiao);
+  await q(conn, 'UPDATE hop_dong_chi_tiet SET so_luong = ? WHERE id = ? AND hop_dong_id = ?', [
+    restored,
+    hdctId,
+    hopDongId,
+  ]);
+}
+
+export async function applyAppendixLineDelta(conn, { hopDongId, line, oldDelta, newDelta, daGiaoMap }) {
+  const hdctId = Number(line.hop_dong_chi_tiet_id) || 0;
+  const ten = String(line.ten_san_pham || '').trim() || 'dòng phụ lục';
+  if (!hdctId) throw httpError(`"${ten}": thiếu dòng hợp đồng`);
+  const hdct = await qOne(conn, 'SELECT * FROM hop_dong_chi_tiet WHERE id = ? AND hop_dong_id = ?', [
+    hdctId,
+    hopDongId,
+  ]);
+  if (!hdct) throw httpError(`"${ten}": không tìm thấy dòng hợp đồng`);
+  const daGiao = Number(daGiaoMap[String(hdctId)] || 0);
+  const nextQty = (Number(hdct.so_luong) || 0) - (Number(oldDelta) || 0) + (Number(newDelta) || 0);
+  await assertContractQtyAllowed(ten, nextQty, daGiao);
+  if (line.loai === 'moi' && nextQty <= 1e-9 && daGiao > 0) {
+    throw httpError(
+      `Không thể xóa "${ten}": đã có phiếu giao hàng. Hãy sửa hoặc xóa phiếu giao trước. Tồn kho đã ghi không bị xóa tự động.`,
+    );
+  }
+  await q(conn, 'UPDATE hop_dong_chi_tiet SET so_luong = ? WHERE id = ? AND hop_dong_id = ?', [
+    nextQty,
+    hdctId,
+    hopDongId,
+  ]);
+  return nextQty;
+}
