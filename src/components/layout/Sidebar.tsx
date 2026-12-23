@@ -1,43 +1,8 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import {
-  LayoutDashboard,
-  FileText,
-  BookOpen,
-  Truck,
-  Banknote,
-  Receipt,
-  BookMarked,
-  FileInput,
-  PackagePlus,
-  Package,
-  Warehouse,
-  Table2,
-  LineChart,
-  Settings,
-  ChevronLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useAuthStore } from '../../store/auth';
-import { isDanhMucPath } from '../../lib/danhMucNav';
-
-const menuItems = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/danh-muc/khach-hang', label: 'Danh mục', icon: BookMarked, match: isDanhMucPath },
-  { to: '/bao-gia', label: 'Báo giá', icon: FileText },
-  { to: '/hop-dong', label: 'Hợp đồng bán', icon: BookOpen },
-  { to: '/phieu-giao-hang', label: 'Phiếu giao hàng', icon: Truck },
-  { to: '/dong-tien', label: 'Dòng tiền', icon: Banknote },
-  { to: '/cong-no', label: 'Công nợ', icon: Receipt },
-  { to: '/hop-dong-mua', label: 'Hợp đồng mua', icon: BookMarked },
-  { to: '/hoa-don-nhap', label: 'Hóa đơn nhập', icon: FileInput },
-  { to: '/phieu-nhap-hang', label: 'Phiếu nhập hàng', icon: PackagePlus },
-  { to: '/vat-tu', label: 'Vật tư', icon: Package },
-  { to: '/bao-cao-ton-kho', label: 'Báo cáo tồn kho', icon: Warehouse },
-  { to: '/bang-chi-tiet', label: 'Bảng chi tiết', icon: Table2 },
-  { to: '/phan-tich-dong-tien', label: 'Phân tích dòng tiền', icon: LineChart },
-  { to: '/cai-dat', label: 'Cài đặt', icon: Settings, adminOnly: true },
-];
+import { visibleNavGroups, type NavItem } from '../../lib/navMenu';
 
 function vietTat(label: string): string {
   return label
@@ -53,13 +18,48 @@ interface SidebarProps {
   onToggle: () => void;
 }
 
+function SidebarLink({
+  item,
+  collapsed,
+  pathname,
+}: {
+  item: NavItem;
+  collapsed: boolean;
+  pathname: string;
+}) {
+  return (
+    <NavLink
+      to={item.to}
+      title={collapsed ? item.label : undefined}
+      className={({ isActive }) => {
+        const active = isActive || Boolean(item.match?.(pathname));
+        return cn(
+          'flex rounded-lg text-sm font-medium transition-colors duration-150',
+          collapsed
+            ? 'flex-col items-center justify-center gap-1 px-0.5 py-2'
+            : 'items-center gap-3 px-2.5 py-2.5',
+          active
+            ? 'bg-sidebar-active text-sidebar-text-active'
+            : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white',
+        );
+      }}
+    >
+      <item.icon size={18} className="flex-shrink-0" />
+      {collapsed ? (
+        <span className="text-[10px] font-bold leading-none tracking-tight text-center">
+          {vietTat(item.label)}
+        </span>
+      ) : (
+        <span className="whitespace-nowrap">{item.label}</span>
+      )}
+    </NavLink>
+  );
+}
+
 export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const location = useLocation();
   const isAdmin = useAuthStore((s) => s.isAdmin());
-
-  const filteredItems = menuItems.filter(
-    (item) => !item.adminOnly || isAdmin
-  );
+  const groups = visibleNavGroups(isAdmin);
 
   return (
     <aside
@@ -87,38 +87,35 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 overflow-y-auto scrollbar-thin py-4 px-2">
-        <ul className="space-y-1">
-          {filteredItems.map((item) => (
-            <li key={item.to}>
-              <NavLink
-                to={item.to}
-                title={collapsed ? item.label : undefined}
-                className={({ isActive }) => {
-                  const active = isActive || ('match' in item && item.match?.(location.pathname));
-                  return cn(
-                    'flex rounded-lg text-sm font-medium transition-colors duration-150',
-                    collapsed
-                      ? 'flex-col items-center justify-center gap-1 px-0.5 py-2'
-                      : 'items-center gap-3 px-2.5 py-2.5',
-                    active
-                      ? 'bg-sidebar-active text-sidebar-text-active'
-                      : 'text-sidebar-text hover:bg-sidebar-hover hover:text-white',
-                  );
-                }}
-              >
-                <item.icon size={18} className="flex-shrink-0" />
-                {collapsed ? (
-                  <span className="text-[10px] font-bold leading-none tracking-tight text-center">
-                    {vietTat(item.label)}
-                  </span>
-                ) : (
-                  <span className="whitespace-nowrap">{item.label}</span>
-                )}
-              </NavLink>
-            </li>
+      <nav className="flex-1 overflow-y-auto scrollbar-thin py-3 px-2">
+        <div className="flex flex-col gap-3">
+          {groups.map((group, index) => (
+            <div
+              key={group.title ?? group.items[0]?.to ?? index}
+              className={cn(index > 0 && 'border-t border-slate-700 pt-3')}
+            >
+              {group.title && !collapsed && (
+                <p className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  {group.title}
+                </p>
+              )}
+              {group.title && collapsed && (
+                <p className="sr-only">{group.title}</p>
+              )}
+              <ul className="space-y-1">
+                {group.items.map((item) => (
+                  <li key={item.to}>
+                    <SidebarLink
+                      item={item}
+                      collapsed={collapsed}
+                      pathname={location.pathname}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           ))}
-        </ul>
+        </div>
       </nav>
 
       {/* Footer + toggle */}
