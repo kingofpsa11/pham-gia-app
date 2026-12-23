@@ -86,7 +86,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
   const [linkedPromptOpen, setLinkedPromptOpen] = useState(false);
   const [linkedPromptText, setLinkedPromptText] = useState('');
-  const [linkedPromptForceSync, setLinkedPromptForceSync] = useState(false);
   const pendingPayloadRef = useRef<any>(null);
   /** Chỉ dùng khi tạo mới: lưu HĐ mua xong lập luôn phiếu nhập (tăng tồn). */
   const [taoPhieuNhap, setTaoPhieuNhap] = useState(false);
@@ -367,22 +366,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
               `hóa đơn nhập ${hoaDon.map((h) => h.so_hoa_don || `#${h.id}`).join(', ')}`,
             );
           }
-          const savedById = new Map(
-            ((detailRes.data?.chi_tiet || []) as any[]).map((ct) => [
-              Number(ct.id),
-              Number(ct.vat_tu_id) || 0,
-            ]),
-          );
-          const doiMa = validRows.some((r) => {
-            const id = Number(r.id) || 0;
-            return id > 0 && savedById.has(id) && savedById.get(id) !== (Number(r.vat_tu_id) || 0);
-          });
           pendingPayloadRef.current = payload;
-          setLinkedPromptForceSync(doiMa);
           setLinkedPromptText(
-            doiMa
-              ? `Hợp đồng này đang liên kết ${parts.join(' và ')}. Đổi mã sản phẩm sẽ cập nhật các chứng từ đó và tính lại tồn kho cho khớp hợp đồng. Số phiếu, số hóa đơn và ngày được giữ nguyên.`
-              : `Hợp đồng này đang liên kết ${parts.join(' và ')}. Bạn có muốn cập nhật mã sản phẩm trên các chứng từ đó cho khớp với hợp đồng vừa sửa không? Tên, đơn vị, số lượng và đơn giá cũng được cập nhật nếu chứng từ đang lấy từ hợp đồng. Số phiếu, số hóa đơn và ngày được giữ nguyên.`,
+            `Hợp đồng này đang liên kết ${parts.join(' và ')}. Lưu sẽ cập nhật các chứng từ đó và tính lại tồn kho cho khớp hợp đồng. Số phiếu, số hóa đơn và ngày được giữ nguyên.`,
           );
           setLinkedPromptOpen(true);
           setSaving(false);
@@ -439,8 +425,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         }
         onSaved(hdmId);
       } else {
-        await hopDongMuaApi.update(hopDongMuaId!, payload);
-        addToast('success', 'Cập nhật hợp đồng mua thành công');
+        const result = await hopDongMuaApi.update(hopDongMuaId!, payload);
+        addToast('success', thongBaoSauKhiLuu(result));
         onSaved(hopDongMuaId!);
       }
     } catch (err) {
@@ -457,7 +443,30 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
     }
   }
 
-  async function saveEditedContract(updateLinked: boolean) {
+  function thongBaoSauKhiLuu(result: {
+    cap_nhat_chung_tu?: {
+      phieu_nhap?: number;
+      hoa_don_nhap?: number;
+      so_phieu?: string[];
+      so_hoa_don?: string[];
+    } | null;
+  }) {
+    const soPhieu = (result.cap_nhat_chung_tu?.so_phieu || []).filter(Boolean);
+    const soHoaDon = (result.cap_nhat_chung_tu?.so_hoa_don || []).filter(Boolean);
+    const parts: string[] = [];
+    if (soPhieu.length) parts.push(`phiếu nhập ${soPhieu.join(', ')}`);
+    else if ((result.cap_nhat_chung_tu?.phieu_nhap || 0) > 0) {
+      parts.push(`${result.cap_nhat_chung_tu?.phieu_nhap} phiếu nhập`);
+    }
+    if (soHoaDon.length) parts.push(`hóa đơn nhập ${soHoaDon.join(', ')}`);
+    else if ((result.cap_nhat_chung_tu?.hoa_don_nhap || 0) > 0) {
+      parts.push(`${result.cap_nhat_chung_tu?.hoa_don_nhap} hóa đơn nhập`);
+    }
+    if (!parts.length) return 'Đã lưu hợp đồng mua.';
+    return `Đã lưu hợp đồng và cập nhật ${parts.join(' và ')}.`;
+  }
+
+  async function saveEditedContract() {
     const payload = pendingPayloadRef.current;
     if (!payload || !hopDongMuaId) return;
     setLinkedPromptOpen(false);
@@ -465,18 +474,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
     try {
       const result = await hopDongMuaApi.update(hopDongMuaId, {
         ...payload,
-        cap_nhat_chung_tu_lien_quan: updateLinked,
+        cap_nhat_chung_tu_lien_quan: true,
       });
-      if (updateLinked || result.cap_nhat_chung_tu) {
-        const nPnh = result.cap_nhat_chung_tu?.phieu_nhap || 0;
-        const nHdn = result.cap_nhat_chung_tu?.hoa_don_nhap || 0;
-        addToast(
-          'success',
-          `Đã lưu hợp đồng và cập nhật ${nPnh} phiếu nhập, ${nHdn} hóa đơn nhập.`,
-        );
-      } else {
-        addToast('success', 'Đã lưu hợp đồng. Phiếu nhập và hóa đơn nhập giữ nguyên.');
-      }
+      addToast('success', thongBaoSauKhiLuu(result));
       pendingPayloadRef.current = null;
       onSaved(hopDongMuaId);
     } catch (err) {
@@ -819,7 +819,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           setLinkedPromptOpen(open);
           if (!open) {
             pendingPayloadRef.current = null;
-            setLinkedPromptForceSync(false);
           }
         }}
         title="Cập nhật phiếu nhập và hóa đơn nhập?"
@@ -834,13 +833,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
             >
               Hủy
             </button>
-            {!linkedPromptForceSync && (
-              <button className="btn-secondary" onClick={() => void saveEditedContract(false)}>
-                Chỉ lưu hợp đồng
-              </button>
-            )}
-            <button className="btn-primary" onClick={() => void saveEditedContract(true)}>
-              {linkedPromptForceSync ? 'Lưu và cập nhật tồn kho' : 'Cập nhật chứng từ'}
+            <button className="btn-primary" onClick={() => void saveEditedContract()}>
+              Lưu và cập nhật chứng từ
             </button>
           </>
         }

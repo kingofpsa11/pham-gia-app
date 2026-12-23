@@ -8,7 +8,6 @@ import {
   loadLinkedChungTu,
   assertCanSyncLinkedChungTu,
   syncLinkedChungTuFromHopDongMua,
-  linkedChungTuCanDongBoMa,
 } from '../utils/hopDongMuaSyncChungTu.js';
 
 const router = Router();
@@ -538,8 +537,9 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
         const vatTuId = await resolveVatTuIdForChiTiet(ct);
         prepared.push({ ...ct, vat_tu_id: vatTuId });
       }
-      // Đổi mã, hoặc phiếu/hóa đơn còn mã cũ: luôn cập nhật chứng từ và tồn kho.
-      if (!capNhatChungTu && (await linkedChungTuCanDongBoMa(id, prepared))) {
+      // Có phiếu nhập hoặc hóa đơn nhập liên kết thì luôn cập nhật chứng từ và tồn kho.
+      const linked = await loadLinkedChungTu(id);
+      if (linked.phieu_nhap.length || linked.hoa_don_nhap.length) {
         capNhatChungTu = true;
       }
       if (capNhatChungTu) {

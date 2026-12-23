@@ -145,59 +145,6 @@ async function loadHoaDonLines(hdnId) {
   );
 }
 
-/**
- * Đổi mã trên HĐ, hoặc phiếu/hóa đơn còn mã khác dòng HĐ đang gắn,
- * thì phải cập nhật chứng từ liên kết và tính lại tồn.
- */
-export async function linkedChungTuCanDongBoMa(hdmId, chiTietPayload) {
-  const linked = await loadLinkedChungTu(hdmId);
-  const oldLines = await loadOldContractLines(hdmId);
-  if (!linked.phieu_nhap.length && !linked.hoa_don_nhap.length) {
-    return false;
-  }
-
-  const oldById = new Map((oldLines || []).map((l) => [Number(l.id), l]));
-  const payloadById = payloadLineById(chiTietPayload);
-  for (const [id, next] of payloadById) {
-    const old = oldById.get(id);
-    if (old && Number(old.vat_tu_id) !== Number(next.vat_tu_id)) return true;
-  }
-
-  const nextVtByLine = new Map();
-  for (const [id, next] of payloadById) {
-    nextVtByLine.set(id, Number(next.vat_tu_id) || 0);
-  }
-  for (const old of oldLines || []) {
-    const id = Number(old.id);
-    if (!nextVtByLine.has(id)) nextVtByLine.set(id, Number(old.vat_tu_id) || 0);
-  }
-
-  const keepIds = intendedKeepIds(chiTietPayload, oldLines);
-
-  async function docLechMa(lines) {
-    const used = new Set();
-    for (const line of lines || []) {
-      const matched = matchDocLine(line, oldLines, keepIds, used);
-      if (!matched.ok) continue;
-      used.add(matched.hopDongChiTietId);
-      const nextVt = nextVtByLine.get(matched.hopDongChiTietId) || 0;
-      if (nextVt > 0 && Number(line.vat_tu_id) !== nextVt) return true;
-    }
-    return false;
-  }
-
-  for (const pnh of linked.phieu_nhap) {
-    const lines = await loadPhieuLines(pnh.id);
-    if (await docLechMa(lines)) return true;
-    if (await phieuStockLechDongPhieu(pnh.id, lines)) return true;
-  }
-  for (const hdn of linked.hoa_don_nhap) {
-    const lines = await loadHoaDonLines(hdn.id);
-    if (await docLechMa(lines)) return true;
-  }
-  return false;
-}
-
 /** Sổ tồn của phiếu còn mã hoặc số lượng khác dòng phiếu hiện tại. */
 async function phieuStockLechDongPhieu(pnhId, lines) {
   const ledger = await query(
