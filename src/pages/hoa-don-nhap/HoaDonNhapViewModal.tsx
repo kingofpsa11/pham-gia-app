@@ -17,6 +17,7 @@ interface HoaDonNhapViewModalProps {
   onEdit?: (id: number) => void;
   onDelete?: (hdn: { id: number; so_hoa_don: string }) => void;
   canDelete?: boolean;
+  panelClassName?: string;
 }
 
 export default function HoaDonNhapViewModal({
@@ -26,6 +27,7 @@ export default function HoaDonNhapViewModal({
   onEdit,
   onDelete,
   canDelete = false,
+  panelClassName = 'max-w-[96vw] w-[96vw] sm:max-h-[95vh] h-[95dvh] sm:h-[95vh]',
 }: HoaDonNhapViewModalProps) {
   const addToast = useToastStore((s) => s.addToast);
   const [hdn, setHdn] = useState<any | null>(null);
@@ -90,7 +92,7 @@ export default function HoaDonNhapViewModal({
       open={open}
       onOpenChange={onOpenChange}
       title={hdn ? `Hóa đơn nhập ${hdn.so_hoa_don}` : 'Xem hóa đơn nhập'}
-      panelClassName="max-w-[96vw] w-[96vw] sm:max-h-[95vh] h-[95dvh] sm:h-[95vh]"
+      panelClassName={panelClassName}
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={() => onOpenChange(false)}>

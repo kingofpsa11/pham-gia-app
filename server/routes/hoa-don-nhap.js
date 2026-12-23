@@ -285,6 +285,7 @@ router.get('/hoa-don-nhap', async (req, res) => {
       so_hoa_don: 'hdn.so_hoa_don',
       ten_nha_cung_cap: 'ncc.ten_nha_cung_cap',
       so_hop_dong_mua: 'hdm.so_hop_dong',
+      ten_du_an: 'hdm.ten_du_an',
       tong_tien: 'hdn.tong_tien',
     };
     const sortExpr = sortMap[sortByRaw] || sortMap.ngay_nhap;
@@ -325,18 +326,30 @@ router.get('/hoa-don-nhap', async (req, res) => {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const countRow = await queryOne(
-      `SELECT COUNT(*) AS total FROM hoa_don_nhap hdn ${where}`,
+      `SELECT COUNT(*) AS total
+       FROM hoa_don_nhap hdn
+       LEFT JOIN nha_cung_cap ncc ON hdn.nha_cung_cap_id = ncc.id
+       LEFT JOIN hop_dong_mua hdm ON hdn.hop_dong_mua_id = hdm.id
+       ${where}`,
       params,
     );
     const rows = await query(
       `SELECT hdn.*, ncc.ten_nha_cung_cap, hdm.so_hop_dong AS so_hop_dong_mua,
+              hdm.ten_du_an AS ten_du_an,
               (
                 SELECT GROUP_CONCAT(DISTINCT hdm2.so_hop_dong ORDER BY hdm2.id SEPARATOR ', ')
                 FROM hoa_don_nhap_chi_tiet hdnct
                 INNER JOIN hop_dong_mua_chi_tiet ct ON ct.id = hdnct.hop_dong_mua_chi_tiet_id
                 INNER JOIN hop_dong_mua hdm2 ON hdm2.id = ct.hop_dong_mua_id
                 WHERE hdnct.hoa_don_nhap_id = hdn.id
-              ) AS so_hop_dong_mua_lien_quan
+              ) AS so_hop_dong_mua_lien_quan,
+              (
+                SELECT GROUP_CONCAT(DISTINCT hdm2.id ORDER BY hdm2.id SEPARATOR ',')
+                FROM hoa_don_nhap_chi_tiet hdnct
+                INNER JOIN hop_dong_mua_chi_tiet ct ON ct.id = hdnct.hop_dong_mua_chi_tiet_id
+                INNER JOIN hop_dong_mua hdm2 ON hdm2.id = ct.hop_dong_mua_id
+                WHERE hdnct.hoa_don_nhap_id = hdn.id
+              ) AS hop_dong_mua_ids_lien_quan
        FROM hoa_don_nhap hdn
        LEFT JOIN nha_cung_cap ncc ON hdn.nha_cung_cap_id = ncc.id
        LEFT JOIN hop_dong_mua hdm ON hdn.hop_dong_mua_id = hdm.id
