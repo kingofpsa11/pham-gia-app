@@ -172,6 +172,28 @@ function tinhTrangGiaoHangTuDong(lines) {
   return 'Giao 1 phần';
 }
 
+/**
+ * Dòng HĐ chỉ có 1 thành phần BOM đang trỏ đúng mã cũ của dòng:
+ * khi đổi mã vật tư trên dòng, đổi luôn thành phần đó sang mã mới.
+ * Phiếu giao đọc mã từ dòng HĐ; xuất kho đọc BOM. Không đổi thì phiếu hiện mã mới
+ * nhưng kho vẫn trừ mã cũ. BOM nhiều thành phần, hoặc thành phần khác mã cũ, giữ nguyên.
+ */
+async function syncBomMotThanhPhanKhiDoiMa(hdctId, oldVatTuId, newVatTuId) {
+  const oldId = Number(oldVatTuId) || 0;
+  const newId = Number(newVatTuId) || 0;
+  if (!hdctId || !oldId || !newId || oldId === newId) return;
+  const rows = await query(
+    'SELECT id, vat_tu_id FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?',
+    [hdctId],
+  );
+  if (rows.length !== 1) return;
+  if (Number(rows[0].vat_tu_id) !== oldId) return;
+  await query('UPDATE hop_dong_chi_tiet_thanh_phan SET vat_tu_id = ? WHERE id = ?', [
+    newId,
+    rows[0].id,
+  ]);
+}
+
 async function replaceThanhPhan(hdctId, items) {
   await query('DELETE FROM hop_dong_chi_tiet_thanh_phan WHERE hop_dong_chi_tiet_id = ?', [hdctId]);
   for (const tp of items || []) {
@@ -591,17 +613,21 @@ router.put('/hop-dong/:id', async (req, res) => {
 
     if (body.chi_tiet !== undefined) {
       const existingRows = await query(
-        'SELECT id FROM hop_dong_chi_tiet WHERE hop_dong_id = ?',
+        'SELECT id, vat_tu_id FROM hop_dong_chi_tiet WHERE hop_dong_id = ?',
         [id],
       );
       const existingIds = new Set(existingRows.map((r) => Number(r.id)));
+      const oldVatTuById = new Map(
+        existingRows.map((r) => [Number(r.id), Number(r.vat_tu_id) || 0]),
+      );
       const keepIds = new Set();
 
       for (const ct of body.chi_tiet) {
         const ctId = ct.id != null ? Number(ct.id) : null;
+        const newVatTuId = Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null;
         const vals = [
           ct.ten_san_pham,
-          Number(ct.vat_tu_id) > 0 ? Number(ct.vat_tu_id) : null,
+          newVatTuId,
           String(ct.ten_theo_vat_tu || '').trim() || null,
           nhaCungCapId(ct),
           ct.don_vi || '',
@@ -624,6 +650,7 @@ router.put('/hop-dong/:id', async (req, res) => {
           if (ct.thanh_phan !== undefined) {
             await replaceThanhPhan(ctId, ct.thanh_phan);
           }
+          await syncBomMotThanhPhanKhiDoiMa(ctId, oldVatTuById.get(ctId), newVatTuId);
         } else {
           const ins = await query(
             `INSERT INTO hop_dong_chi_tiet
