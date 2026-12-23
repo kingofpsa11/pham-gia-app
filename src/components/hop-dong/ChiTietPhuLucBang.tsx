@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import { Search, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import {
   applyVanChuyenToChiTiet,
   formatNumber,
@@ -81,34 +81,6 @@ function sttBadge(index: number) {
     <span className="inline-flex items-center justify-center min-w-[1.15rem] h-5 px-1 rounded bg-slate-100 text-slate-800 border border-slate-200 text-[10px] font-bold tabular-nums">
       {index}
     </span>
-  );
-}
-
-/** Ô Tên SP (CSDL) — viền xanh, tự cao theo nội dung (không cắt). */
-function cellTenSpCsdl(text: string) {
-  const label = text?.trim() || '—';
-  const bordered = Boolean(text?.trim());
-  return (
-    <div className="relative w-full">
-      <Search className="absolute left-2 top-2 z-[1] w-3 h-3 text-gray-400 pointer-events-none" />
-      <div
-        className={`input-field text-[13px] pl-7 pr-2 py-1 w-full whitespace-pre-wrap break-words leading-snug h-auto overflow-visible ${
-          bordered ? 'border-green-400 ring-1 ring-green-400/25 bg-white' : 'border-gray-200 bg-white'
-        }`}
-      >
-        {label}
-      </div>
-    </div>
-  );
-}
-
-function borderedReadonlyBox(children: ReactNode, className = '') {
-  return (
-    <div
-      className={`w-full px-1 py-1 text-[13px] border border-gray-200 rounded bg-white break-words whitespace-pre-wrap leading-snug ${className}`}
-    >
-      {children}
-    </div>
   );
 }
 
@@ -214,7 +186,6 @@ export default function ChiTietPhuLucBang({
   sourceLines,
   vatTuList,
   vcLines,
-  plainTextNames = false,
   groups,
 }: {
   mode: 'view' | 'edit';
@@ -229,7 +200,6 @@ export default function ChiTietPhuLucBang({
   sourceLines?: PhuLucHopDongChiTiet[];
   vatTuList?: VatTu[];
   vcLines?: HopDongChiTiet[];
-  plainTextNames?: boolean;
   groups?: {
     key: string;
     title: string;
@@ -249,7 +219,6 @@ export default function ChiTietPhuLucBang({
   }
 
   const colCount = withDelete ? 16 : 15;
-  const plainNames = mode === 'view' && plainTextNames;
 
   function renderRows(sectionRows: ChiTietHopDongXem[]) {
     const calcs = buildRowCalcs(sectionRows, cheDoVC, phiVC, vcLines, sourceLines);
@@ -297,26 +266,13 @@ export default function ChiTietPhuLucBang({
                       placeholder="Tìm tên hoặc mã sản phẩm..."
                       className="w-full"
                     />
-                  ) : plainNames ? (
-                    <span className="text-gray-700">{tenCsdl.trim() || '—'}</span>
                   ) : (
-                    cellTenSpCsdl(tenCsdl)
+                    <span className="text-gray-700">{tenCsdl.trim() || '—'}</span>
                   )}
                 </td>
                 <td className="chi-tiet-name font-medium text-gray-900 align-top py-1">
-                  {plainNames ? (
-                    <>
-                      <div>{ct.ten_san_pham || '—'}</div>
-                      {ghiChuView}
-                    </>
-                  ) : (
-                    borderedReadonlyBox(
-                      <>
-                        <div>{ct.ten_san_pham || '—'}</div>
-                        {ghiChuView}
-                      </>,
-                    )
-                  )}
+                  <div>{ct.ten_san_pham || '—'}</div>
+                  {ghiChuView}
                 </td>
                 <td className="text-center text-gray-500 align-top py-1">
                   {ct.don_vi}

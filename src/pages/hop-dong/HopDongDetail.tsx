@@ -964,7 +964,6 @@ export default function HopDongDetail() {
             phiVC={phiVC}
             emptyText="Chưa có dòng phụ lục"
             vcLines={chiTiet}
-            plainTextNames
             groups={chiTietPhuLucTheoNhom.map((group) => ({
               key: String(group.phuLuc.id),
               title: group.ten,
