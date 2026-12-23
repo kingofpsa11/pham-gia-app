@@ -28,15 +28,13 @@ import {
   Pencil,
   Trash2,
   Eye,
-  ChevronDown,
-  ChevronRight,
   ClipboardList,
   PackagePlus,
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
 } from 'lucide-react';
-import type { HoaDonNhap, HoaDonNhapChiTiet, NhaCungCap, HopDongMua, VatTu } from '../../types';
+import type { HoaDonNhap, NhaCungCap, HopDongMua, VatTu } from '../../types';
 
 const PAGE_SIZE = 10;
 
@@ -300,12 +298,6 @@ export default function HoaDonNhapList() {
   >([]);
   const [xmlLinkSelectedIdx, setXmlLinkSelectedIdx] = useState(0);
   const [pendingXmlForm, setPendingXmlForm] = useState<FormValues | null>(null);
-
-  const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [expandedData, setExpandedData] = useState<{
-    chi_tiet: (HoaDonNhapChiTiet & { vat_tu?: VatTu })[];
-    loading: boolean;
-  }>({ chi_tiet: [], loading: false });
 
   const [inheritOpen, setInheritOpen] = useState(false);
   const [inheritLoading, setInheritLoading] = useState(false);
@@ -1405,7 +1397,6 @@ export default function HoaDonNhapList() {
       }
       setModalOpen(false);
       fetchHoaDonNhap();
-      if (editingId && expandedId === editingId) fetchExpandedData(editingId);
     } catch (err) {
       addToast('error', err instanceof Error ? err.message : 'Không thể lưu hóa đơn nhập');
     } finally {
@@ -1419,38 +1410,10 @@ export default function HoaDonNhapList() {
       await hoaDonNhapApi.delete(deleteTarget.id);
       addToast('success', 'Xóa hóa đơn nhập thành công');
       fetchHoaDonNhap();
-      if (expandedId === deleteTarget.id) {
-        setExpandedId(null);
-        setExpandedData({ chi_tiet: [], loading: false });
-      }
     } catch {
       addToast('error', 'Không thể xóa hóa đơn nhập');
     } finally {
       setDeleteTarget(null);
-    }
-  }
-
-  async function fetchExpandedData(hdnId: number) {
-    setExpandedData((prev) => ({ ...prev, loading: true }));
-    try {
-      const hdnDetail = await hoaDonNhapApi.get(hdnId);
-      setExpandedData({
-        chi_tiet: ((hdnDetail.data as any).chi_tiet || []) as any[],
-        loading: false,
-      });
-    } catch {
-      addToast('error', 'Không thể tải dữ liệu chi tiết');
-      setExpandedData({ chi_tiet: [], loading: false });
-    }
-  }
-
-  function toggleExpand(hdnId: number) {
-    if (expandedId === hdnId) {
-      setExpandedId(null);
-      setExpandedData({ chi_tiet: [], loading: false });
-    } else {
-      setExpandedId(hdnId);
-      fetchExpandedData(hdnId);
     }
   }
 
@@ -1570,7 +1533,6 @@ export default function HoaDonNhapList() {
             <table className="w-full list-table-mua">
               <thead>
                 <tr>
-                  <th className="table-header w-10" />
                   <SortHeader column="so_hoa_don" label="Số HĐN" />
                   <SortHeader column="ngay_nhap" label="Ngày" />
                   <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
@@ -1584,28 +1546,13 @@ export default function HoaDonNhapList() {
               <tbody className="divide-y divide-gray-200">
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-sm text-gray-500">
+                    <td colSpan={8} className="py-12 text-center text-sm text-gray-500">
                       Đang tải...
                     </td>
                   </tr>
                 ) : (
-                  data.map((hdn) => {
-                    const isExpanded = expandedId === hdn.id;
-                    return [
+                  data.map((hdn) => (
                       <tr key={hdn.id} className="hover:bg-gray-50">
-                        <td className="table-cell">
-                          <button
-                            type="button"
-                            onClick={() => toggleExpand(hdn.id)}
-                            className="p-1 text-gray-400 hover:text-gray-700"
-                          >
-                            {isExpanded ? (
-                              <ChevronDown className="w-4 h-4" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4" />
-                            )}
-                          </button>
-                        </td>
                         <td className="table-cell">
                           <button
                             type="button"
@@ -1686,68 +1633,8 @@ export default function HoaDonNhapList() {
                             )}
                           </div>
                         </td>
-                      </tr>,
-                      isExpanded ? (
-                        <tr key={`${hdn.id}-exp`}>
-                          <td colSpan={9} className="bg-slate-50 px-4 py-3">
-                            {expandedData.loading ? (
-                              <p className="text-xs text-gray-500">Đang tải...</p>
-                            ) : expandedData.chi_tiet.length === 0 ? (
-                              <p className="text-xs text-gray-500">Không có dòng chi tiết</p>
-                            ) : (
-                              <table className="w-full text-xs table-fixed">
-                                <thead>
-                                  <tr className="text-gray-500">
-                                    <th className="text-left py-1 w-[10%]">Mã VT</th>
-                                    <th className="text-left py-1 w-[22%]">Theo HĐ</th>
-                                    <th className="text-left py-1 w-[24%]">Trên hóa đơn</th>
-                                    <th className="text-left py-1 w-[6%]">ĐVT</th>
-                                    <th className="text-right py-1 w-[7%]">SL</th>
-                                    <th className="text-right py-1 w-[9%]">Đơn giá</th>
-                                    <th className="text-right py-1 w-[10%]">Thành tiền</th>
-                                    <th className="text-right py-1 w-[6%]">Thuế</th>
-                                    <th className="text-right py-1 w-[6%]">Sau thuế</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {expandedData.chi_tiet.map((ct) => {
-                                    const thue = Number(ct.thue_suat) || 0;
-                                    const tt = Number(ct.thanh_tien) || 0;
-                                    const tienThue = tt * (thue / 100);
-                                    return (
-                                      <tr key={ct.id} className="align-top">
-                                        <td className="py-1 pr-2 whitespace-nowrap font-medium text-slate-600">
-                                          {ct.ma_vat_tu || ct.vat_tu?.ma_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 pr-2 whitespace-normal break-words overflow-hidden">
-                                          {ct.ten_theo_hop_dong || ct.vat_tu?.ten_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 pr-2 whitespace-normal break-words overflow-hidden">
-                                          {ct.ten_tren_hoa_don || ct.vat_tu?.ten_vat_tu || '—'}
-                                        </td>
-                                        <td className="py-1 whitespace-normal break-words">
-                                          {ct.don_vi_hien_thi || ct.don_vi || ct.vat_tu?.don_vi_tinh || '—'}
-                                        </td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatNumber(ct.so_luong)}</td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatVND(ct.don_gia)}</td>
-                                        <td className="py-1 text-right whitespace-nowrap">{formatVND(tt)}</td>
-                                        <td className="py-1 text-right text-red-600 whitespace-nowrap">
-                                          {thue}% · {formatVND(tienThue)}
-                                        </td>
-                                        <td className="py-1 text-right font-medium whitespace-nowrap">
-                                          {formatVND(tt + tienThue)}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            )}
-                          </td>
-                        </tr>
-                      ) : null,
-                    ];
-                  })
+                      </tr>
+                  ))
                 )}
               </tbody>
             </table>
