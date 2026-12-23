@@ -36,7 +36,13 @@ import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
 
 const PAGE_SIZE_MIN = 8;
 const PAGE_SIZE_MAX = 80;
-const ROW_HEIGHT_FALLBACK = 37;
+const ROW_HEIGHT_FALLBACK = 53;
+const TABLE_CLASS =
+  'w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
+const WRAP_CELL = 'table-cell !whitespace-normal break-words align-top';
+const DOC_NO_CELL =
+  'table-cell !whitespace-normal break-words align-top font-medium leading-snug text-[12px] sm:text-[13px]';
+const DATE_CELL = 'table-cell whitespace-nowrap align-top text-gray-500';
 /** Modal xem HĐ mua / HĐN từ danh sách: khoảng 4/5 màn hình, giống trang Hóa đơn nhập. */
 const VIEW_MODAL_PANEL =
   'w-full sm:w-[80vw] sm:max-w-[80vw] h-[80dvh] sm:h-[80vh] max-h-[80dvh] sm:max-h-[80vh]';
@@ -280,11 +286,11 @@ export default function PhieuNhapHangList() {
           onClick={() => toggleSort(column)}
           className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
             align === 'right' ? 'ml-auto' : ''
-          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          } ${active ? 'text-blue-700' : ''}`}
           title="Sắp xếp"
         >
           {label}
-          <Icon className="w-3.5 h-3.5 shrink-0" />
+          <Icon className="w-3 h-3 shrink-0" />
         </button>
       </th>
     );
@@ -730,7 +736,7 @@ export default function PhieuNhapHangList() {
         ) : null}
       </div>
 
-      <div className="bg-white rounded-xl border border-gray-200 overflow-hidden flex-1 min-h-0 flex flex-col">
+      <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
         {loading && data.length === 0 ? (
           <div className="p-8 text-center text-sm text-gray-500">Đang tải...</div>
         ) : data.length === 0 ? (
@@ -743,7 +749,7 @@ export default function PhieuNhapHangList() {
         ) : (
           <>
           <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className="w-full text-sm list-table-mua">
+            <table className={TABLE_CLASS}>
               <thead>
                 <tr className="bg-gray-50 border-b">
                   <SortHeader column="so_phieu" label="Số phiếu" />
@@ -751,10 +757,10 @@ export default function PhieuNhapHangList() {
                   <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
                   <SortHeader column="so_hop_dong_mua" label="HĐ mua" />
                   <th className="table-header">HĐN (cùng HĐM)</th>
-                  <th className="table-header w-24" />
+                  <th className="table-header w-20" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-gray-200 [&_tr]:h-[53px]">
                 {data.map((row) => {
                   const soHdm = String(row.so_hop_dong_mua || '').trim();
                   const hdmId = Number(row.hop_dong_mua_id) || 0;
@@ -766,11 +772,11 @@ export default function PhieuNhapHangList() {
                       className="hover:bg-blue-50/50 cursor-pointer transition-colors"
                       onClick={() => openViewModal(row)}
                     >
-                      <td className="table-cell font-medium text-blue-700">{row.so_phieu}</td>
-                      <td className="table-cell">{formatDate(row.ngay_nhap)}</td>
-                      <td className="table-cell">{row.ten_nha_cung_cap || '—'}</td>
+                      <td className={`${DOC_NO_CELL} text-blue-700`}>{row.so_phieu}</td>
+                      <td className={DATE_CELL}>{formatDate(row.ngay_nhap)}</td>
+                      <td className={`${WRAP_CELL} text-gray-700`}>{row.ten_nha_cung_cap || '—'}</td>
                       <td
-                        className="table-cell"
+                        className={DOC_NO_CELL}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {soHdm && hdmId > 0 ? (
@@ -790,7 +796,7 @@ export default function PhieuNhapHangList() {
                         )}
                       </td>
                       <td
-                        className="table-cell"
+                        className={DOC_NO_CELL}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {!soHdn ? (
@@ -820,18 +826,18 @@ export default function PhieuNhapHangList() {
                           </span>
                         )}
                       </td>
-                      <td className="table-cell">
-                        <div className="flex items-center gap-1 justify-end">
+                      <td className="table-cell align-middle">
+                        <div className="flex items-center gap-0.5 justify-end">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               openEditModal(row);
                             }}
-                            className="p-1.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50"
+                            className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50"
                             title="Sửa"
                           >
-                            <Pencil className="w-4 h-4" />
+                            <Pencil className="w-3.5 h-3.5" />
                           </button>
                           {isAdmin() && (
                             <button
@@ -840,10 +846,10 @@ export default function PhieuNhapHangList() {
                                 e.stopPropagation();
                                 setDeleteTarget(row);
                               }}
-                              className="p-1.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50"
+                              className="p-0.5 rounded text-gray-400 hover:text-red-600 hover:bg-red-50"
                               title="Xóa"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
