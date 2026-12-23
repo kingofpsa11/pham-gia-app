@@ -34,6 +34,7 @@ import PhieuGiaoHangForm from '../phieu-giao-hang/PhieuGiaoHangForm';
 import {
   ArrowLeft,
   Pencil,
+  Trash2,
   X,
   CreditCard,
   AlertTriangle,
@@ -148,6 +149,8 @@ export default function HopDongDetail() {
   const [phieuGiaoList, setPhieuGiaoList] = useState<PhieuGiaoHang[]>([]);
   const [dongTienList, setDongTienList] = useState<DongTienMoi[]>([]);
   const [phuLucList, setPhuLucList] = useState<PhuLucKemChiTiet[]>([]);
+  const [deletePhuLuc, setDeletePhuLuc] = useState<PhuLucKemChiTiet | null>(null);
+  const [deletingPhuLuc, setDeletingPhuLuc] = useState(false);
   const [congNo, setCongNo] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
@@ -298,6 +301,21 @@ export default function HopDongDetail() {
       addToast('error', 'Không thể tải thông tin hợp đồng');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleDeletePhuLuc() {
+    if (!deletePhuLuc) return;
+    setDeletingPhuLuc(true);
+    try {
+      await phuLucHopDongApi.delete(deletePhuLuc.id);
+      addToast('success', 'Đã xóa phụ lục và hoàn tác khối lượng hợp đồng');
+      setDeletePhuLuc(null);
+      await fetchHopDong();
+    } catch (err: unknown) {
+      addToast('error', err instanceof Error ? err.message : 'Không thể xóa phụ lục');
+    } finally {
+      setDeletingPhuLuc(false);
     }
   }
 
@@ -939,30 +957,40 @@ export default function HopDongDetail() {
           )}
         </div>
         <div className="card-body p-0">
-          {chiTietPhuLucTheoNhom.length === 0 ? (
-            <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">Chưa có dòng phụ lục</p>
-          ) : (
-            chiTietPhuLucTheoNhom.map((group) => (
-              <div key={group.phuLuc.id} className="border-t border-gray-100 first:border-t-0">
-                <div className="px-4 sm:px-6 py-2 bg-gray-50">
-                  <Link
-                    to={`/hop-dong/${hopDong.id}/phu-luc/${group.phuLuc.id}`}
-                    className="text-sm font-semibold text-primary-700 hover:underline"
+          <ChiTietPhuLucBang
+            mode="view"
+            rows={[]}
+            cheDoVC={cheDoVC}
+            phiVC={phiVC}
+            emptyText="Chưa có dòng phụ lục"
+            vcLines={chiTiet}
+            plainTextNames
+            groups={chiTietPhuLucTheoNhom.map((group) => ({
+              key: String(group.phuLuc.id),
+              title: group.ten,
+              rows: group.rows,
+              actions: (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn-secondary flex items-center gap-1.5 text-sm"
+                    onClick={() => navigate(`/hop-dong/${hopDong.id}/phu-luc/${group.phuLuc.id}?sua=1`)}
                   >
-                    {group.ten}
-                  </Link>
+                    <Pencil className="w-3.5 h-3.5" />
+                    Sửa
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary text-red-600 hover:bg-red-50 flex items-center gap-1.5 text-sm"
+                    onClick={() => setDeletePhuLuc(group.phuLuc)}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa
+                  </button>
                 </div>
-                <ChiTietPhuLucBang
-                  mode="view"
-                  rows={group.rows}
-                  cheDoVC={cheDoVC}
-                  phiVC={phiVC}
-                  emptyText="Phụ lục này chưa có dòng hàng"
-                  vcLines={chiTiet}
-                />
-              </div>
-            ))
-          )}
+              ),
+            }))}
+          />
         </div>
       </div>
 
@@ -1224,6 +1252,18 @@ export default function HopDongDetail() {
         </div>
       </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deletePhuLuc)}
+        onOpenChange={(open) => { if (!open && !deletingPhuLuc) setDeletePhuLuc(null); }}
+        title="Xóa phụ lục"
+        description={deletePhuLuc
+          ? `Xóa PLHĐ ${deletePhuLuc.so_phu_luc} và hoàn tác khối lượng của phụ lục này trên hợp đồng? Dữ liệu hợp đồng khác không bị xóa. Nếu dòng đã có phiếu giao hàng, hệ thống sẽ từ chối và không xóa tồn kho đã ghi.`
+          : ''}
+        onConfirm={handleDeletePhuLuc}
+        confirmText={deletingPhuLuc ? 'Đang xóa...' : 'Xóa và hoàn tác'}
+        variant="danger"
+      />
 
       {/* Thanh ly Confirm Dialog */}
       <ConfirmDialog

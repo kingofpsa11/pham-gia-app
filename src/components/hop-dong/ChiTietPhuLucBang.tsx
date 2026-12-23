@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Search, Trash2 } from 'lucide-react';
 import {
   applyVanChuyenToChiTiet,
@@ -214,6 +214,8 @@ export default function ChiTietPhuLucBang({
   sourceLines,
   vatTuList,
   vcLines,
+  plainTextNames = false,
+  groups,
 }: {
   mode: 'view' | 'edit';
   rows: ChiTietHopDongXem[];
@@ -227,21 +229,31 @@ export default function ChiTietPhuLucBang({
   sourceLines?: PhuLucHopDongChiTiet[];
   vatTuList?: VatTu[];
   vcLines?: HopDongChiTiet[];
+  plainTextNames?: boolean;
+  groups?: {
+    key: string;
+    title: string;
+    rows: ChiTietHopDongXem[];
+    actions?: ReactNode;
+  }[];
 }) {
   const withDelete = Boolean(onDeleteLine);
-  if (rows.length === 0) {
+  const sections = groups && groups.length > 0
+    ? groups
+    : [{ key: 'all', title: '', rows, actions: undefined }];
+  if (!groups && rows.length === 0) {
+    return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
+  }
+  if (groups && groups.length === 0) {
     return <p className="px-4 sm:px-6 py-4 text-sm text-gray-500">{emptyText}</p>;
   }
 
-  const calcs = buildRowCalcs(rows, cheDoVC, phiVC, vcLines, sourceLines);
+  const colCount = withDelete ? 16 : 15;
+  const plainNames = mode === 'view' && plainTextNames;
 
-  return (
-    <div className="overflow-x-auto px-2 pb-2">
-      <table className="chi-tiet-compact w-full min-w-[980px]">
-        {colGroup(withDelete)}
-        {tableHead(withDelete)}
-        <tbody>
-          {calcs.map((row, idx) => {
+  function renderRows(sectionRows: ChiTietHopDongXem[]) {
+    const calcs = buildRowCalcs(sectionRows, cheDoVC, phiVC, vcLines, sourceLines);
+    return calcs.map((row, idx) => {
             const { ct, sl, giaHD, giaVon, giaChua, vcPhanBo, giaBanCoVc, thanhTien, laiPct } = row;
             const src = sourceLines?.find((r) => lineKey(r) === (ct.dong_key || (ct.id != null ? `id-${ct.id}` : '')));
             const key = ct.dong_key || lineKey(src, `row-${idx}`) || `row-${idx}`;
@@ -285,16 +297,25 @@ export default function ChiTietPhuLucBang({
                       placeholder="Tìm tên hoặc mã sản phẩm..."
                       className="w-full"
                     />
+                  ) : plainNames ? (
+                    <span className="text-gray-700">{tenCsdl.trim() || '—'}</span>
                   ) : (
                     cellTenSpCsdl(tenCsdl)
                   )}
                 </td>
                 <td className="chi-tiet-name font-medium text-gray-900 align-top py-1">
-                  {borderedReadonlyBox(
+                  {plainNames ? (
                     <>
                       <div>{ct.ten_san_pham || '—'}</div>
                       {ghiChuView}
-                    </>,
+                    </>
+                  ) : (
+                    borderedReadonlyBox(
+                      <>
+                        <div>{ct.ten_san_pham || '—'}</div>
+                        {ghiChuView}
+                      </>,
+                    )
                   )}
                 </td>
                 <td className="text-center text-gray-500 align-top py-1">
@@ -355,7 +376,36 @@ export default function ChiTietPhuLucBang({
                 ) : null}
               </tr>
             );
-          })}
+    });
+  }
+
+  return (
+    <div className="overflow-x-auto px-2 pb-2">
+      <table className="chi-tiet-compact w-full min-w-[980px]">
+        {colGroup(withDelete)}
+        {tableHead(withDelete)}
+        <tbody>
+          {sections.map((section) => (
+            <Fragment key={section.key}>
+              {section.title ? (
+                <tr className="bg-slate-50 border-b border-gray-200">
+                  <td colSpan={colCount} className="px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-primary-700">{section.title}</span>
+                      {section.actions}
+                    </div>
+                  </td>
+                </tr>
+              ) : null}
+              {section.rows.length === 0 ? (
+                <tr>
+                  <td colSpan={colCount} className="px-4 py-3 text-sm text-gray-500">{emptyText}</td>
+                </tr>
+              ) : (
+                renderRows(section.rows)
+              )}
+            </Fragment>
+          ))}
         </tbody>
       </table>
     </div>

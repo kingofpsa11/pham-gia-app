@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { hopDongApi, phieuGiaoHangApi, phuLucHopDongApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
 import { useToastStore } from '../../store/toast';
@@ -16,7 +16,9 @@ type PhuLucEdit = PhuLucHopDong & { chi_tiet?: PhuLucHopDongChiTiet[] };
 
 export default function PhuLucDetail() {
   const { id, plId } = useParams<{ id: string; plId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const openedEditFromQuery = useRef(false);
   const addToast = useToastStore((s) => s.addToast);
   const [pl, setPl] = useState<PhuLucEdit | null>(null);
   const [hopDong, setHopDong] = useState<HopDong | null>(null);
@@ -66,6 +68,14 @@ export default function PhuLucDetail() {
       }
     })();
   }, [plId, id]);
+
+  useEffect(() => {
+    if (openedEditFromQuery.current || loading || !pl || !hopDong) return;
+    if (searchParams.get('sua') !== '1') return;
+    openedEditFromQuery.current = true;
+    setEditing(true);
+    setSearchParams({}, { replace: true });
+  }, [loading, pl, hopDong, searchParams, setSearchParams]);
 
   async function handleExport() {
     if (!pl) return;
