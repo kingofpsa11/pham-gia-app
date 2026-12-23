@@ -21,11 +21,14 @@ function httpError(message, status = 409) {
 export async function loadLinkedChungTu(hdmId) {
   const id = Number(hdmId);
   const phieuNhap = await query(
-    `SELECT id, so_phieu, ngay_nhap, ghi_chu
-     FROM phieu_nhap_hang
-     WHERE hop_dong_mua_id = ?
-     ORDER BY id`,
-    [id],
+    `SELECT DISTINCT pnh.id, pnh.so_phieu, pnh.ngay_nhap, pnh.ghi_chu
+     FROM phieu_nhap_hang pnh
+     LEFT JOIN phieu_nhap_hang_chi_tiet pnhct ON pnhct.phieu_nhap_hang_id = pnh.id
+     LEFT JOIN hop_dong_mua_chi_tiet hdmct ON hdmct.id = pnhct.hop_dong_mua_chi_tiet_id
+     WHERE pnh.hop_dong_mua_id = ?
+        OR hdmct.hop_dong_mua_id = ?
+     ORDER BY pnh.id`,
+    [id, id],
   );
   const hoaDon = await query(
     `SELECT DISTINCT hdn.id, hdn.so_hoa_don, hdn.ngay_nhap, hdn.tong_tien, hdn.ghi_chu
@@ -137,6 +140,52 @@ async function loadHoaDonLines(hdnId) {
 }
 
 /**
+ * Đổi mã trên HĐ, hoặc phiếu/hóa đơn còn mã khác dòng HĐ đang gắn,
+ * thì phải cập nhật chứng từ liên kết và tính lại tồn.
+ */
+export async function linkedChungTuCanDongBoMa(hdmId, chiTietPayload) {
+  const linked = await loadLinkedChungTu(hdmId);
+  const oldLines = await loadOldContractLines(hdmId);
+  if (!linked.phieu_nhap.length && !linked.hoa_don_nhap.length) {
+    return false;
+  }
+
+  const oldById = new Map((oldLines || []).map((l) => [Number(l.id), l]));
+  const payloadById = payloadLineById(chiTietPayload);
+  for (const [id, next] of payloadById) {
+    const old = oldById.get(id);
+    if (old && Number(old.vat_tu_id) !== Number(next.vat_tu_id)) return true;
+  }
+
+  const nextVtByLine = new Map();
+  for (const [id, next] of payloadById) {
+    nextVtByLine.set(id, Number(next.vat_tu_id) || 0);
+  }
+  for (const old of oldLines || []) {
+    const id = Number(old.id);
+    if (!nextVtByLine.has(id)) nextVtByLine.set(id, Number(old.vat_tu_id) || 0);
+  }
+
+  for (const pnh of linked.phieu_nhap) {
+    const lines = await loadPhieuLines(pnh.id);
+    for (const line of lines || []) {
+      const fk = Number(line.hop_dong_mua_chi_tiet_id) || 0;
+      const nextVt = fk > 0 ? nextVtByLine.get(fk) : 0;
+      if (nextVt > 0 && Number(line.vat_tu_id) !== nextVt) return true;
+    }
+  }
+  for (const hdn of linked.hoa_don_nhap) {
+    const lines = await loadHoaDonLines(hdn.id);
+    for (const line of lines || []) {
+      const fk = Number(line.hop_dong_mua_chi_tiet_id) || 0;
+      const nextVt = fk > 0 ? nextVtByLine.get(fk) : 0;
+      if (nextVt > 0 && Number(line.vat_tu_id) !== nextVt) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Kiểm tra trước khi lưu: mọi dòng phiếu nhập / hóa đơn nhập phải ghép được 1-1 với dòng HĐ còn lại.
  */
 export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
@@ -201,7 +250,7 @@ export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
 
   if (problems.length) {
     throw httpError(
-      `Không cập nhật được phiếu nhập / hóa đơn nhập cho khớp hợp đồng. ${problems[0]} Hãy chọn «Chỉ lưu hợp đồng», hoặc sửa liên kết chứng từ trước.`,
+      `Không cập nhật được phiếu nhập / hóa đơn nhập cho khớp hợp đồng. ${problems[0]} Hãy sửa liên kết chứng từ trước rồi lưu lại.`,
     );
   }
 

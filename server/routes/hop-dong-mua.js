@@ -8,6 +8,7 @@ import {
   loadLinkedChungTu,
   assertCanSyncLinkedChungTu,
   syncLinkedChungTuFromHopDongMua,
+  linkedChungTuCanDongBoMa,
 } from '../utils/hopDongMuaSyncChungTu.js';
 
 const router = Router();
@@ -448,12 +449,15 @@ router.get('/hop-dong-mua/:id', async (req, res) => {
     );
     const chiTiet = await enrichChiTietWithNhap(req.params.id, chiTietRaw);
     const phieuNhap = await query(
-      `SELECT pnh.*, ncc.ten_nha_cung_cap
+      `SELECT DISTINCT pnh.*, ncc.ten_nha_cung_cap
        FROM phieu_nhap_hang pnh
        LEFT JOIN nha_cung_cap ncc ON pnh.nha_cung_cap_id = ncc.id
+       LEFT JOIN phieu_nhap_hang_chi_tiet pnhct ON pnhct.phieu_nhap_hang_id = pnh.id
+       LEFT JOIN hop_dong_mua_chi_tiet hdmct ON hdmct.id = pnhct.hop_dong_mua_chi_tiet_id
        WHERE pnh.hop_dong_mua_id = ?
+          OR hdmct.hop_dong_mua_id = ?
        ORDER BY UNIX_TIMESTAMP(pnh.ngay_nhap) DESC, pnh.id DESC`,
-      [req.params.id],
+      [req.params.id, req.params.id],
     );
     const linked = await loadLinkedChungTu(req.params.id);
     return res.json({
@@ -526,16 +530,22 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
   try {
     const id = req.params.id;
     const body = req.body || {};
-    const capNhatChungTu = Boolean(body.cap_nhat_chung_tu_lien_quan);
+    let capNhatChungTu = Boolean(body.cap_nhat_chung_tu_lien_quan);
     let oldLinesForSync = [];
-    if (capNhatChungTu && body.chi_tiet) {
+    if (body.chi_tiet) {
       const prepared = [];
       for (const ct of body.chi_tiet) {
         const vatTuId = await resolveVatTuIdForChiTiet(ct);
         prepared.push({ ...ct, vat_tu_id: vatTuId });
       }
-      const check = await assertCanSyncLinkedChungTu(id, prepared);
-      oldLinesForSync = check.oldLines || [];
+      // Đổi mã, hoặc phiếu/hóa đơn còn mã cũ: luôn cập nhật chứng từ và tồn kho.
+      if (!capNhatChungTu && (await linkedChungTuCanDongBoMa(id, prepared))) {
+        capNhatChungTu = true;
+      }
+      if (capNhatChungTu) {
+        const check = await assertCanSyncLinkedChungTu(id, prepared);
+        oldLinesForSync = check.oldLines || [];
+      }
     }
     await query(
       `UPDATE hop_dong_mua
