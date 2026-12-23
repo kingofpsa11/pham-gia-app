@@ -35,7 +35,7 @@ import HopDongMuaViewModal from '../hop-dong-mua/HopDongMuaViewModal';
 import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
 
 const PAGE_SIZE_MIN = 8;
-const PAGE_SIZE_MAX = 50;
+const PAGE_SIZE_MAX = 80;
 const ROW_HEIGHT_FALLBACK = 37;
 /** Modal xem HĐ mua / HĐN từ danh sách: khoảng 4/5 màn hình, giống trang Hóa đơn nhập. */
 const VIEW_MODAL_PANEL =
@@ -240,6 +240,7 @@ export default function PhieuNhapHangList() {
     const ro = new ResizeObserver(() => fitRows());
     ro.observe(wrap);
     const onResize = () => {
+      applyPageSize(PAGE_SIZE_MAX);
       requestAnimationFrame(fitRows);
     };
     window.addEventListener('resize', onResize);
@@ -740,7 +741,8 @@ export default function PhieuNhapHangList() {
             action={{ label: 'Tạo phiếu nhập', onClick: openAddModal }}
           />
         ) : (
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-auto">
+          <>
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
             <table className="w-full text-sm list-table-mua">
               <thead>
                 <tr className="bg-gray-50 border-b">
@@ -852,18 +854,21 @@ export default function PhieuNhapHangList() {
               </tbody>
             </table>
           </div>
+          <div className="px-3 py-2 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="text-sm text-gray-500">
+              Tổng {totalCount} phiếu
+              {totalPages > 1 ? ` · Trang ${currentPage}/${totalPages}` : ''}
+              {` · ${pageSize} dòng/trang`}
+            </div>
+            <Pagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={setCurrentPage}
+            />
+          </div>
+          </>
         )}
       </div>
-
-      {totalPages > 1 && (
-        <div className="shrink-0">
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={setCurrentPage}
-          />
-        </div>
-      )}
 
       <Modal
         open={modalOpen}
