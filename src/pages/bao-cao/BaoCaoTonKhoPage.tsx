@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
@@ -31,6 +31,9 @@ import {
   ChevronDown,
   ChevronRight,
   RefreshCw,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 
 interface HoaDonNhapLink {
@@ -97,6 +100,43 @@ const emptySummary: Summary = {
   tong_ton_cuoi: 0,
 };
 
+type SortKey =
+  | 'ma_vat_tu'
+  | 'ten_vat_tu'
+  | 'don_vi_tinh'
+  | 'ton_dau'
+  | 'nhap_ky'
+  | 'xuat_ky'
+  | 'phat_sinh'
+  | 'ton_cuoi';
+
+/** Xuất trong kỳ trừ nhập trong kỳ, dùng đúng số liệu kỳ đang hiện trên báo cáo. */
+function phatSinhTrongKy(row: Pick<TonKhoRow, 'xuat_ky' | 'nhap_ky'>): number {
+  return (Number(row.xuat_ky) || 0) - (Number(row.nhap_ky) || 0);
+}
+
+function sortValue(row: TonKhoRow, key: SortKey): string | number {
+  if (key === 'phat_sinh') return phatSinhTrongKy(row);
+  if (key === 'ma_vat_tu' || key === 'ten_vat_tu' || key === 'don_vi_tinh') {
+    return String(row[key] || '');
+  }
+  return Number(row[key]) || 0;
+}
+
+function compareRows(a: TonKhoRow, b: TonKhoRow, key: SortKey, dir: 'asc' | 'desc'): number {
+  const mul = dir === 'asc' ? 1 : -1;
+  const av = sortValue(a, key);
+  const bv = sortValue(b, key);
+  let cmp = 0;
+  if (typeof av === 'string' || typeof bv === 'string') {
+    cmp = String(av).localeCompare(String(bv), 'vi', { sensitivity: 'base' });
+  } else {
+    cmp = av - bv;
+  }
+  if (cmp !== 0) return cmp * mul;
+  return String(a.ma_vat_tu || '').localeCompare(String(b.ma_vat_tu || ''), 'vi');
+}
+
 export default function BaoCaoTonKhoPage() {
   const navigate = useNavigate();
   const addToast = useToastStore((s) => s.addToast);
@@ -111,6 +151,51 @@ export default function BaoCaoTonKhoPage() {
   const [summary, setSummary] = useState<Summary>(emptySummary);
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+  const [sortKey, setSortKey] = useState<SortKey>('ma_vat_tu');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
+  const sortedRows = useMemo(
+    () => [...rows].sort((a, b) => compareRows(a, b, sortKey, sortDir)),
+    [rows, sortKey, sortDir],
+  );
+  const tongPhatSinh = (Number(summary.tong_xuat) || 0) - (Number(summary.tong_nhap) || 0);
+
+  function toggleSort(column: SortKey) {
+    if (sortKey === column) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(column);
+      setSortDir('asc');
+    }
+  }
+
+  function SortHeader({
+    column,
+    label,
+    align = 'left',
+  }: {
+    column: SortKey;
+    label: string;
+    align?: 'left' | 'right';
+  }) {
+    const active = sortKey === column;
+    const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+    return (
+      <th className={`table-header ${align === 'right' ? 'text-right' : ''}`}>
+        <button
+          type="button"
+          onClick={() => toggleSort(column)}
+          className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
+            align === 'right' ? 'ml-auto' : ''
+          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          title="Sắp xếp"
+        >
+          {label}
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      </th>
+    );
+  }
 
   const [syncingPgh, setSyncingPgh] = useState(false);
 
@@ -294,7 +379,7 @@ export default function BaoCaoTonKhoPage() {
   }
 
   function exportExcel() {
-    if (!rows.length) {
+    if (!sortedRows.length) {
       addToast('warning', 'Không có dữ liệu để xuất');
       return;
     }
@@ -306,9 +391,10 @@ export default function BaoCaoTonKhoPage() {
       'Tồn đầu kỳ',
       'Nhập trong kỳ',
       'Xuất trong kỳ',
+      'Phát sinh trong kỳ',
       'Tồn cuối kỳ',
     ];
-    const body = rows.map((r, i) => [
+    const body = sortedRows.map((r, i) => [
       i + 1,
       r.ma_vat_tu,
       r.ten_vat_tu,
@@ -316,6 +402,7 @@ export default function BaoCaoTonKhoPage() {
       r.ton_dau,
       r.nhap_ky,
       r.xuat_ky,
+      phatSinhTrongKy(r),
       r.ton_cuoi,
     ]);
     const footer = [
@@ -326,6 +413,7 @@ export default function BaoCaoTonKhoPage() {
       summary.tong_ton_dau,
       summary.tong_nhap,
       summary.tong_xuat,
+      tongPhatSinh,
       summary.tong_ton_cuoi,
     ];
     const ws = XLSX.utils.aoa_to_sheet([headers, ...body, footer]);
@@ -337,6 +425,7 @@ export default function BaoCaoTonKhoPage() {
       { wch: 14 },
       { wch: 14 },
       { wch: 14 },
+      { wch: 18 },
       { wch: 14 },
     ];
 
@@ -351,7 +440,7 @@ export default function BaoCaoTonKhoPage() {
       'ĐVT',
     ];
     const nguonBody: (string | number)[][] = [];
-    for (const r of rows) {
+    for (const r of sortedRows) {
       const list = r.nguon_nhap || [];
       if (!list.length) continue;
       for (const n of list) {
@@ -389,7 +478,7 @@ export default function BaoCaoTonKhoPage() {
       'ĐVT',
     ];
     const xuatBody: (string | number)[][] = [];
-    for (const r of rows) {
+    for (const r of sortedRows) {
       const list = r.nguon_xuat || [];
       if (!list.length) continue;
       for (const n of list) {
@@ -448,7 +537,7 @@ export default function BaoCaoTonKhoPage() {
             type="button"
             className="btn-secondary inline-flex items-center gap-2"
             onClick={exportExcel}
-            disabled={loading || !rows.length}
+            disabled={loading || !sortedRows.length}
           >
             <Download className="w-4 h-4" />
             Xuất Excel
@@ -489,32 +578,33 @@ export default function BaoCaoTonKhoPage() {
         </label>
       </div>
 
-      {loading || rows.length > 0 ? (
+      {loading || sortedRows.length > 0 ? (
         <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
-          <table className="w-full min-w-[900px] list-table-mua">
+          <table className="w-full min-w-[1040px] list-table-mua">
             <thead className="bg-gray-50">
               <tr>
                 <th className="table-header w-10" />
                 <th className="table-header w-12">STT</th>
-                <th className="table-header">Mã VT</th>
-                <th className="table-header">Tên vật tư</th>
-                <th className="table-header">ĐVT</th>
-                <th className="table-header text-right">Tồn đầu</th>
-                <th className="table-header text-right">Nhập</th>
-                <th className="table-header text-right">Xuất</th>
-                <th className="table-header text-right">Tồn cuối</th>
+                <SortHeader column="ma_vat_tu" label="Mã VT" />
+                <SortHeader column="ten_vat_tu" label="Tên vật tư" />
+                <SortHeader column="don_vi_tinh" label="ĐVT" />
+                <SortHeader column="ton_dau" label="Tồn đầu" align="right" />
+                <SortHeader column="nhap_ky" label="Nhập" align="right" />
+                <SortHeader column="xuat_ky" label="Xuất" align="right" />
+                <SortHeader column="phat_sinh" label="Phát sinh trong kỳ" align="right" />
+                <SortHeader column="ton_cuoi" label="Tồn cuối" align="right" />
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-sm text-gray-500">
+                  <td colSpan={10} className="py-12 text-center text-sm text-gray-500">
                     Đang tải báo cáo...
                   </td>
                 </tr>
               ) : (
                 <>
-                  {rows.map((r, idx) => {
+                  {sortedRows.map((r, idx) => {
                     const isExpanded = expandedIds.has(r.vat_tu_id);
                     const nguon = r.nguon_nhap || [];
                     const nguonXuat = r.nguon_xuat || [];
@@ -563,6 +653,17 @@ export default function BaoCaoTonKhoPage() {
                         </td>
                         <td
                           className={`table-cell text-right font-semibold ${
+                            phatSinhTrongKy(r) > 0
+                              ? 'text-amber-800'
+                              : phatSinhTrongKy(r) < 0
+                                ? 'text-emerald-800'
+                                : 'text-gray-400'
+                          }`}
+                        >
+                          {formatNumber(phatSinhTrongKy(r))}
+                        </td>
+                        <td
+                          className={`table-cell text-right font-semibold ${
                             r.ton_cuoi > 0 ? 'text-gray-900' : 'text-gray-400'
                           }`}
                         >
@@ -571,7 +672,7 @@ export default function BaoCaoTonKhoPage() {
                       </tr>,
                       isExpanded ? (
                         <tr key={`${r.vat_tu_id}-nguon`}>
-                          <td colSpan={9} className="bg-slate-50 px-4 py-3 space-y-4">
+                          <td colSpan={10} className="bg-slate-50 px-4 py-3 space-y-4">
                             {nguon.length > 0 ? (
                               <div>
                                 <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-2">
@@ -758,6 +859,9 @@ export default function BaoCaoTonKhoPage() {
                     </td>
                     <td className="table-cell text-right text-amber-800">
                       {formatNumber(summary.tong_xuat)}
+                    </td>
+                    <td className="table-cell text-right text-blue-700">
+                      {formatNumber(tongPhatSinh)}
                     </td>
                     <td className="table-cell text-right text-blue-700">
                       {formatNumber(summary.tong_ton_cuoi)}
