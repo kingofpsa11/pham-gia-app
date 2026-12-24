@@ -18,6 +18,10 @@ export const LIST_WRAP_CELL = 'table-cell !whitespace-normal break-words align-t
 export const LIST_DOC_NO_CELL =
   'table-cell !whitespace-normal break-words align-top font-medium leading-snug text-[12px] sm:text-[13px]';
 
+/** Số chứng từ trên một dòng. */
+export const LIST_DOC_NO_CELL_LINE =
+  'table-cell whitespace-nowrap align-top font-medium leading-snug text-[12px] sm:text-[13px]';
+
 export const LIST_DATE_CELL = 'table-cell whitespace-nowrap align-top text-gray-500';
 
 export const LIST_MONEY_CELL =

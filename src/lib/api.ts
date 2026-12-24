@@ -43,7 +43,7 @@ export const khachHangApi = {
 
 // ===================== BAO GIA =====================
 export const baoGiaApi = {
-  list: (params: { search?: string; khach_hang_id?: string; mau_bao_gia?: string; date_from?: string; date_to?: string; page?: number; limit?: number } = {}) =>
+  list: (params: { search?: string; khach_hang_id?: string; mau_bao_gia?: string; date_from?: string; date_to?: string; sort_by?: string; sort_dir?: 'asc' | 'desc'; page?: number; limit?: number } = {}) =>
     request<{ data: any[]; total: number }>(`/bao-gia${buildQuery(params)}`),
 
   get: (id: number) =>

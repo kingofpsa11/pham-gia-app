@@ -3,19 +3,19 @@ import { baoGiaApi } from '../../lib/api';
 import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
 import { useNavigate, Link } from 'react-router-dom';
-import { formatDate, formatVND, sortTheoNgayMoiNhat } from '../../lib/utils';
+import { formatDate, formatVND } from '../../lib/utils';
 import SearchInput from '../../components/ui/SearchInput';
 import KhachHangFilterField from '../../components/shared/KhachHangFilterField';
 import ListTableFooter from '../../components/ui/ListTableFooter';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
-import { Plus, Trash2, FileText } from 'lucide-react';
+import { Plus, Trash2, FileText, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
 import { useFitListPageSize } from '../../hooks/useFitListPageSize';
 import {
   LIST_ACTION_BTN,
   LIST_BODY_CLASS,
   LIST_DATE_CELL,
-  LIST_DOC_NO_CELL,
+  LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
   LIST_PAGE_SHELL,
   LIST_TABLE_CLASS,
@@ -48,6 +48,8 @@ export default function BaoGiaList() {
   const [filterMauBaoGia, setFilterMauBaoGia] = useState('');
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
+  const [sortBy, setSortBy] = useState('ngay_bao_gia');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
 
   const [deleteTarget, setDeleteTarget] = useState<BaoGiaRow | null>(null);
 
@@ -62,6 +64,8 @@ export default function BaoGiaList() {
         mau_bao_gia: filterMauBaoGia || undefined,
         date_from: filterDateFrom || undefined,
         date_to: filterDateTo || undefined,
+        sort_by: sortBy,
+        sort_dir: sortDir,
         page: currentPage,
         limit: pageSize,
       });
@@ -70,7 +74,7 @@ export default function BaoGiaList() {
         ...r,
         khach_hang: r.khach_hang ?? (r.ten_cong_ty ? { ten_cong_ty: r.ten_cong_ty } : undefined),
       }));
-      setData(sortTheoNgayMoiNhat(mappedRows, (r) => r.ngay_bao_gia));
+      setData(mappedRows);
       setTotalCount(result.total || 0);
     } catch (err) {
       console.error('Loi tai danh sach bao gia:', err);
@@ -78,7 +82,7 @@ export default function BaoGiaList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, pageSize, search, filterKhachHang, filterMauBaoGia, filterDateFrom, filterDateTo, addToast]);
+  }, [currentPage, pageSize, search, filterKhachHang, filterMauBaoGia, filterDateFrom, filterDateTo, sortBy, sortDir, addToast]);
 
   useEffect(() => {
     fetchBaoGia();
@@ -115,6 +119,44 @@ export default function BaoGiaList() {
 
   const hasFilters = filterKhachHang || filterMauBaoGia || filterDateFrom || filterDateTo;
 
+  function toggleSort(column: string) {
+    setCurrentPage(1);
+    if (sortBy === column) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(column);
+      setSortDir(column === 'ngay_bao_gia' || column === 'tong_thanh_toan' ? 'desc' : 'asc');
+    }
+  }
+
+  function SortHeader({
+    column,
+    label,
+    align = 'left',
+  }: {
+    column: string;
+    label: string;
+    align?: 'left' | 'right';
+  }) {
+    const active = sortBy === column;
+    const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+    return (
+      <th className={`table-header whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}>
+        <button
+          type="button"
+          onClick={() => toggleSort(column)}
+          className={`inline-flex items-center gap-1 font-semibold hover:text-blue-700 ${
+            align === 'right' ? 'ml-auto' : ''
+          } ${active ? 'text-blue-700' : 'text-gray-600'}`}
+          title="Sắp xếp"
+        >
+          {label}
+          <Icon className="w-3.5 h-3.5 shrink-0" />
+        </button>
+      </th>
+    );
+  }
+
   return (
     <div className={LIST_PAGE_SHELL}>
       <div className="page-header shrink-0">
@@ -130,61 +172,62 @@ export default function BaoGiaList() {
         </div>
       </div>
 
-      <div className="space-y-4 shrink-0">
-        <SearchInput
-          value={search}
-          onChange={setSearch}
-          placeholder="Tìm theo số báo giá, dự án..."
-        />
-
-        <div className="filter-grid">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
-            <input
-              type="date"
-              value={filterDateFrom}
-              onChange={(e) => setFilterDateFrom(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
-            <input
-              type="date"
-              value={filterDateTo}
-              onChange={(e) => setFilterDateTo(e.target.value)}
-              className="input-field"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
-            <KhachHangFilterField
-              value={filterKhachHang}
-              onChange={setFilterKhachHang}
-              placeholder="Tìm khách hàng..."
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Mẫu báo giá</label>
-            <select
-              value={filterMauBaoGia}
-              onChange={(e) => setFilterMauBaoGia(e.target.value)}
-              className="select-field"
-            >
-              <option value="">Tất cả</option>
-              <option value="Hapulico">Hapulico</option>
-              <option value="Khac">Khác</option>
-            </select>
-          </div>
-          {hasFilters && (
-            <button
-              onClick={clearFilters}
-              className="btn-secondary text-sm w-full sm:w-auto"
-            >
-              Xóa bộ lọc
-            </button>
-          )}
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end shrink-0">
+        <div className="min-w-0 md:flex-[1.4] [&>div]:max-w-none">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Tìm theo số báo giá, dự án..."
+          />
         </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
+          <input
+            type="date"
+            value={filterDateFrom}
+            onChange={(e) => setFilterDateFrom(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:w-[9.75rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Đến ngày</label>
+          <input
+            type="date"
+            value={filterDateTo}
+            onChange={(e) => setFilterDateTo(e.target.value)}
+            className="input-field"
+          />
+        </div>
+        <div className="min-w-0 md:flex-1">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Khách hàng</label>
+          <KhachHangFilterField
+            value={filterKhachHang}
+            onChange={setFilterKhachHang}
+            placeholder="Tìm khách hàng..."
+            className="min-w-0 w-full"
+          />
+        </div>
+        <div className="min-w-0 md:w-[10.5rem] md:shrink-0">
+          <label className="block text-xs font-medium text-gray-500 mb-1">Mẫu báo giá</label>
+          <select
+            value={filterMauBaoGia}
+            onChange={(e) => setFilterMauBaoGia(e.target.value)}
+            className="select-field"
+          >
+            <option value="">Tất cả</option>
+            <option value="Hapulico">Hapulico</option>
+            <option value="Khac">Khác</option>
+          </select>
+        </div>
+        {hasFilters && (
+          <button
+            onClick={clearFilters}
+            className="btn-secondary text-sm w-full md:w-auto md:shrink-0"
+          >
+            Xóa bộ lọc
+          </button>
+        )}
       </div>
 
       {loading && data.length === 0 ? (
@@ -200,7 +243,7 @@ export default function BaoGiaList() {
           action={{ label: 'Thêm báo giá', onClick: () => navigate('/bao-gia/tao-moi') }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+        <div className="card overflow-x-hidden overflow-y-hidden flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
           <div className="mobile-list flex-1 min-h-0 overflow-auto p-3">
             {data.map((bg) => (
               <div
@@ -248,19 +291,31 @@ export default function BaoGiaList() {
             ))}
           </div>
 
-          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-hidden overflow-y-hidden">
+            <table className={`${LIST_TABLE_CLASS} w-full`}>
+              <colgroup>
+                <col className="w-[63.778px]" />
+                <col className="w-[159.446px]" />
+                <col className="w-[137.523px]" />
+                <col className="w-[616.371px]" />
+                <col className="w-[304.404px]" />
+                <col className="w-[87.695px]" />
+                <col className="w-[100.5555px]" />
+                <col className="w-[235.1535px]" />
+                <col className="w-[103.64px]" />
+                <col className="w-[79.723px]" />
+              </colgroup>
               <thead>
                 <tr>
-                  <th className="table-header w-16">STT</th>
-                  <th className="table-header">Số báo giá</th>
-                  <th className="table-header">Ngày</th>
-                  <th className="table-header">Khách hàng</th>
-                  <th className="table-header">Dự án</th>
-                  <th className="table-header">Phiên bản</th>
-                  <th className="table-header">Mẫu</th>
-                  <th className="table-header text-right">Tổng (gồm thuế)</th>
-                  <th className="table-header">Trạng thái</th>
+                  <SortHeader column="stt" label="STT" />
+                  <SortHeader column="so_bao_gia" label="Số báo giá" />
+                  <SortHeader column="ngay_bao_gia" label="Ngày" />
+                  <SortHeader column="ten_cong_ty" label="Khách hàng" />
+                  <SortHeader column="ten_du_an" label="Dự án" />
+                  <SortHeader column="phien_ban" label="Phiên bản" />
+                  <SortHeader column="mau_bao_gia" label="Mẫu" />
+                  <SortHeader column="tong_thanh_toan" label="Tổng (gồm thuế)" align="right" />
+                  <SortHeader column="trang_thai" label="Trạng thái" />
                   <th className="table-header w-20"></th>
                 </tr>
               </thead>
@@ -275,7 +330,7 @@ export default function BaoGiaList() {
                     <td className="table-cell text-gray-500 font-medium align-top">
                       {bg.stt ? String(bg.stt).padStart(2, '0') : '--'}
                     </td>
-                    <td className={LIST_DOC_NO_CELL}>
+                    <td className={LIST_DOC_NO_CELL_LINE}>
                       <span className="text-gray-900">{bg.so_bao_gia}</span>
                     </td>
                     <td className={LIST_DATE_CELL}>{formatDate(bg.ngay_bao_gia)}</td>
@@ -284,7 +339,7 @@ export default function BaoGiaList() {
                     <td className="table-cell align-top">
                       <span className="badge-info">PB{bg.phien_ban}</span>
                     </td>
-                    <td className={`${LIST_WRAP_CELL} text-gray-500`}>{bg.mau_bao_gia || '--'}</td>
+                    <td className="table-cell whitespace-nowrap align-top text-gray-500">{bg.mau_bao_gia || '--'}</td>
                     <td className={`${LIST_MONEY_CELL} font-medium text-gray-900`}>
                       {formatVND(Number(bg.tong_thanh_toan) || 0)}
                     </td>

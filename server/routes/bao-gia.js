@@ -85,7 +85,25 @@ router.get('/bao-gia', async (req, res) => {
     const mauBaoGia = String(req.query.mau_bao_gia || '');
     const dateFrom = String(req.query.date_from || '');
     const dateTo = String(req.query.date_to || '');
+    const sortByRaw = String(req.query.sort_by || 'ngay_bao_gia').trim();
+    const sortDirRaw = String(req.query.sort_dir || 'desc').trim().toLowerCase();
     const { page, limit, offset } = parsePaging(req.query);
+    const sortMap = {
+      stt: 'bg.stt',
+      so_bao_gia: 'bg.so_bao_gia',
+      ngay_bao_gia: 'UNIX_TIMESTAMP(bg.ngay_bao_gia)',
+      ten_cong_ty: 'kh.ten_cong_ty',
+      ten_du_an: 'bg.ten_du_an',
+      phien_ban: 'bg.phien_ban',
+      mau_bao_gia: 'bg.mau_bao_gia',
+      trang_thai: 'CASE WHEN bg.hop_dong_id IS NULL THEN 0 ELSE 1 END',
+    };
+    const sortBy = sortByRaw === 'tong_thanh_toan' || sortByRaw in sortMap ? sortByRaw : 'ngay_bao_gia';
+    const sortDir = sortDirRaw === 'asc' ? 'ASC' : 'DESC';
+    const orderSecondary =
+      sortBy === 'ngay_bao_gia'
+        ? 'bg.id DESC'
+        : 'UNIX_TIMESTAMP(bg.ngay_bao_gia) DESC, bg.id DESC';
 
     const conditions = [];
     const params = [];
@@ -119,15 +137,9 @@ router.get('/bao-gia', async (req, res) => {
        LEFT JOIN khach_hang kh ON bg.khach_hang_id = kh.id ${where}`,
       params
     );
-    const rows = await query(
-      `SELECT bg.*, kh.ten_cong_ty FROM bao_gia bg
-       LEFT JOIN khach_hang kh ON bg.khach_hang_id = kh.id
-       ${where} ORDER BY UNIX_TIMESTAMP(bg.ngay_bao_gia) DESC, bg.id DESC ${sqlLimitOffset(limit, offset)}`,
-      params
-    );
-
-    if (rows.length > 0) {
-      const ids = rows.map((r) => r.id);
+    const attachTong = async (targetRows) => {
+      if (!targetRows.length) return;
+      const ids = targetRows.map((r) => r.id);
       const placeholders = ids.map(() => '?').join(',');
       const allChiTiet = await query(
         `SELECT * FROM bao_gia_chi_tiet WHERE bao_gia_id IN (${placeholders})`,
@@ -139,13 +151,42 @@ router.get('/bao-gia', async (req, res) => {
         list.push(ct);
         chiTietByBg.set(ct.bao_gia_id, list);
       }
-      for (const row of rows) {
+      for (const row of targetRows) {
         row.tong_thanh_toan = calcTongThanhToanBaoGia(
           chiTietByBg.get(row.id) || [],
           row.che_do_van_chuyen,
           row.phi_van_chuyen
         );
       }
+    };
+
+    let rows;
+    if (sortBy === 'tong_thanh_toan') {
+      const allRows = await query(
+        `SELECT bg.*, kh.ten_cong_ty FROM bao_gia bg
+         LEFT JOIN khach_hang kh ON bg.khach_hang_id = kh.id
+         ${where}`,
+        params
+      );
+      await attachTong(allRows);
+      const dir = sortDir === 'ASC' ? 1 : -1;
+      allRows.sort((a, b) => {
+        const diff = (Number(a.tong_thanh_toan) || 0) - (Number(b.tong_thanh_toan) || 0);
+        if (diff) return diff * dir;
+        const dateDiff =
+          new Date(b.ngay_bao_gia).getTime() - new Date(a.ngay_bao_gia).getTime();
+        if (dateDiff) return dateDiff;
+        return Number(b.id) - Number(a.id);
+      });
+      rows = allRows.slice(offset, offset + limit);
+    } else {
+      rows = await query(
+        `SELECT bg.*, kh.ten_cong_ty FROM bao_gia bg
+         LEFT JOIN khach_hang kh ON bg.khach_hang_id = kh.id
+         ${where} ORDER BY ${sortMap[sortBy]} ${sortDir}, ${orderSecondary} ${sqlLimitOffset(limit, offset)}`,
+        params
+      );
+      await attachTong(rows);
     }
 
     return res.json({ data: rows, total: countRow?.total || 0, page, limit });
