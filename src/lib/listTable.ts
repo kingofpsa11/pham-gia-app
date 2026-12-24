@@ -24,6 +24,15 @@ export const LIST_DOC_NO_CELL_LINE =
 
 export const LIST_DATE_CELL = 'table-cell whitespace-nowrap align-top text-gray-500';
 
+/** Cột ngày: đủ `dd/mm/yyyy` và tiêu đề một dòng, kể cả icon sắp xếp. */
+export const LIST_COL_DATE = 'w-[5.75rem]';
+
+/** Cột tên không đặt width: bảng table-fixed giao phần rộng còn lại cho cột này. */
+export const LIST_COL_NAME = '';
+
+/** Số HĐ bán dài nhất: `2208-2510/HĐKT/2024/HĐ-PG` = 195px + đệm 8px. */
+export const LIST_COL_DOC_HD = 'w-[12.75rem]';
+
 export const LIST_MONEY_CELL =
   'table-cell whitespace-nowrap align-top text-right tabular-nums';
 

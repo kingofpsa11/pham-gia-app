@@ -21,8 +21,11 @@ import {
   LIST_ACTION_BTN,
   LIST_BODY_CLASS,
   LIST_DATE_CELL,
-  LIST_DOC_NO_CELL,
+  LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
+  LIST_COL_DATE,
+  LIST_COL_DOC_HD,
+  LIST_COL_NAME,
   LIST_PAGE_SHELL,
   LIST_TABLE_CLASS,
   LIST_WRAP_CELL,
@@ -245,7 +248,7 @@ export default function HopDongList() {
     const active = sortBy === column;
     const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
     return (
-      <th className={`table-header ${align === 'right' ? 'text-right' : ''}`}>
+      <th className={`table-header whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}>
         <button
           type="button"
           onClick={() => toggleSort(column)}
@@ -432,7 +435,7 @@ export default function HopDongList() {
           action={{ label: 'Thêm hợp đồng', onClick: () => navigate('/hop-dong/tao-moi') }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+        <div className="card overflow-x-auto overflow-y-hidden flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
           <div className="mobile-list flex-1 min-h-0 overflow-auto p-3">
             {data.map((hd) => (
               <div
@@ -495,8 +498,19 @@ export default function HopDongList() {
             ))}
           </div>
 
-          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 overflow-hidden">
-            <table className={`${LIST_TABLE_CLASS} hop-dong-ban-list-table`}>
+          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-auto overflow-y-hidden">
+            <table className={`${LIST_TABLE_CLASS} hop-dong-ban-list-table min-w-[80rem]`} style={{ minWidth: '80rem' }}>
+              <colgroup>
+                <col className={LIST_COL_DOC_HD} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className="w-[9rem]" />
+                <col className="w-[6.5rem]" />
+                <col className="w-[9rem]" />
+                <col className="w-[8rem]" />
+                <col className="w-[8rem]" />
+                <col className="w-20" />
+              </colgroup>
               <thead>
                 <tr>
                   <SortHeader column="so_hop_dong" label="Số HĐ" />
@@ -522,7 +536,7 @@ export default function HopDongList() {
                     onAuxClick={(e) => handleRowAuxClick(e, hd.id)}
                     onContextMenu={(e) => handleRowContextMenu(e, hd.id)}
                   >
-                    <td className={LIST_DOC_NO_CELL}>
+                    <td className={LIST_DOC_NO_CELL_LINE}>
                       <span className="text-gray-900">{hd.so_hop_dong}</span>
                     </td>
                     <td className={LIST_DATE_CELL}>{formatDate(hd.ngay_hop_dong)}</td>
