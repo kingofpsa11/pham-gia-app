@@ -14,13 +14,23 @@ import {
 import { matchNhaCungCapByTen, parseHoaDonDienTuXml } from '../../lib/parseHoaDonXml';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
-import Pagination from '../../components/ui/Pagination';
+import ListTableFooter from '../../components/ui/ListTableFooter';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
 import NhaCungCapFilterField from '../../components/shared/NhaCungCapFilterField';
 import VatTuFilterField from '../../components/shared/VatTuFilterField';
 import HoaDonNhapViewModal from './HoaDonNhapViewModal';
 import HopDongMuaViewModal from '../hop-dong-mua/HopDongMuaViewModal';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_BODY_CLASS,
+  LIST_DATE_CELL,
+  LIST_DOC_NO_CELL,
+  LIST_MONEY_CELL,
+  LIST_PAGE_SHELL,
+  LIST_TABLE_CLASS,
+  LIST_WRAP_CELL,
+} from '../../lib/listTable';
 import {
   FileInput,
   FileUp,
@@ -36,7 +46,6 @@ import {
 } from 'lucide-react';
 import type { HoaDonNhap, NhaCungCap, HopDongMua, VatTu } from '../../types';
 
-const PAGE_SIZE = 10;
 
 /** Modal xem hóa đơn nhập / hợp đồng mua: khoảng 4/5 màn hình. */
 const VIEW_MODAL_PANEL =
@@ -225,6 +234,11 @@ export default function HoaDonNhapList() {
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && data.length === 0,
+    visibleCount: data.length,
+    totalCount,
+  });
 
   const [nhaCungCapList, setNhaCungCapList] = useState<NhaCungCap[]>([]);
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
@@ -307,7 +321,7 @@ export default function HoaDonNhapList() {
   /** primary = kế thừa thường; bo-sung = thêm dòng từ HĐ mua khác, giữ HĐ chính */
   const [inheritMode, setInheritMode] = useState<'primary' | 'bo-sung'>('primary');
 
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1);
 
   const fetchHoaDonNhap = useCallback(async () => {
     setLoading(true);
@@ -321,7 +335,7 @@ export default function HoaDonNhapList() {
         sort_by: sortBy,
         sort_dir: sortDir,
         page: currentPage,
-        limit: PAGE_SIZE,
+        limit: pageSize,
       });
       setData(rows || []);
       setTotalCount(total || 0);
@@ -339,6 +353,7 @@ export default function HoaDonNhapList() {
     sortBy,
     sortDir,
     currentPage,
+    pageSize,
     addToast,
   ]);
 
@@ -383,6 +398,10 @@ export default function HoaDonNhapList() {
   useEffect(() => {
     fetchHoaDonNhap();
   }, [fetchHoaDonNhap]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   useEffect(() => {
     nhaCungCapApi.list({ limit: 9999 }).then((r) => setNhaCungCapList((r.data as NhaCungCap[]) || []));
@@ -1424,8 +1443,8 @@ export default function HoaDonNhapList() {
     inheritCandidates.every((c) => inheritSelected[c.hop_dong_mua_chi_tiet_id]);
 
   return (
-    <div className="space-y-6">
-      <div className="page-header">
+    <div className={LIST_PAGE_SHELL}>
+      <div className="page-header shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Hóa đơn nhập</h1>
           <p className="mt-1 text-sm text-gray-500">
@@ -1461,7 +1480,7 @@ export default function HoaDonNhapList() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end">
+      <div className="flex flex-col gap-3 md:flex-row md:flex-nowrap md:items-end shrink-0">
         <div className="min-w-0 md:flex-[1.4] [&>div]:max-w-none">
           <label className="block text-xs font-medium text-gray-500 mb-1">Tìm kiếm</label>
           <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo số hóa đơn..." />
@@ -1527,10 +1546,26 @@ export default function HoaDonNhapList() {
         )}
       </div>
 
-      {loading || data.length > 0 ? (
-        <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full list-table-mua">
+      {loading && data.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+          <p className="text-sm text-gray-500">Đang tải...</p>
+        </div>
+      ) : data.length === 0 ? (
+        <EmptyState
+          icon={FileInput}
+          title="Chưa có hóa đơn nhập"
+          description="Tạo thủ công, kế thừa từ hợp đồng mua, hoặc nhập từ file XML HĐĐT"
+          action={{ label: 'Thêm hóa đơn nhập', onClick: openAddModal }}
+          secondaryAction={{
+            label: importingXml ? 'Đang đọc XML...' : 'Nhập XML',
+            onClick: triggerXmlImport,
+          }}
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+            <table className={LIST_TABLE_CLASS}>
               <thead>
                 <tr>
                   <SortHeader column="so_hoa_don" label="Số HĐN" />
@@ -1543,121 +1578,103 @@ export default function HoaDonNhapList() {
                   <th className="table-header w-24" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
-                {loading ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-sm text-gray-500">
-                      Đang tải...
+              <tbody className={LIST_BODY_CLASS}>
+                {data.map((hdn) => (
+                  <tr key={hdn.id} data-list-row="" className="hover:bg-gray-50">
+                    <td className={LIST_DOC_NO_CELL}>
+                      <button
+                        type="button"
+                        onClick={() => openViewModal(hdn)}
+                        className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                      >
+                        {hdn.so_hoa_don}
+                      </button>
                     </td>
-                  </tr>
-                ) : (
-                  data.map((hdn) => (
-                      <tr key={hdn.id} className="hover:bg-gray-50">
-                        <td className="table-cell">
+                    <td className={LIST_DATE_CELL}>{formatDate(hdn.ngay_nhap)}</td>
+                    <td className={LIST_WRAP_CELL}>
+                      {hdn.ten_nha_cung_cap || hdn.nha_cung_cap?.ten_nha_cung_cap || '—'}
+                    </td>
+                    <td className={LIST_DOC_NO_CELL}>
+                      {(() => {
+                        const hopDongs = hopDongMuaCuaHoaDon(hdn as HoaDonNhapListRow);
+                        if (!hopDongs.length) return '—';
+                        return (
+                          <span
+                            className="break-words"
+                            title={hopDongs.map((h) => h.so).join(', ')}
+                          >
+                            {hopDongs.map((h, idx) => (
+                              <span key={h.id}>
+                                {idx > 0 ? ', ' : null}
+                                <button
+                                  type="button"
+                                  onClick={() => openHopDongMuaModal(h.id)}
+                                  className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                                >
+                                  {h.so}
+                                </button>
+                              </span>
+                            ))}
+                          </span>
+                        );
+                      })()}
+                    </td>
+                    <td
+                      className={`${LIST_WRAP_CELL} text-gray-700`}
+                      title={tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow) || undefined}
+                    >
+                      {tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow)}
+                    </td>
+                    <td className={`${LIST_MONEY_CELL} font-semibold`}>
+                      {formatVND(hdn.tong_tien)}
+                    </td>
+                    <td className={`${LIST_WRAP_CELL} text-gray-500`}>
+                      {hdn.ghi_chu || '—'}
+                    </td>
+                    <td className="table-cell align-middle">
+                      <div className="flex justify-end gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => openViewModal(hdn)}
+                          className="p-0.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded"
+                          title="Xem chi tiết"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(hdn)}
+                          className="p-0.5 text-gray-400 hover:text-blue-600"
+                          title="Sửa"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {isAdmin() && (
                           <button
                             type="button"
-                            onClick={() => openViewModal(hdn)}
-                            className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                            onClick={() => setDeleteTarget(hdn)}
+                            className="p-0.5 text-gray-400 hover:text-red-600"
+                            title="Xóa"
                           >
-                            {hdn.so_hoa_don}
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        </td>
-                        <td className="table-cell text-gray-500">{formatDate(hdn.ngay_nhap)}</td>
-                        <td className="table-cell">
-                          {hdn.ten_nha_cung_cap || hdn.nha_cung_cap?.ten_nha_cung_cap || '—'}
-                        </td>
-                        <td className="table-cell text-gray-500 max-w-[220px]">
-                          {(() => {
-                            const hopDongs = hopDongMuaCuaHoaDon(hdn as HoaDonNhapListRow);
-                            if (!hopDongs.length) return '—';
-                            return (
-                              <span
-                                className="break-words"
-                                title={hopDongs.map((h) => h.so).join(', ')}
-                              >
-                                {hopDongs.map((h, idx) => (
-                                  <span key={h.id}>
-                                    {idx > 0 ? ', ' : null}
-                                    <button
-                                      type="button"
-                                      onClick={() => openHopDongMuaModal(h.id)}
-                                      className="font-medium text-blue-600 hover:text-blue-800 hover:underline"
-                                    >
-                                      {h.so}
-                                    </button>
-                                  </span>
-                                ))}
-                              </span>
-                            );
-                          })()}
-                        </td>
-                        <td
-                          className="table-cell text-gray-700 max-w-[14rem] truncate"
-                          title={tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow) || undefined}
-                        >
-                          {tenDuAnCuaHoaDon(hdn as HoaDonNhapListRow)}
-                        </td>
-                        <td className="table-cell text-right font-semibold">
-                          {formatVND(hdn.tong_tien)}
-                        </td>
-                        <td className="table-cell text-gray-500 max-w-[160px] truncate">
-                          {hdn.ghi_chu || '—'}
-                        </td>
-                        <td className="table-cell">
-                          <div className="flex justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openViewModal(hdn)}
-                              className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg"
-                              title="Xem chi tiết"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(hdn)}
-                              className="p-1.5 text-gray-400 hover:text-blue-600"
-                              title="Sửa"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            {isAdmin() && (
-                              <button
-                                type="button"
-                                onClick={() => setDeleteTarget(hdn)}
-                                className="p-1.5 text-gray-400 hover:text-red-600"
-                                title="Xóa"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                  ))
-                )}
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
-          {totalPages > 1 && (
-            <Pagination
-              currentPage={currentPage}
-              totalPages={totalPages}
-              onPageChange={setCurrentPage}
-            />
-          )}
+          <ListTableFooter
+            total={totalCount}
+            unit="hóa đơn"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={FileInput}
-          title="Chưa có hóa đơn nhập"
-          description="Tạo thủ công, kế thừa từ hợp đồng mua, hoặc nhập từ file XML HĐĐT"
-          action={{ label: 'Thêm hóa đơn nhập', onClick: openAddModal }}
-          secondaryAction={{
-            label: importingXml ? 'Đang đọc XML...' : 'Nhập XML',
-            onClick: triggerXmlImport,
-          }}
-        />
       )}
 
       <HoaDonNhapViewModal

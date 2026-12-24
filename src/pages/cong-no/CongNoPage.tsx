@@ -6,7 +6,16 @@ import { textMatchesQuery } from '../../lib/searchText';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
 import EmptyState from '../../components/ui/EmptyState';
+import ListTableFooter from '../../components/ui/ListTableFooter';
 import { Receipt, ArrowUpRight, ArrowDownRight, Users, FileText } from 'lucide-react';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_BODY_CLASS,
+  LIST_DOC_NO_CELL,
+  LIST_MONEY_CELL,
+  LIST_PAGE_SHELL,
+  LIST_TABLE_CLASS,
+} from '../../lib/listTable';
 import type { PhieuGiaoHang, DongTienMoi } from '../../types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -82,6 +91,7 @@ export default function CongNoPage() {
   const [dateTo, setDateTo] = useState(getTodayInputValue);
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailCustomer, setDetailCustomer] = useState<CustomerDebt | null>(null);
@@ -113,6 +123,10 @@ export default function CongNoPage() {
     fetchData();
   }, [fetchData]);
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, filterMode, dateFrom, dateTo]);
+
   // Đồng bộ modal khi đổi kỳ / reload danh sách
   useEffect(() => {
     if (!detailOpen || !detailCustomer) return;
@@ -134,6 +148,18 @@ export default function CongNoPage() {
     if (filterMode === 'paid' && cuoi > 0) return false;
     return true;
   });
+
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && customerDebts.length === 0,
+    visibleCount: filteredDebts.length,
+    totalCount: filteredDebts.length,
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredDebts.length / pageSize) || 1);
+  const pageRows = filteredDebts.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const periodPgh = useMemo(() => {
     return phieuGiaoHangDetails.filter((pgh) => {
@@ -184,15 +210,15 @@ export default function CongNoPage() {
       : 'Toàn thời gian';
 
   return (
-    <div className="space-y-6">
-      <div>
+    <div className={LIST_PAGE_SHELL}>
+      <div className="shrink-0">
         <h1 className="text-2xl font-bold text-gray-900">Công nợ phải thu</h1>
         <p className="mt-1 text-sm text-gray-500">
           Theo kỳ {kyLabel} — chọn khách hàng để xem chi tiết
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 shrink-0">
         <div className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-amber-50 flex items-center justify-center">
@@ -242,7 +268,7 @@ export default function CongNoPage() {
         </div>
       </div>
 
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 shrink-0">
         <div className="flex flex-col sm:flex-row items-start sm:items-end gap-3 flex-wrap">
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">Từ ngày</label>
@@ -303,67 +329,72 @@ export default function CongNoPage() {
         </div>
       </div>
 
-      {loading || filteredDebts.length > 0 ? (
-        <div className="overflow-x-auto rounded-lg border border-gray-200">
-          <table className="w-full list-table-mua">
-            <thead>
-              <tr>
-                <th className="table-header">Khách hàng</th>
-                <th className="table-header text-right">Đầu kỳ</th>
-                <th className="table-header text-right">PS tăng (giao hàng)</th>
-                <th className="table-header text-right">PS giảm (thu tiền)</th>
-                <th className="table-header text-right">Cuối kỳ</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-200">
-              {loading ? (
+      {loading && customerDebts.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+          <p className="text-sm text-gray-500">Đang tải...</p>
+        </div>
+      ) : filteredDebts.length === 0 ? (
+        <EmptyState
+          icon={Receipt}
+          title="Không có công nợ"
+          description="Chưa có dữ liệu công nợ trong kỳ đã chọn"
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+            <table className={LIST_TABLE_CLASS}>
+              <thead>
                 <tr>
-                  <td colSpan={5} className="py-12 text-center">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                      <p className="text-sm text-gray-500">Đang tải...</p>
-                    </div>
-                  </td>
+                  <th className="table-header">Khách hàng</th>
+                  <th className="table-header text-right">Đầu kỳ</th>
+                  <th className="table-header text-right">PS tăng (giao hàng)</th>
+                  <th className="table-header text-right">PS giảm (thu tiền)</th>
+                  <th className="table-header text-right">Cuối kỳ</th>
                 </tr>
-              ) : (
-                filteredDebts.map((debt) => {
+              </thead>
+              <tbody className={LIST_BODY_CLASS}>
+                {pageRows.map((debt) => {
                   const cuoi = debt.cong_no_cuoi_ky ?? debt.con_phai_thu;
                   return (
                     <tr
                       key={debt.khach_hang_id}
+                      data-list-row=""
                       className="hover:bg-gray-50 transition-colors cursor-pointer"
                       onClick={() => openDetailModal(debt)}
                     >
-                      <td className="table-cell">
-                        <span className="font-medium text-gray-900">{customerLabel(debt)}</span>
+                      <td className={LIST_DOC_NO_CELL}>
+                        <span className="text-gray-900">{customerLabel(debt)}</span>
                       </td>
-                      <td className="table-cell text-right whitespace-nowrap text-gray-900">
+                      <td className={`${LIST_MONEY_CELL} text-gray-900`}>
                         {formatVND(debt.cong_no_dau_ky || 0)}
                       </td>
-                      <td className="table-cell text-right whitespace-nowrap text-orange-700">
+                      <td className={`${LIST_MONEY_CELL} text-orange-700`}>
                         {formatVND(debt.phat_sinh_tang || 0)}
                       </td>
-                      <td className="table-cell text-right whitespace-nowrap text-green-600">
+                      <td className={`${LIST_MONEY_CELL} text-green-600`}>
                         {formatVND(debt.phat_sinh_giam || 0)}
                       </td>
-                      <td className="table-cell text-right whitespace-nowrap">
+                      <td className={LIST_MONEY_CELL}>
                         <span className={`font-semibold ${amountClass(cuoi)}`}>
                           {formatVND(cuoi)}
                         </span>
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          </div>
+          <ListTableFooter
+            total={filteredDebts.length}
+            unit="khách hàng"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={Receipt}
-          title="Không có công nợ"
-          description="Chưa có dữ liệu công nợ trong kỳ đã chọn"
-        />
       )}
 
       <Modal

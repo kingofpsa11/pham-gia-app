@@ -4,7 +4,7 @@ import { useToastStore } from '../../store/toast';
 import { useAuthStore } from '../../store/auth';
 import Modal from '../../components/ui/Modal';
 import SearchInput from '../../components/ui/SearchInput';
-import Pagination from '../../components/ui/Pagination';
+import ListTableFooter from '../../components/ui/ListTableFooter';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import EmptyState from '../../components/ui/EmptyState';
 import VatTuFilterField from '../../components/shared/VatTuFilterField';
@@ -21,9 +21,17 @@ import {
   ArrowDown,
 } from 'lucide-react';
 import { formatNumber } from '../../lib/utils';
+import { useFitListPageSize } from '../../hooks/useFitListPageSize';
+import {
+  LIST_ACTION_BTN,
+  LIST_BODY_CLASS,
+  LIST_DOC_NO_CELL,
+  LIST_MONEY_CELL,
+  LIST_PAGE_SHELL,
+  LIST_TABLE_CLASS,
+  LIST_WRAP_CELL,
+} from '../../lib/listTable';
 import type { VatTu } from '../../types';
-
-const PAGE_SIZE = 10;
 
 interface FormValues {
   ma_vat_tu: string;
@@ -52,6 +60,11 @@ export default function VatTuList() {
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const { pageSize, tableWrapRef } = useFitListPageSize({
+    loading: loading && data.length === 0,
+    visibleCount: data.length,
+    totalCount,
+  });
   const [sortBy, setSortBy] = useState('ten_vat_tu');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -79,7 +92,7 @@ export default function VatTuList() {
   const [merging, setMerging] = useState(false);
   const [syncingHdBan, setSyncingHdBan] = useState(false);
 
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize) || 1);
 
   const fetchVatTu = useCallback(async () => {
     setLoading(true);
@@ -87,7 +100,7 @@ export default function VatTuList() {
       const { data: rows, total } = await vatTuApi.list({
         search: search.trim() || undefined,
         page: currentPage,
-        limit: PAGE_SIZE,
+        limit: pageSize,
         sort_by: sortBy,
         sort_dir: sortDir,
       });
@@ -100,7 +113,7 @@ export default function VatTuList() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, search, sortBy, sortDir, addToast]);
+  }, [currentPage, pageSize, search, sortBy, sortDir, addToast]);
 
   function toggleSort(column: string) {
     setCurrentPage(1);
@@ -170,6 +183,10 @@ export default function VatTuList() {
   useEffect(() => {
     setCurrentPage(1);
   }, [search, sortBy, sortDir]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   async function openAddModal() {
     setEditingId(null);
@@ -368,8 +385,8 @@ export default function VatTuList() {
   const mergeTon = mergeItems.reduce((s, v) => s + (Number(v.ton_kho) || 0), 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
+    <div className={LIST_PAGE_SHELL}>
+      <div className="flex items-center justify-between gap-3 flex-wrap shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Vật tư</h1>
           <p className="mt-1 text-sm text-gray-500">Quản lý danh sách vật tư và tồn kho</p>
@@ -396,7 +413,7 @@ export default function VatTuList() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 shrink-0">
         <div className="bg-white rounded-xl border border-gray-200 p-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center">
@@ -434,7 +451,7 @@ export default function VatTuList() {
         </div>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-4 shrink-0">
         <SearchInput
           value={search}
           onChange={setSearch}
@@ -442,10 +459,22 @@ export default function VatTuList() {
         />
       </div>
 
-      {loading || data.length > 0 ? (
-        <div className="space-y-4">
-          <div className="overflow-x-auto rounded-lg border border-gray-200">
-            <table className="w-full min-w-[640px] list-table-mua">
+      {loading && data.length === 0 ? (
+        <div className="flex-1 min-h-0 py-12 flex flex-col items-center justify-center gap-3">
+          <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
+          <p className="text-sm text-gray-500">Đang tải...</p>
+        </div>
+      ) : data.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title="Chưa có vật tư"
+          description="Bắt đầu thêm vật tư để quản lý tồn kho"
+          action={{ label: 'Thêm vật tư', onClick: openAddModal }}
+        />
+      ) : (
+        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+            <table className={LIST_TABLE_CLASS}>
               <thead>
                 <tr>
                   <SortHeader column="ma_vat_tu" label="Mã" />
@@ -455,77 +484,59 @@ export default function VatTuList() {
                   <th className="table-header w-28"></th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
-                {loading ? (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center">
-                      <div className="flex flex-col items-center gap-3">
-                        <div className="w-8 h-8 border-4 border-primary-200 border-t-primary-600 rounded-full animate-spin" />
-                        <p className="text-sm text-gray-500">Đang tải...</p>
+              <tbody className={LIST_BODY_CLASS}>
+                {data.map((vt) => (
+                  <tr key={vt.id} data-list-row="" className="hover:bg-gray-50 transition-colors">
+                    <td className={LIST_DOC_NO_CELL}>
+                      <span className="text-gray-900">{vt.ma_vat_tu}</span>
+                    </td>
+                    <td className={LIST_WRAP_CELL}>{tenVatTuDisplay(vt)}</td>
+                    <td className="table-cell align-top">{vt.don_vi_tinh || '—'}</td>
+                    <td className={LIST_MONEY_CELL}>
+                      <span
+                        className={
+                          vt.ton_kho > 0
+                            ? 'text-green-600 font-semibold'
+                            : 'text-red-600 font-semibold'
+                        }
+                      >
+                        {formatNumber(vt.ton_kho ?? 0)}
+                      </span>
+                    </td>
+                    <td className="table-cell align-middle">
+                      <div className="flex items-center justify-end gap-0.5">
+                        <button
+                          onClick={() => openEditModal(vt)}
+                          className={`${LIST_ACTION_BTN} hover:text-primary-600`}
+                          title="Sửa"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        {isAdmin() && (
+                          <button
+                            onClick={() => setDeleteTarget(vt)}
+                            className={`${LIST_ACTION_BTN} hover:text-red-600`}
+                            title="Xóa"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
-                ) : (
-                  data.map((vt) => (
-                    <tr key={vt.id} className="hover:bg-gray-50 transition-colors">
-                      <td className="table-cell">
-                        <span className="font-medium text-gray-900">{vt.ma_vat_tu}</span>
-                      </td>
-                      <td className="table-cell">{tenVatTuDisplay(vt)}</td>
-                      <td className="table-cell">{vt.don_vi_tinh || '—'}</td>
-                      <td className="table-cell text-right">
-                        <span
-                          className={
-                            vt.ton_kho > 0
-                              ? 'text-green-600 font-semibold'
-                              : 'text-red-600 font-semibold'
-                          }
-                        >
-                          {formatNumber(vt.ton_kho ?? 0)}
-                        </span>
-                      </td>
-                      <td className="table-cell">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => openEditModal(vt)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-primary-600 hover:bg-primary-50 transition-colors"
-                            title="Sửa"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          {isAdmin() && (
-                            <button
-                              onClick={() => setDeleteTarget(vt)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
-                              title="Xóa"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
-
-          {totalPages > 1 && (
-            <Pagination
-              currentPage={currentPage}
-              totalPages={totalPages}
-              onPageChange={setCurrentPage}
-            />
-          )}
+          <ListTableFooter
+            total={totalCount}
+            unit="vật tư"
+            page={currentPage}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+          />
         </div>
-      ) : (
-        <EmptyState
-          icon={Package}
-          title="Chưa có vật tư"
-          description="Bắt đầu thêm vật tư để quản lý tồn kho"
-          action={{ label: 'Thêm vật tư', onClick: openAddModal }}
-        />
       )}
 
       <Modal
