@@ -176,7 +176,73 @@ async function phieuStockLechDongPhieu(pnhId, lines) {
 /**
  * Kiểm tra trước khi lưu: mọi dòng phiếu nhập / hóa đơn nhập phải ghép được 1-1 với dòng HĐ còn lại.
  */
-export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
+export async function linkedContractPriceOrQtyChanged(hdmId, chiTietPayload) {
+  const oldLines = await loadOldContractLines(hdmId);
+  const oldById = new Map((oldLines || []).map((l) => [Number(l.id), l]));
+  for (const ct of chiTietPayload || []) {
+    const id = Number(ct.id) || 0;
+    const old = oldById.get(id);
+    if (!old) continue;
+    if (!nearlyEqual(ct.so_luong, old.so_luong) || !nearlyEqual(ct.don_gia, old.don_gia)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Dòng vật tư cũ có số lượng sau khi sửa lớn hơn số lượng trên hóa đơn nhập liên kết.
+ * Chỉ so dòng cũ. Dòng mới không làm hóa đơn bị xóa hay phải chọn.
+ */
+export async function linkedOldLineQtyOverInvoice(hdmId, chiTietPayload) {
+  const linked = await loadLinkedChungTu(hdmId);
+  const items = [];
+  if (!linked.hoa_don_nhap.length) return { over: false, items };
+
+  const oldLines = await loadOldContractLines(hdmId);
+  const keepIds = intendedKeepIds(chiTietPayload, oldLines);
+  const payloadById = payloadLineById(chiTietPayload);
+
+  for (const hdn of linked.hoa_don_nhap) {
+    const lines = await loadHoaDonLines(hdn.id);
+    const used = new Set();
+    for (const line of lines || []) {
+      const matched = matchDocLine(line, oldLines, keepIds, used);
+      if (!matched.ok) continue;
+      used.add(matched.hopDongChiTietId);
+      const next = payloadById.get(matched.hopDongChiTietId);
+      if (!next) continue;
+      const nextQty = num(next.so_luong);
+      const invoiceQty = num(line.so_luong);
+      if (nextQty - invoiceQty > 1e-6) {
+        items.push({
+          hop_dong_mua_chi_tiet_id: matched.hopDongChiTietId,
+          ten_san_pham: text(next.ten_san_pham) || text(matched.oldLine.ten_san_pham),
+          so_luong_moi: nextQty,
+          so_luong_hoa_don: invoiceQty,
+          so_hoa_don: hdn.so_hoa_don || `#${hdn.id}`,
+        });
+      }
+    }
+  }
+
+  return { over: items.length > 0, items };
+}
+
+export async function deleteLinkedHoaDonNhap(hoaDonList) {
+  const deleted = [];
+  for (const hdn of hoaDonList || []) {
+    const id = Number(hdn.id);
+    if (!(id > 0)) continue;
+    await query(`UPDATE phieu_nhap_hang SET hoa_don_nhap_id = NULL WHERE hoa_don_nhap_id = ?`, [id]);
+    await query(`DELETE FROM hoa_don_nhap_chi_tiet WHERE hoa_don_nhap_id = ?`, [id]);
+    await query(`DELETE FROM hoa_don_nhap WHERE id = ?`, [id]);
+    deleted.push(hdn.so_hoa_don || `#${id}`);
+  }
+  return deleted;
+}
+
+export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload, options = {}) {
   const linked = await loadLinkedChungTu(hdmId);
   const oldLines = await loadOldContractLines(hdmId);
   if (!linked.phieu_nhap.length && !linked.hoa_don_nhap.length) {
@@ -216,22 +282,39 @@ export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
     }
   }
 
-  for (const hdn of linked.hoa_don_nhap) {
-    const lines = await loadHoaDonLines(hdn.id);
-    const used = new Set();
-    for (const line of lines || []) {
-      const matched = matchDocLine(line, oldLines, keepIds, used);
-      if (!matched.ok) {
-        problems.push(`Hóa đơn ${hdn.so_hoa_don || '#' + hdn.id}: ${matched.reason}`);
-        continue;
+  if (!options.skipInvoiceChecks) {
+    for (const hdn of linked.hoa_don_nhap) {
+      const lines = await loadHoaDonLines(hdn.id);
+      const used = new Set();
+      for (const line of lines || []) {
+        const matched = matchDocLine(line, oldLines, keepIds, used);
+        if (!matched.ok) {
+          problems.push(`Hóa đơn ${hdn.so_hoa_don || '#' + hdn.id}: ${matched.reason}`);
+          continue;
+        }
+        used.add(matched.hopDongChiTietId);
+        const next = payloadById.get(matched.hopDongChiTietId);
+        const nextVt = Number(next?.vat_tu_id) || 0;
+        if (!(nextVt > 0)) {
+          problems.push(
+            `Hóa đơn ${hdn.so_hoa_don || '#' + hdn.id}: dòng hợp đồng sau khi sửa chưa có mã sản phẩm nên không cập nhật được hóa đơn nhập.`,
+          );
+        }
       }
-      used.add(matched.hopDongChiTietId);
-      const next = payloadById.get(matched.hopDongChiTietId);
-      const nextVt = Number(next?.vat_tu_id) || 0;
-      if (!(nextVt > 0)) {
-        problems.push(
-          `Hóa đơn ${hdn.so_hoa_don || '#' + hdn.id}: dòng hợp đồng sau khi sửa chưa có mã sản phẩm nên không cập nhật được hóa đơn nhập.`,
-        );
+    }
+  }
+
+  if (linked.phieu_nhap.length) {
+    const oldIds = new Set((oldLines || []).map((l) => Number(l.id)));
+    for (const ct of chiTietPayload || []) {
+      const id = Number(ct.id) || 0;
+      if (id > 0 && oldIds.has(id)) continue;
+      const ten = text(ct.ten_san_pham) || text(ct.ten_vat_tu) || text(ct.ten_theo_vat_tu) || 'dòng mới';
+      if (!(Number(ct.vat_tu_id) > 0)) {
+        problems.push(`Dòng mới «${ten}» chưa có mã sản phẩm nên không thêm được vào phiếu nhập.`);
+      }
+      if (!(num(ct.so_luong) > 0)) {
+        problems.push(`Dòng mới «${ten}» phải có số lượng lớn hơn 0 để thêm vào phiếu nhập.`);
       }
     }
   }
@@ -243,6 +326,23 @@ export async function assertCanSyncLinkedChungTu(hdmId, chiTietPayload) {
   }
 
   return { linked, oldLines };
+}
+
+/** Dòng hợp đồng vừa thêm, chưa có trong bản trước khi lưu. */
+export function addedContractLines(oldLines, newLines) {
+  const oldIds = new Set((oldLines || []).map((l) => Number(l.id)));
+  return (newLines || []).filter((l) => !oldIds.has(Number(l.id)));
+}
+
+/**
+ * Hợp đồng có nhiều phiếu thì chỉ thêm dòng mới vào phiếu mới nhất,
+ * để không nhân số lượng nhập và tồn kho.
+ */
+export function receiptsForAddedLines(phieuNhap) {
+  const list = [...(phieuNhap || [])];
+  if (list.length <= 1) return list;
+  list.sort((a, b) => Number(a.id) - Number(b.id));
+  return [list[list.length - 1]];
 }
 
 function nextNameFromContract(oldLine, nextLine) {
@@ -293,7 +393,7 @@ async function rebuildPhieuStock(pnhId) {
  * Sau khi lưu HĐ: cập nhật mã SP và các trường chứng từ đang lấy từ dòng HĐ.
  * Giữ số phiếu, số hóa đơn, ngày và ghi chú.
  */
-export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
+export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines, options = {}) {
   const linked = await loadLinkedChungTu(hdmId);
   const newLines = await query(
     `SELECT ct.id, ct.vat_tu_id, ct.ten_san_pham, ct.ten_tren_hoa_don, ct.don_vi, ct.so_luong, ct.don_gia, ct.thue_suat,
@@ -359,6 +459,42 @@ export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
     phieuUpdated += 1;
   }
 
+  const addedLines = addedContractLines(oldLines, newLines);
+  if (addedLines.length) {
+    for (const pnh of receiptsForAddedLines(linked.phieu_nhap)) {
+      let inserted = false;
+      for (const line of addedLines) {
+        const vatTuId = Number(line.vat_tu_id) || 0;
+        const qty = num(line.so_luong);
+        if (!(vatTuId > 0) || !(qty > 0)) {
+          throw httpError(
+            `Phiếu ${pnh.so_phieu || '#' + pnh.id}: dòng mới «${text(line.ten_san_pham) || line.id}» thiếu mã sản phẩm hoặc số lượng.`,
+          );
+        }
+        const existing = await queryOne(
+          `SELECT id FROM phieu_nhap_hang_chi_tiet
+           WHERE phieu_nhap_hang_id = ? AND hop_dong_mua_chi_tiet_id = ?
+           LIMIT 1`,
+          [pnh.id, line.id],
+        );
+        if (existing?.id) continue;
+        await query(
+          `INSERT INTO phieu_nhap_hang_chi_tiet
+            (phieu_nhap_hang_id, vat_tu_id, hop_dong_mua_chi_tiet_id, so_luong, don_gia, ghi_chu)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [pnh.id, vatTuId, line.id, qty, line.don_gia ?? null, ''],
+        );
+        inserted = true;
+      }
+      if (inserted) {
+        await rebuildPhieuStock(pnh.id);
+      }
+    }
+  }
+
+  // Hóa đơn nhập chỉ cập nhật dòng đã có. Dòng sản phẩm mới không được thêm vào hóa đơn.
+  // Đổi đơn giá hoặc số lượng thì hóa đơn bị xóa sau khi phiếu nhập đã cập nhật.
+  if (!options.skipInvoice) {
   for (const hdn of linked.hoa_don_nhap) {
     const lines = await loadHoaDonLines(hdn.id);
     const used = new Set();
@@ -418,6 +554,7 @@ export async function syncLinkedChungTuFromHopDongMua(hdmId, oldLines) {
       await query(`UPDATE hoa_don_nhap SET tong_tien = ? WHERE id = ?`, [num(sumRow?.tong), hdn.id]);
     }
     hoaDonUpdated += 1;
+  }
   }
 
   return {

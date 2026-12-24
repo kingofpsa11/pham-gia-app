@@ -47,6 +47,60 @@ function vatTuPickText(vt: VatTu): string {
   return vt.ten_vat_tu || vt.ten_theo_hop_dong_mua || '';
 }
 
+function nearlyEqualQty(a: number, b: number): boolean {
+  return Math.abs(Number(a) - Number(b)) < 1e-6;
+}
+
+/** Dòng cũ có số lượng sau sửa lớn hơn số lượng trên hóa đơn nhập. */
+function oldLinesQtyOverInvoice(
+  payloadLines: Array<{ id?: number; ten_san_pham?: string; so_luong?: number; don_gia?: number; vat_tu_id?: number | null }>,
+  savedLines: Array<{ id?: number; so_luong?: number; don_gia?: number }>,
+  invoiceLines: Array<{
+    hop_dong_mua_chi_tiet_id?: number | null;
+    vat_tu_id?: number | null;
+    so_luong?: number;
+    so_hoa_don?: string;
+  }>,
+): { priceOrQtyChanged: boolean; items: Array<{ ten: string; soLuongMoi: number; soLuongHoaDon: number; soHoaDon: string }> } {
+  const savedById = new Map(
+    (savedLines || []).filter((l) => Number(l.id) > 0).map((l) => [Number(l.id), l]),
+  );
+  let priceOrQtyChanged = false;
+  for (const line of payloadLines || []) {
+    const id = Number(line.id) || 0;
+    const old = savedById.get(id);
+    if (!old) continue;
+    if (!nearlyEqualQty(Number(line.so_luong), Number(old.so_luong)) || !nearlyEqualQty(Number(line.don_gia), Number(old.don_gia))) {
+      priceOrQtyChanged = true;
+    }
+  }
+
+  const items: Array<{ ten: string; soLuongMoi: number; soLuongHoaDon: number; soHoaDon: string }> = [];
+  if (!priceOrQtyChanged) return { priceOrQtyChanged, items };
+
+  for (const inv of invoiceLines || []) {
+    const fk = Number(inv.hop_dong_mua_chi_tiet_id) || 0;
+    let matched = fk > 0 ? (payloadLines || []).find((l) => Number(l.id) === fk) : undefined;
+    if (!matched) {
+      const vt = Number(inv.vat_tu_id) || 0;
+      const candidates = (payloadLines || []).filter((l) => Number(l.id) > 0 && Number(l.vat_tu_id) === vt);
+      if (candidates.length === 1) matched = candidates[0];
+    }
+    if (!matched) continue;
+    const nextQty = Number(matched.so_luong) || 0;
+    const invoiceQty = Number(inv.so_luong) || 0;
+    if (nextQty - invoiceQty > 1e-6) {
+      items.push({
+        ten: String(matched.ten_san_pham || 'vật tư cũ'),
+        soLuongMoi: nextQty,
+        soLuongHoaDon: invoiceQty,
+        soHoaDon: String(inv.so_hoa_don || ''),
+      });
+    }
+  }
+  return { priceOrQtyChanged, items };
+}
+
 function emptyRow(): ChiTietRow {
   return {
     tempId: crypto.randomUUID(),
@@ -86,8 +140,13 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   const [vatTuList, setVatTuList] = useState<VatTu[]>([]);
   const [linkedPromptOpen, setLinkedPromptOpen] = useState(false);
   const [linkedPromptText, setLinkedPromptText] = useState('');
-  /** Đã có phiếu nhập hoặc hóa đơn nhập: chỉ sửa mã, tên vật tư và tên theo HĐ. */
+  const [linkedPromptNeedInvoiceChoice, setLinkedPromptNeedInvoiceChoice] = useState(false);
+  /** Đã có phiếu nhập hoặc hóa đơn nhập: được sửa đơn giá, số lượng, đơn vị. VAT và xóa dòng cũ vẫn khóa. */
   const [khoaDongLienKet, setKhoaDongLienKet] = useState(false);
+
+  function dongCuBiKhoa(row: ChiTietRow): boolean {
+    return khoaDongLienKet && Boolean(row.id);
+  }
   const pendingPayloadRef = useRef<any>(null);
   /** Chỉ dùng khi tạo mới: lưu HĐ mua xong lập luôn phiếu nhập (tăng tồn). */
   const [taoPhieuNhap, setTaoPhieuNhap] = useState(false);
@@ -213,9 +272,8 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           row.ten_san_pham.trim() === (row.ten_theo_vat_tu || '').trim();
         const oldUnit = (row.don_vi_goc || '').trim();
         const syncDonVi =
-          !khoaDongLienKet &&
-          (!(row.don_vi || '').trim() ||
-            (oldUnit !== '' && row.don_vi.trim() === oldUnit));
+          !(row.don_vi || '').trim() ||
+          (oldUnit !== '' && row.don_vi.trim() === oldUnit);
         return {
           ...row,
           vat_tu_id: Number(vatTuId),
@@ -224,7 +282,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           ten_csdl_goc: tenCsdl,
           ten_san_pham: syncTenHd ? tenCsdl : row.ten_san_pham,
           don_vi: syncDonVi ? picked.don_vi_tinh || row.don_vi : row.don_vi,
-          don_vi_goc: khoaDongLienKet ? row.don_vi_goc : picked.don_vi_tinh || row.don_vi_goc || '',
+          don_vi_goc: picked.don_vi_tinh || row.don_vi_goc || '',
         };
       }),
     );
@@ -237,15 +295,12 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function updateRow(tempId: string, field: keyof ChiTietRow, value: string | number | boolean) {
-    if (
-      khoaDongLienKet &&
-      (field === 'don_vi' || field === 'so_luong' || field === 'don_gia' || field === 'thue_suat')
-    ) {
-      return;
-    }
     setChiTiet((prev) =>
       prev.map((row) => {
         if (row.tempId !== tempId) return row;
+        if (dongCuBiKhoa(row) && field === 'thue_suat') {
+          return row;
+        }
         const updated = { ...row, [field]: value } as ChiTietRow;
         updated.thanh_tien = calcThanhTien(Number(updated.so_luong), Number(updated.don_gia));
         return updated;
@@ -254,7 +309,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function insertRowAfter(afterTempId: string | null) {
-    if (khoaDongLienKet) return;
     const newRow = emptyRow();
     setChiTiet((prev) => {
       if (afterTempId === null) return [newRow, ...prev];
@@ -266,9 +320,10 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
   }
 
   function removeRow(tempId: string) {
-    if (khoaDongLienKet) return;
     setChiTiet((prev) => {
       if (prev.length <= 1) return prev;
+      const row = prev.find((r) => r.tempId === tempId);
+      if (row && dongCuBiKhoa(row)) return prev;
       return prev.filter((r) => r.tempId !== tempId);
     });
   }
@@ -394,9 +449,29 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
             );
           }
           pendingPayloadRef.current = payload;
-          setLinkedPromptText(
-            `Hợp đồng này đang liên kết ${parts.join(' và ')}. Chỉ được sửa mã vật tư, tên vật tư và tên theo hợp đồng. Lưu sẽ cập nhật các chứng từ đó. Số lượng, đơn vị, đơn giá và VAT giữ nguyên. Số phiếu, số hóa đơn và ngày được giữ nguyên.`,
+          const over = oldLinesQtyOverInvoice(
+            payload.chi_tiet,
+            (detailRes.data?.chi_tiet || []) as Array<{ id?: number; so_luong?: number; don_gia?: number }>,
+            (detailRes.data?.hoa_don_nhap_dong || []) as Array<{
+              hop_dong_mua_chi_tiet_id?: number | null;
+              vat_tu_id?: number | null;
+              so_luong?: number;
+              so_hoa_don?: string;
+            }>,
           );
+          if (hoaDon.length && over.items.length) {
+            const first = over.items[0];
+            const invoiceLabel = first.soHoaDon ? `hóa đơn ${first.soHoaDon}` : 'hóa đơn nhập';
+            setLinkedPromptNeedInvoiceChoice(true);
+            setLinkedPromptText(
+              `Số lượng sau khi sửa của «${first.ten}» là ${first.soLuongMoi}, lớn hơn số lượng ${first.soLuongHoaDon} trên ${invoiceLabel}. Hóa đơn sẽ không bị xóa tự động. Chọn giữ hóa đơn hoặc xóa hóa đơn. Phiếu nhập vẫn được cập nhật. Dòng mới chỉ thêm vào phiếu nhập.`,
+            );
+          } else {
+            setLinkedPromptNeedInvoiceChoice(false);
+            setLinkedPromptText(
+              `Hợp đồng này đang liên kết ${parts.join(' và ')}. Được sửa đơn giá, số lượng và đơn vị. Nếu chỉ đổi mã vật tư, lưu sẽ cập nhật cả phiếu nhập và hóa đơn nhập. Nếu đổi đơn vị, lưu sẽ cập nhật hóa đơn nhập; phiếu nhập không lưu đơn vị. Nếu đổi đơn giá hoặc số lượng, lưu sẽ cập nhật phiếu nhập và xóa hóa đơn nhập. Nếu số lượng sau khi sửa của vật tư cũ lớn hơn trên hóa đơn, lưu sẽ hỏi giữ hay xóa hóa đơn. Dòng mới chỉ thêm vào phiếu nhập. VAT dòng cũ giữ nguyên. Không xóa dòng cũ. Số phiếu và ngày phiếu được giữ nguyên.`,
+            );
+          }
           setLinkedPromptOpen(true);
           setSaving(false);
           return;
@@ -476,10 +551,13 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
       hoa_don_nhap?: number;
       so_phieu?: string[];
       so_hoa_don?: string[];
+      hoa_don_da_xoa?: string[];
+      hoa_don_da_giu?: boolean;
     } | null;
   }) {
     const soPhieu = (result.cap_nhat_chung_tu?.so_phieu || []).filter(Boolean);
     const soHoaDon = (result.cap_nhat_chung_tu?.so_hoa_don || []).filter(Boolean);
+    const daXoa = (result.cap_nhat_chung_tu?.hoa_don_da_xoa || []).filter(Boolean);
     const parts: string[] = [];
     if (soPhieu.length) parts.push(`phiếu nhập ${soPhieu.join(', ')}`);
     else if ((result.cap_nhat_chung_tu?.phieu_nhap || 0) > 0) {
@@ -489,11 +567,19 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
     else if ((result.cap_nhat_chung_tu?.hoa_don_nhap || 0) > 0) {
       parts.push(`${result.cap_nhat_chung_tu?.hoa_don_nhap} hóa đơn nhập`);
     }
+    if (daXoa.length) {
+      const updated = parts.length ? ` Đã cập nhật ${parts.join(' và ')}.` : '';
+      return `Đã lưu hợp đồng.${updated} Đã xóa hóa đơn nhập ${daXoa.join(', ')}.`;
+    }
+    if (result.cap_nhat_chung_tu?.hoa_don_da_giu) {
+      const updated = parts.length ? ` Đã cập nhật ${parts.join(' và ')}.` : '';
+      return `Đã lưu hợp đồng.${updated} Đã giữ hóa đơn nhập.`;
+    }
     if (!parts.length) return 'Đã lưu hợp đồng mua.';
     return `Đã lưu hợp đồng và cập nhật ${parts.join(' và ')}.`;
   }
 
-  async function saveEditedContract() {
+  async function saveEditedContract(invoiceChoice?: 'giu' | 'xoa') {
     const payload = pendingPayloadRef.current;
     if (!payload || !hopDongMuaId) return;
     setLinkedPromptOpen(false);
@@ -502,6 +588,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
       const result = await hopDongMuaApi.update(hopDongMuaId, {
         ...payload,
         cap_nhat_chung_tu_lien_quan: true,
+        ...(invoiceChoice ? { hoa_don_nhap_khi_tang_sl: invoiceChoice } : {}),
       });
       addToast('success', thongBaoSauKhiLuu(result));
       pendingPayloadRef.current = null;
@@ -646,7 +733,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
         </div>
         {khoaDongLienKet && (
           <p className="mb-3 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-            Hợp đồng đã có phiếu nhập hoặc hóa đơn nhập. Chỉ sửa được mã vật tư, tên vật tư và tên theo hợp đồng. Số lượng, đơn vị, đơn giá, VAT và thêm/xóa dòng bị khóa.
+            Hợp đồng đã có phiếu nhập hoặc hóa đơn nhập. Được sửa đơn giá, số lượng và đơn vị. Chỉ đổi mã vật tư thì cập nhật cả phiếu nhập và hóa đơn nhập. Đổi đơn giá hoặc số lượng thì cập nhật phiếu nhập và xóa hóa đơn nhập. Nếu số lượng sau khi sửa của vật tư cũ lớn hơn trên hóa đơn, lưu sẽ hỏi giữ hay xóa hóa đơn. Đổi đơn vị thì cập nhật hóa đơn nhập. Dòng mới chỉ thêm vào phiếu nhập. VAT dòng cũ bị khóa. Không xóa dòng cũ.
           </p>
         )}
 
@@ -684,7 +771,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="text-center align-middle">
                     <div className="flex flex-col items-center gap-px">
                       <span className="text-[13px] text-gray-500 font-bold tabular-nums">{idx + 1}</span>
-                      {!khoaDongLienKet && (
                       <button
                         onClick={() => insertRowAfter(row.tempId)}
                         title="Thêm dòng bên dưới"
@@ -692,7 +778,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       >
                         <Plus className="w-3 h-3" />
                       </button>
-                      )}
                     </div>
                   </td>
                   <td className="align-middle font-medium text-slate-600 whitespace-nowrap text-[13px]">
@@ -737,8 +822,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                       type="text"
                       value={row.don_vi}
                       onChange={(e) => updateRow(row.tempId, 'don_vi', e.target.value)}
-                      disabled={khoaDongLienKet}
-                      className={`${inputCls} text-center disabled:text-gray-500 disabled:cursor-not-allowed`}
+                      className={`${inputCls} text-center`}
                       placeholder="ĐV"
                     />
                   </td>
@@ -746,7 +830,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                     <NumInput
                       value={row.so_luong}
                       onChange={(v) => updateRow(row.tempId, 'so_luong', v)}
-                      disabled={khoaDongLienKet}
                       className={`${inputCls} text-right tabular-nums`}
                       min={1}
                       isInteger
@@ -757,7 +840,6 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                     <NumInput
                       value={row.don_gia}
                       onChange={(v) => updateRow(row.tempId, 'don_gia', v)}
-                      disabled={khoaDongLienKet}
                       className={`${inputCls} text-right tabular-nums text-blue-700`}
                       min={0}
                       isInteger
@@ -770,7 +852,7 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="num-col">
                     <select
                       value={row.thue_suat}
-                      disabled={khoaDongLienKet}
+                      disabled={dongCuBiKhoa(row)}
                       onChange={(e) => updateRow(row.tempId, 'thue_suat', Number(e.target.value))}
                       className="w-full px-0.5 py-0.5 text-[13px] text-center border border-gray-200 rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-white disabled:text-gray-500 disabled:cursor-not-allowed"
                     >
@@ -782,9 +864,9 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
                   <td className="text-center align-middle">
                     <button
                       onClick={() => removeRow(row.tempId)}
-                      disabled={khoaDongLienKet || chiTiet.length <= 1}
+                      disabled={dongCuBiKhoa(row) || chiTiet.length <= 1}
                       className="p-0.5 rounded text-gray-300 hover:text-red-500 hover:bg-red-50 transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
-                      title={khoaDongLienKet ? 'Không xóa dòng khi đã có phiếu nhập hoặc hóa đơn nhập' : 'Xóa dòng'}
+                      title={dongCuBiKhoa(row) ? 'Không xóa dòng cũ khi đã có phiếu nhập hoặc hóa đơn nhập' : 'Xóa dòng'}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -795,14 +877,12 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           </table>
         </div>
 
-        {!khoaDongLienKet && (
         <button
           onClick={() => insertRowAfter(chiTiet[chiTiet.length - 1]?.tempId ?? null)}
           className="mt-3 w-full py-2 border-2 border-dashed border-gray-300 text-gray-500 rounded-lg text-sm hover:border-blue-400 hover:text-blue-600 hover:bg-blue-50 transition-all font-medium"
         >
           + THÊM SẢN PHẨM
         </button>
-        )}
       </div>
 
       {/* Summary */}
@@ -859,9 +939,10 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
           setLinkedPromptOpen(open);
           if (!open) {
             pendingPayloadRef.current = null;
+            setLinkedPromptNeedInvoiceChoice(false);
           }
         }}
-        title="Cập nhật phiếu nhập và hóa đơn nhập?"
+        title={linkedPromptNeedInvoiceChoice ? 'Giữ hay xóa hóa đơn nhập?' : 'Cập nhật phiếu nhập và hóa đơn nhập?'}
         footer={
           <>
             <button
@@ -869,13 +950,25 @@ export default function HopDongMuaForm({ mode, hopDongMuaId, initialData, onSave
               onClick={() => {
                 setLinkedPromptOpen(false);
                 pendingPayloadRef.current = null;
+                setLinkedPromptNeedInvoiceChoice(false);
               }}
             >
               Hủy
             </button>
-            <button className="btn-primary" onClick={() => void saveEditedContract()}>
-              Lưu và cập nhật chứng từ
-            </button>
+            {linkedPromptNeedInvoiceChoice ? (
+              <>
+                <button className="btn-secondary" onClick={() => void saveEditedContract('giu')}>
+                  Giữ hóa đơn
+                </button>
+                <button className="btn-primary" onClick={() => void saveEditedContract('xoa')}>
+                  Xóa hóa đơn
+                </button>
+              </>
+            ) : (
+              <button className="btn-primary" onClick={() => void saveEditedContract()}>
+                Lưu và cập nhật chứng từ
+              </button>
+            )}
           </>
         }
       >

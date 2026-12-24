@@ -8,6 +8,9 @@ import {
   loadLinkedChungTu,
   assertCanSyncLinkedChungTu,
   syncLinkedChungTuFromHopDongMua,
+  linkedContractPriceOrQtyChanged,
+  linkedOldLineQtyOverInvoice,
+  deleteLinkedHoaDonNhap,
 } from '../utils/hopDongMuaSyncChungTu.js';
 
 const router = Router();
@@ -22,13 +25,13 @@ function httpError(status, message) {
   return err;
 }
 
-/** Khi đã có phiếu nhập hoặc hóa đơn nhập: chỉ đổi mã, tên vật tư và tên theo HĐ. */
-async function assertLinkedLineFieldsLocked(hdmId, chiTiet) {
+/** Khi đã có phiếu nhập hoặc hóa đơn nhập: được sửa đơn giá, số lượng, đơn vị. VAT dòng cũ và xóa dòng cũ vẫn khóa. */
+export async function assertLinkedLineFieldsLocked(hdmId, chiTiet) {
   const linked = await loadLinkedChungTu(hdmId);
   if (!linked.phieu_nhap.length && !linked.hoa_don_nhap.length) return;
 
   const oldRows = await query(
-    `SELECT id, don_vi, so_luong, don_gia, thue_suat
+    `SELECT id, thue_suat
      FROM hop_dong_mua_chi_tiet
      WHERE hop_dong_mua_id = ?`,
     [hdmId],
@@ -36,22 +39,17 @@ async function assertLinkedLineFieldsLocked(hdmId, chiTiet) {
   const oldById = new Map((oldRows || []).map((r) => [Number(r.id), r]));
   const seen = new Set();
   const message =
-    'Hợp đồng mua đã có phiếu nhập hoặc hóa đơn nhập. Chỉ được sửa mã vật tư, tên vật tư và tên theo hợp đồng. Không được sửa số lượng, đơn vị, đơn giá, VAT hoặc thêm/xóa dòng.';
+    'Hợp đồng mua đã có phiếu nhập hoặc hóa đơn nhập. Không được sửa VAT dòng cũ hoặc xóa dòng cũ. Được sửa đơn giá, số lượng, đơn vị và thêm dòng mới.';
 
   for (const ct of chiTiet || []) {
     const id = Number(ct.id) || 0;
-    if (!(id > 0) || !oldById.has(id) || seen.has(id)) {
+    if (!(id > 0)) continue;
+    if (!oldById.has(id) || seen.has(id)) {
       throw httpError(400, message);
     }
     seen.add(id);
     const old = oldById.get(id);
-    const sameNumber = (a, b) => Number(a || 0) === Number(b || 0);
-    if (
-      String(ct.don_vi || '').trim() !== String(old.don_vi || '').trim() ||
-      !sameNumber(ct.so_luong, old.so_luong) ||
-      !sameNumber(ct.don_gia, old.don_gia) ||
-      !sameNumber(ct.thue_suat ?? 10, old.thue_suat ?? 10)
-    ) {
+    if (Number(ct.thue_suat ?? 10) !== Number(old.thue_suat ?? 10)) {
       throw httpError(400, message);
     }
   }
@@ -504,12 +502,23 @@ router.get('/hop-dong-mua/:id', async (req, res) => {
       [req.params.id, req.params.id],
     );
     const linked = await loadLinkedChungTu(req.params.id);
+    const hoaDonDong = linked.hoa_don_nhap.length
+      ? await query(
+          `SELECT ct.hoa_don_nhap_id, hdn.so_hoa_don, ct.hop_dong_mua_chi_tiet_id, ct.vat_tu_id, ct.so_luong
+           FROM hoa_don_nhap_chi_tiet ct
+           INNER JOIN hoa_don_nhap hdn ON hdn.id = ct.hoa_don_nhap_id
+           WHERE ct.hoa_don_nhap_id IN (${linked.hoa_don_nhap.map(() => '?').join(',')})
+           ORDER BY ct.hoa_don_nhap_id, ct.id`,
+          linked.hoa_don_nhap.map((h) => h.id),
+        )
+      : [];
     return res.json({
       data: {
         ...hdm,
         chi_tiet: chiTiet,
         phieu_nhap_lien_quan: phieuNhap,
         hoa_don_lien_quan: linked.hoa_don_nhap,
+        hoa_don_nhap_dong: hoaDonDong || [],
       },
     });
   } catch (err) {
@@ -589,8 +598,36 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
       }
       await assertLinkedLineFieldsLocked(id, prepared);
       if (capNhatChungTu) {
-        const check = await assertCanSyncLinkedChungTu(id, prepared);
+        const priceOrQtyChanged =
+          linked.hoa_don_nhap.length > 0 && (await linkedContractPriceOrQtyChanged(id, prepared));
+        const qtyOverInvoice = priceOrQtyChanged
+          ? await linkedOldLineQtyOverInvoice(id, prepared)
+          : { over: false, items: [] };
+        const invoiceChoice = String(body.hoa_don_nhap_khi_tang_sl || '').trim();
+        let xoaHoaDon = false;
+        let giuHoaDon = false;
+        if (priceOrQtyChanged && qtyOverInvoice.over) {
+          if (invoiceChoice !== 'giu' && invoiceChoice !== 'xoa') {
+            const first = qtyOverInvoice.items[0];
+            const err = httpError(
+              409,
+              `Số lượng sau khi sửa của «${first.ten_san_pham || 'vật tư cũ'}» là ${first.so_luong_moi}, lớn hơn số lượng ${first.so_luong_hoa_don} trên hóa đơn ${first.so_hoa_don}. Hãy chọn giữ hóa đơn hoặc xóa hóa đơn rồi lưu lại.`,
+            );
+            err.code = 'HOA_DON_NHAP_CAN_LUA_CHON';
+            throw err;
+          }
+          xoaHoaDon = invoiceChoice === 'xoa';
+          giuHoaDon = invoiceChoice === 'giu';
+        } else if (priceOrQtyChanged) {
+          xoaHoaDon = true;
+        }
+        const check = await assertCanSyncLinkedChungTu(id, prepared, {
+          skipInvoiceChecks: xoaHoaDon || giuHoaDon,
+        });
         oldLinesForSync = check.oldLines || [];
+        req.hdmXoaHoaDon = xoaHoaDon;
+        req.hdmGiuHoaDon = giuHoaDon;
+        req.hdmHoaDonCanXoa = xoaHoaDon ? check.linked.hoa_don_nhap : [];
       }
     }
     await query(
@@ -729,11 +766,24 @@ router.put('/hop-dong-mua/:id', async (req, res) => {
     }
     let capNhat = null;
     if (capNhatChungTu) {
-      capNhat = await syncLinkedChungTuFromHopDongMua(id, oldLinesForSync);
+      const xoaHoaDon = Boolean(req.hdmXoaHoaDon);
+      const giuHoaDon = Boolean(req.hdmGiuHoaDon);
+      capNhat = await syncLinkedChungTuFromHopDongMua(id, oldLinesForSync, {
+        skipInvoice: xoaHoaDon || giuHoaDon,
+      });
+      if (xoaHoaDon) {
+        capNhat.hoa_don_da_xoa = await deleteLinkedHoaDonNhap(req.hdmHoaDonCanXoa || []);
+        capNhat.hoa_don_nhap = 0;
+        capNhat.so_hoa_don = [];
+      } else if (giuHoaDon) {
+        capNhat.hoa_don_da_giu = true;
+      }
     }
     return res.json({ success: true, cap_nhat_chung_tu: capNhat });
   } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message });
+    if (err?.status) {
+      return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+    }
     return dbErrorResponse(res, err, 'Không thể cập nhật hợp đồng mua');
   }
 });

@@ -328,6 +328,8 @@ export const hopDongMuaApi = {
         hoa_don_nhap: number;
         so_phieu?: string[];
         so_hoa_don?: string[];
+        hoa_don_da_xoa?: string[];
+        hoa_don_da_giu?: boolean;
       } | null;
     }>(
       `/hop-dong-mua/${id}`,
