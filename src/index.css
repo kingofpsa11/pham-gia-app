@@ -125,6 +125,11 @@
     @apply px-1 py-1.5;
   }
 
+  /* Cột tên danh sách thường nhận phần rộng còn lại sau min các cột khác. */
+  .list-table-mua col.list-col-grow {
+    width: auto;
+  }
+
   .page-header {
     @apply flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between;
   }

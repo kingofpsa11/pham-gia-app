@@ -25,11 +25,22 @@ import { useFitListPageSize } from '../../hooks/useFitListPageSize';
 import {
   LIST_BODY_CLASS,
   LIST_DATE_CELL,
-  LIST_DOC_NO_CELL,
+  LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_DATE,
+  LIST_COL_DOC,
+  LIST_COL_MONEY,
+  LIST_COL_NAME,
+  LIST_COL_NOTE,
+  LIST_COL_PROJECT,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import {
   FileInput,
@@ -379,7 +390,7 @@ export default function HoaDonNhapList() {
     const active = sortBy === column;
     const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
     return (
-      <th className={`table-header ${align === 'right' ? 'text-right' : ''}`}>
+      <th className={`table-header whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}>
         <button
           type="button"
           onClick={() => toggleSort(column)}
@@ -1563,9 +1574,19 @@ export default function HoaDonNhapList() {
           }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.hoaDonNhap)}>
+              <colgroup>
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_PROJECT} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_NOTE} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
                   <SortHeader column="so_hoa_don" label="Số HĐN" />
@@ -1581,7 +1602,7 @@ export default function HoaDonNhapList() {
               <tbody className={LIST_BODY_CLASS}>
                 {data.map((hdn) => (
                   <tr key={hdn.id} data-list-row="" className="hover:bg-gray-50">
-                    <td className={LIST_DOC_NO_CELL}>
+                    <td className={LIST_DOC_NO_CELL_LINE}>
                       <button
                         type="button"
                         onClick={() => openViewModal(hdn)}
@@ -1594,13 +1615,13 @@ export default function HoaDonNhapList() {
                     <td className={LIST_WRAP_CELL}>
                       {hdn.ten_nha_cung_cap || hdn.nha_cung_cap?.ten_nha_cung_cap || '—'}
                     </td>
-                    <td className={LIST_DOC_NO_CELL}>
+                    <td className={LIST_DOC_NO_CELL_LINE}>
                       {(() => {
                         const hopDongs = hopDongMuaCuaHoaDon(hdn as HoaDonNhapListRow);
                         if (!hopDongs.length) return '—';
                         return (
                           <span
-                            className="break-words"
+                            className="break-words [overflow-wrap:anywhere]"
                             title={hopDongs.map((h) => h.so).join(', ')}
                           >
                             {hopDongs.map((h, idx) => (

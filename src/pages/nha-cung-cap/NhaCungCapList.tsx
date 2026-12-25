@@ -14,9 +14,20 @@ import {
   LIST_BODY_CLASS,
   LIST_DOC_NO_CELL,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_MONEY,
+  LIST_COL_NAME,
+  LIST_COL_NCC_ADDRESS,
+  LIST_COL_NCC_EXPAND,
+  LIST_COL_NCC_HD_COUNT,
+  LIST_COL_NCC_PHONE,
   LIST_PAGE_SHELL_NESTED,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { NhaCungCap, HopDongMua, HoaDonNhap, DongTien, TaiKhoan } from '../../types';
 
@@ -392,9 +403,19 @@ export default function NhaCungCapList() {
           action={{ label: 'Thêm nhà cung cấp', onClick: openAddModal }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-auto">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={`${LIST_TABLE_WRAP} overflow-y-auto`}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.nhaCungCap)}>
+              <colgroup>
+                <col className={LIST_COL_NCC_EXPAND} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_NCC_PHONE} />
+                <col className={LIST_COL_NCC_ADDRESS} />
+                <col className={LIST_COL_NCC_HD_COUNT} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
                   <th className="table-header w-10"></th>

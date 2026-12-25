@@ -32,13 +32,25 @@ import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
 import PhieuNhapHangViewModal from '../phieu-nhap-hang/PhieuNhapHangViewModal';
 import { useFitListPageSize } from '../../hooks/useFitListPageSize';
 import {
-  LIST_BODY_CLASS,
+  LIST_BODY_CLASS_WRAP,
   LIST_DATE_CELL,
-  LIST_DOC_NO_CELL,
+  LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_DATE,
+  LIST_COL_DOC,
+  LIST_COL_MONEY,
+  LIST_COL_NAME,
+  LIST_COL_NOTE_HDM,
+  LIST_COL_PROJECT,
+  LIST_COL_STATUS,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 
 function openEditInNewTab(id: number) {
@@ -425,9 +437,21 @@ export default function HopDongMuaList() {
           action={{ label: 'Thêm hợp đồng mua', onClick: () => navigate('/hop-dong-mua/tao-moi') }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.hopDongMua)}>
+              <colgroup>
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_PROJECT} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_STATUS} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_NOTE_HDM} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
                   <SortHeader column="so_hop_dong" label="Số HĐ" />
@@ -442,7 +466,7 @@ export default function HopDongMuaList() {
                   <th className="table-header w-28"></th>
                 </tr>
               </thead>
-              <tbody className={LIST_BODY_CLASS}>
+              <tbody className={LIST_BODY_CLASS_WRAP}>
                 {data.map((hdm) => {
                   const tenNcc =
                     (hdm as { ten_nha_cung_cap?: string }).ten_nha_cung_cap ||
@@ -450,7 +474,7 @@ export default function HopDongMuaList() {
                     '';
                   return (
                     <tr key={hdm.id} data-list-row="" className="hover:bg-gray-50 transition-colors">
-                      <td className={LIST_DOC_NO_CELL}>
+                      <td className={LIST_DOC_NO_CELL_LINE}>
                         <button
                           type="button"
                           onClick={() => openViewModal(hdm)}
@@ -470,7 +494,7 @@ export default function HopDongMuaList() {
                           return <span className={badge.className}>{badge.label}</span>;
                         })()}
                       </td>
-                      <td className={`${LIST_DOC_NO_CELL} text-gray-700`}>
+                      <td className={`${LIST_DOC_NO_CELL_LINE} text-gray-700`}>
                         {(() => {
                           const links = parseHoaDonNhapLinks(hdm);
                           if (!links.length) return <span>—</span>;
@@ -495,7 +519,7 @@ export default function HopDongMuaList() {
                           );
                         })()}
                       </td>
-                      <td className={`${LIST_DOC_NO_CELL} text-gray-700`}>
+                      <td className={`${LIST_DOC_NO_CELL_LINE} text-gray-700`}>
                         {(() => {
                           const links = parsePhieuNhapLinks(hdm);
                           if (!links.length) return <span>—</span>;

@@ -13,8 +13,16 @@ import {
   LIST_BODY_CLASS,
   LIST_DOC_NO_CELL,
   LIST_MONEY_CELL,
+  LIST_COL_CN_CLOSE,
+  LIST_COL_CN_MOVE,
+  LIST_COL_CN_OPEN,
+  LIST_COL_NAME,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { PhieuGiaoHang, DongTienMoi } from '../../types';
 
@@ -341,9 +349,16 @@ export default function CongNoPage() {
           description="Chưa có dữ liệu công nợ trong kỳ đã chọn"
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.congNo)}>
+              <colgroup>
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_CN_OPEN} />
+                <col className={LIST_COL_CN_MOVE} />
+                <col className={LIST_COL_CN_MOVE} />
+                <col className={LIST_COL_CN_CLOSE} />
+              </colgroup>
               <thead>
                 <tr>
                   <th className="table-header">Khách hàng</th>

@@ -20,9 +20,23 @@ import {
   LIST_BODY_CLASS,
   LIST_DOC_NO_CELL,
   LIST_MONEY_CELL,
+  LIST_COL_NAME,
+  LIST_COL_TKHO_CLOSE,
+  LIST_COL_TKHO_CODE,
+  LIST_COL_TKHO_EXPAND,
+  LIST_COL_TKHO_IN,
+  LIST_COL_TKHO_MOVE,
+  LIST_COL_TKHO_OPEN,
+  LIST_COL_TKHO_OUT,
+  LIST_COL_TKHO_STT,
+  LIST_COL_TKHO_UNIT,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Modal from '../../components/ui/Modal';
@@ -615,9 +629,21 @@ export default function BaoCaoTonKhoPage() {
           description="Thử đổi khoảng ngày hoặc bỏ bộ lọc. Tồn phát sinh từ phiếu nhập / phiếu giao."
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-auto">
-          <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={`${LIST_TABLE_WRAP} overflow-y-auto`}>
+          <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.tonKho)}>
+            <colgroup>
+              <col className={LIST_COL_TKHO_EXPAND} />
+              <col className={LIST_COL_TKHO_STT} />
+              <col className={LIST_COL_TKHO_CODE} />
+              <col className={LIST_COL_NAME} />
+              <col className={LIST_COL_TKHO_UNIT} />
+              <col className={LIST_COL_TKHO_OPEN} />
+              <col className={LIST_COL_TKHO_IN} />
+              <col className={LIST_COL_TKHO_OUT} />
+              <col className={LIST_COL_TKHO_MOVE} />
+              <col className={LIST_COL_TKHO_CLOSE} />
+            </colgroup>
             <thead className="bg-gray-50">
               <tr>
                 <th className="table-header w-10" />

@@ -33,15 +33,25 @@ import type { NhaCungCap, HopDongMua, PhieuNhapHang } from '../../types';
 import PhieuNhapHangViewModal from './PhieuNhapHangViewModal';
 import HopDongMuaViewModal from '../hop-dong-mua/HopDongMuaViewModal';
 import HoaDonNhapViewModal from '../hoa-don-nhap/HoaDonNhapViewModal';
+import {
+  LIST_COL_ACTION,
+  LIST_COL_DATE,
+  LIST_COL_DOC,
+  LIST_COL_NAME,
+  LIST_TABLE_CARD,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
+  listTableMinStyle,
+} from '../../lib/listTable';
 
 const PAGE_SIZE_MIN = 8;
 const PAGE_SIZE_MAX = 80;
 const ROW_HEIGHT_FALLBACK = 53;
 const TABLE_CLASS =
-  'w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
+  'w-full max-w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
 const WRAP_CELL = 'table-cell !whitespace-normal break-words align-top';
-const DOC_NO_CELL =
-  'table-cell !whitespace-normal break-words align-top font-medium leading-snug text-[12px] sm:text-[13px]';
+const DOC_NO_CELL_LINE =
+  'table-cell !whitespace-normal break-words [overflow-wrap:anywhere] !overflow-visible align-top font-medium leading-snug text-[12px] sm:text-[13px]';
 const DATE_CELL = 'table-cell whitespace-nowrap align-top text-gray-500';
 /** Modal xem HĐ mua / HĐN từ danh sách: khoảng 4/5 màn hình, giống trang Hóa đơn nhập. */
 const VIEW_MODAL_PANEL =
@@ -280,7 +290,7 @@ export default function PhieuNhapHangList() {
     const active = sortBy === column;
     const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
     return (
-      <th className={`table-header ${align === 'right' ? 'text-right' : ''}`}>
+      <th className={`table-header whitespace-nowrap ${align === 'right' ? 'text-right' : ''}`}>
         <button
           type="button"
           onClick={() => toggleSort(column)}
@@ -685,7 +695,7 @@ export default function PhieuNhapHangList() {
     inheritCandidates.every((c) => inheritSelected[c.hop_dong_mua_chi_tiet_id]);
 
   return (
-    <div className="flex flex-col gap-3 min-h-0 h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden">
+    <div className="flex flex-col gap-3 min-h-0 min-w-0 w-full max-w-full h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
@@ -736,7 +746,7 @@ export default function PhieuNhapHangList() {
         ) : null}
       </div>
 
-      <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+      <div className={LIST_TABLE_CARD}>
         {loading && data.length === 0 ? (
           <div className="p-8 text-center text-sm text-gray-500">Đang tải...</div>
         ) : data.length === 0 ? (
@@ -748,19 +758,27 @@ export default function PhieuNhapHangList() {
           />
         ) : (
           <>
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={TABLE_CLASS}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.phieuNhapHang)}>
+              <colgroup>
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr className="bg-gray-50 border-b">
                   <SortHeader column="so_phieu" label="Số phiếu" />
                   <SortHeader column="ngay_nhap" label="Ngày nhập" />
                   <SortHeader column="ten_nha_cung_cap" label="Nhà cung cấp" />
                   <SortHeader column="so_hop_dong_mua" label="HĐ mua" />
-                  <th className="table-header">HĐN (cùng HĐM)</th>
+                  <th className="table-header whitespace-nowrap">HĐN (cùng HĐM)</th>
                   <th className="table-header w-20" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200 [&_tr]:h-[53px]">
+              <tbody className="divide-y divide-gray-200 [&_tr]:min-h-[53px]">
                 {data.map((row) => {
                   const soHdm = String(row.so_hop_dong_mua || '').trim();
                   const hdmId = Number(row.hop_dong_mua_id) || 0;
@@ -772,11 +790,11 @@ export default function PhieuNhapHangList() {
                       className="hover:bg-blue-50/50 cursor-pointer transition-colors"
                       onClick={() => openViewModal(row)}
                     >
-                      <td className={`${DOC_NO_CELL} text-blue-700`}>{row.so_phieu}</td>
+                      <td className={`${DOC_NO_CELL_LINE} text-blue-700`}>{row.so_phieu}</td>
                       <td className={DATE_CELL}>{formatDate(row.ngay_nhap)}</td>
                       <td className={`${WRAP_CELL} text-gray-700`}>{row.ten_nha_cung_cap || '—'}</td>
                       <td
-                        className={DOC_NO_CELL}
+                        className={DOC_NO_CELL_LINE}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {soHdm && hdmId > 0 ? (
@@ -796,7 +814,7 @@ export default function PhieuNhapHangList() {
                         )}
                       </td>
                       <td
-                        className={DOC_NO_CELL}
+                        className={DOC_NO_CELL_LINE}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {!soHdn ? (
@@ -804,7 +822,7 @@ export default function PhieuNhapHangList() {
                         ) : hdnLinks.length === 0 ? (
                           <span className="text-gray-500">{soHdn}</span>
                         ) : (
-                          <span className="inline-flex flex-wrap gap-x-1">
+                          <span className="inline-flex flex-wrap gap-x-1 gap-y-0.5">
                             {hdnLinks.map((link, idx) => (
                               <span key={link.id} className="inline-flex items-center">
                                 <button

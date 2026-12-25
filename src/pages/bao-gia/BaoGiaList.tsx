@@ -17,9 +17,23 @@ import {
   LIST_DATE_CELL,
   LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_BG_MAU,
+  LIST_COL_BG_PB,
+  LIST_COL_BG_STT,
+  LIST_COL_DATE,
+  LIST_COL_DOC,
+  LIST_COL_MONEY,
+  LIST_COL_NAME,
+  LIST_COL_PROJECT,
+  LIST_COL_STATUS,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { BaoGia, KhachHang } from '../../types';
 
@@ -243,7 +257,7 @@ export default function BaoGiaList() {
           action={{ label: 'Thêm báo giá', onClick: () => navigate('/bao-gia/tao-moi') }}
         />
       ) : (
-        <div className="card overflow-x-hidden overflow-y-hidden flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
+        <div className={LIST_TABLE_CARD}>
           <div className="mobile-list flex-1 min-h-0 overflow-auto p-3">
             {data.map((bg) => (
               <div
@@ -291,19 +305,19 @@ export default function BaoGiaList() {
             ))}
           </div>
 
-          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-hidden overflow-y-hidden">
-            <table className={`${LIST_TABLE_CLASS} w-full`}>
+          <div ref={tableWrapRef} className={`desktop-only-table ${LIST_TABLE_WRAP}`}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.baoGia)}>
               <colgroup>
-                <col className="w-[63.778px]" />
-                <col className="w-[159.446px]" />
-                <col className="w-[137.523px]" />
-                <col className="w-[616.371px]" />
-                <col className="w-[304.404px]" />
-                <col className="w-[87.695px]" />
-                <col className="w-[100.5555px]" />
-                <col className="w-[235.1535px]" />
-                <col className="w-[103.64px]" />
-                <col className="w-[79.723px]" />
+                <col className={LIST_COL_BG_STT} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_PROJECT} />
+                <col className={LIST_COL_BG_PB} />
+                <col className={LIST_COL_BG_MAU} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_STATUS} />
+                <col className={LIST_COL_ACTION} />
               </colgroup>
               <thead>
                 <tr>

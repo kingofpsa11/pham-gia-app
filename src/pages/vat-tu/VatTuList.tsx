@@ -27,9 +27,18 @@ import {
   LIST_BODY_CLASS,
   LIST_DOC_NO_CELL,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_NAME,
+  LIST_COL_VT_CODE,
+  LIST_COL_VT_STOCK,
+  LIST_COL_VT_UNIT,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { VatTu } from '../../types';
 
@@ -472,9 +481,16 @@ export default function VatTuList() {
           action={{ label: 'Thêm vật tư', onClick: openAddModal }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.vatTu)}>
+              <colgroup>
+                <col className={LIST_COL_VT_CODE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_VT_UNIT} />
+                <col className={LIST_COL_VT_STOCK} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
                   <SortHeader column="ma_vat_tu" label="Mã" />

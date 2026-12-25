@@ -17,11 +17,22 @@ import {
   LIST_ACTION_BTN,
   LIST_BODY_CLASS,
   LIST_DATE_CELL,
-  LIST_DOC_NO_CELL,
+  LIST_DOC_NO_CELL_LINE,
   LIST_MONEY_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_DATE,
+  LIST_COL_DOC,
+  LIST_COL_MONEY,
+  LIST_COL_NAME,
+  LIST_COL_PGH_NOI_DUNG,
+  LIST_COL_PROJECT,
   LIST_PAGE_SHELL,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { PhieuGiaoHang, KhachHang, HopDong } from '../../types';
 
@@ -207,7 +218,7 @@ export default function PhieuGiaoHangList() {
         <EmptyState icon={Truck} title="Chưa có phiếu giao hàng" description="Bắt đầu tạo phiếu giao hàng để quản lý"
           action={{ label: 'Thêm phiếu giao hàng', onClick: () => setShowForm(true) }} />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
+        <div className={LIST_TABLE_CARD}>
           <div className="mobile-list flex-1 min-h-0 overflow-auto p-3">
             {data.map((pgh) => (
               <div
@@ -256,14 +267,24 @@ export default function PhieuGiaoHangList() {
             ))}
           </div>
 
-          <div ref={tableWrapRef} className="desktop-only-table flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+          <div ref={tableWrapRef} className={`desktop-only-table ${LIST_TABLE_WRAP}`}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.phieuGiaoHang)}>
+              <colgroup>
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_DATE} />
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_DOC} />
+                <col className={LIST_COL_PROJECT} />
+                <col className={LIST_COL_MONEY} />
+                <col className={LIST_COL_PGH_NOI_DUNG} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th className="table-header">Số phiếu</th>
-                  <th className="table-header">Ngày giao</th>
+                  <th className="table-header whitespace-nowrap">Số phiếu</th>
+                  <th className="table-header whitespace-nowrap">Ngày giao</th>
                   <th className="table-header">Khách hàng</th>
-                  <th className="table-header">Hợp đồng</th>
+                  <th className="table-header whitespace-nowrap">Hợp đồng</th>
                   <th className="table-header">Tên dự án</th>
                   <th className="table-header text-right">Giá trị ghi nợ</th>
                   <th className="table-header">Nội dung</th>
@@ -278,12 +299,12 @@ export default function PhieuGiaoHangList() {
                     className="hover:bg-gray-50 transition-colors cursor-pointer"
                     onClick={() => navigate(`/phieu-giao-hang/${pgh.id}`)}
                   >
-                    <td className={LIST_DOC_NO_CELL}>
+                    <td className={LIST_DOC_NO_CELL_LINE}>
                       <span className="text-gray-900">{pgh.so_phieu}</span>
                     </td>
                     <td className={LIST_DATE_CELL}>{formatDate(pgh.ngay_giao)}</td>
                     <td className={`${LIST_WRAP_CELL} text-gray-700`}>{pgh.khach_hang?.ten_cong_ty || '--'}</td>
-                    <td className={`${LIST_DOC_NO_CELL} text-gray-700`}>
+                    <td className={`${LIST_DOC_NO_CELL_LINE} text-gray-700`}>
                       {pgh.hop_dong ? (
                         <button
                           type="button"

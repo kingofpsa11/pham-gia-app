@@ -16,9 +16,18 @@ import {
   LIST_ACTION_BTN,
   LIST_BODY_CLASS,
   LIST_DOC_NO_CELL,
+  LIST_COL_ACTION,
+  LIST_COL_KH_EMAIL,
+  LIST_COL_KH_MST,
+  LIST_COL_KH_PHONE,
+  LIST_COL_NAME,
   LIST_PAGE_SHELL_NESTED,
+  LIST_TABLE_CARD,
   LIST_TABLE_CLASS,
+  LIST_TABLE_MIN,
+  LIST_TABLE_WRAP,
   LIST_WRAP_CELL,
+  listTableMinStyle,
 } from '../../lib/listTable';
 import type { KhachHang } from '../../types';
 
@@ -232,9 +241,16 @@ export default function KhachHangList() {
           action={{ label: 'Thêm khách hàng', onClick: openAddModal }}
         />
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
-            <table className={LIST_TABLE_CLASS}>
+        <div className={LIST_TABLE_CARD}>
+          <div ref={tableWrapRef} className={LIST_TABLE_WRAP}>
+            <table className={LIST_TABLE_CLASS} style={listTableMinStyle(LIST_TABLE_MIN.khachHang)}>
+              <colgroup>
+                <col className={LIST_COL_NAME} />
+                <col className={LIST_COL_KH_PHONE} />
+                <col className={LIST_COL_KH_EMAIL} />
+                <col className={LIST_COL_KH_MST} />
+                <col className={LIST_COL_ACTION} />
+              </colgroup>
               <thead>
                 <tr>
                   <th className="table-header">Tên công ty</th>
