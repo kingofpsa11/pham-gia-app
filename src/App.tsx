@@ -21,7 +21,6 @@ import PhieuGiaoHangList from './pages/phieu-giao-hang/PhieuGiaoHangList';
 import PhieuGiaoHangDetail from './pages/phieu-giao-hang/PhieuGiaoHangDetail';
 import DongTienMoiList from './pages/dong-tien/DongTienMoiList';
 import CongNoPage from './pages/cong-no/CongNoPage';
-import ChiPhiPage from './pages/chi-phi/ChiPhiPage';
 import NhaCungCapList from './pages/nha-cung-cap/NhaCungCapList';
 import HopDongMuaList from './pages/hop-dong-mua/HopDongMuaList';
 import HopDongMuaCreate from './pages/hop-dong-mua/HopDongMuaCreate';
@@ -84,7 +83,7 @@ function App() {
             <Route path="/dong-tien" element={<DongTienMoiList />} />
             <Route path="/dong-tien-moi" element={<DongTienMoiList />} />
             <Route path="/cong-no" element={<CongNoPage />} />
-            <Route path="/chi-phi" element={<ChiPhiPage />} />
+            <Route path="/chi-phi" element={<Navigate to="/phan-tich-dong-tien" replace />} />
             <Route path="/nha-cung-cap" element={<Navigate to="/danh-muc/nha-cung-cap" replace />} />
             <Route path="/hop-dong-mua" element={<HopDongMuaList />} />
             <Route path="/hop-dong-mua/tao-moi" element={<HopDongMuaCreate />} />

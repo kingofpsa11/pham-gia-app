@@ -27,7 +27,6 @@ const TITLE_RULES: Array<{ test: (path: string) => boolean; title: string }> = [
   { test: (p) => p.startsWith('/phieu-giao-hang'), title: 'Phiếu giao hàng' },
   { test: (p) => p.startsWith('/dong-tien'), title: 'Dòng tiền' },
   { test: (p) => p.startsWith('/cong-no'), title: 'Công nợ' },
-  { test: (p) => p.startsWith('/chi-phi'), title: 'Chi phí' },
   { test: (p) => p.startsWith('/hoa-don-nhap'), title: 'Hóa đơn nhập' },
   { test: (p) => p.startsWith('/phieu-nhap-hang'), title: 'Phiếu nhập hàng' },
   { test: (p) => p.startsWith('/vat-tu'), title: 'Vật tư' },
