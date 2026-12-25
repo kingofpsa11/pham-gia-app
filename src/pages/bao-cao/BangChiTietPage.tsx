@@ -303,13 +303,15 @@ export default function BangChiTietPage() {
   const tableClass =
     'w-full table-fixed list-table-mua bang-chi-tiet-table [&_.table-header]:px-1 [&_.table-header]:py-1.5 [&_.table-header]:normal-case [&_.table-header]:tracking-normal [&_.table-cell]:px-1 [&_.table-cell]:py-1.5 [&_td]:overflow-hidden';
   const wrapCell = 'table-cell !whitespace-normal break-words align-top';
+  const nameCell = 'table-cell !whitespace-normal break-words align-top';
+  const nameText = 'line-clamp-3 break-words';
   const docNoCell =
-    'table-cell !whitespace-normal break-words align-top font-medium text-gray-900 leading-snug text-[12px] sm:text-[13px]';
+    'table-cell whitespace-nowrap align-top font-medium text-gray-900 leading-snug text-[12px] sm:text-[13px]';
   const dateCell = 'table-cell whitespace-nowrap align-top text-gray-500';
   const moneyCell = 'table-cell whitespace-nowrap align-top text-right tabular-nums text-[13px]';
 
   return (
-    <div className="flex flex-col gap-3 min-h-0 h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden">
+    <div className="flex flex-col gap-3 min-h-0 min-w-0 w-full max-w-full h-[calc(100dvh-5.5rem)] lg:h-[calc(100dvh-7rem)] overflow-hidden">
       <div className="page-header shrink-0">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-2">
@@ -452,17 +454,17 @@ export default function BangChiTietPage() {
           <EmptyState icon={Table2} title="Không có dữ liệu" description="Thử đổi bộ lọc hoặc khoảng ngày" />
         </div>
       ) : (
-        <div className="card overflow-hidden flex-1 min-h-0 flex flex-col">
-          <div ref={tableWrapRef} className="flex-1 min-h-0 overflow-hidden">
+        <div className="card overflow-x-hidden overflow-y-hidden flex-1 min-h-0 min-w-0 w-full max-w-full flex flex-col">
+          <div ref={tableWrapRef} className="flex-1 min-h-0 min-w-0 w-full max-w-full overflow-x-hidden overflow-y-hidden">
             {tab === 'hop-dong-ban' && (
-              <table className={tableClass}>
+              <table className={`${tableClass} min-w-0`} style={{ minWidth: 0 }}>
                 <colgroup>
-                  <col style={{ width: 132 }} />
-                  <col style={{ width: 88 }} />
-                  <col style={{ width: '13%' }} />
+                  <col style={{ width: 203 }} />
+                  <col style={{ width: 89 }} />
+                  <col />
                   <col style={{ width: 78 }} />
-                  <col />
-                  <col />
+                  <col style={{ width: 450 }} />
+                  <col style={{ width: 450 }} />
                   <col style={{ width: 68 }} />
                   <col style={{ width: 108 }} />
                   <col style={{ width: 118 }} />
@@ -470,8 +472,8 @@ export default function BangChiTietPage() {
                 </colgroup>
                 <thead>
                   <tr>
-                    <th className="table-header">Số HĐ</th>
-                    <th className="table-header">Ngày</th>
+                    <th className="table-header whitespace-nowrap">Số HĐ</th>
+                    <th className="table-header whitespace-nowrap">Ngày</th>
                     <th className="table-header">Khách hàng</th>
                     <th className="table-header">Mã VT</th>
                     <th className="table-header">Tên CSDL</th>
@@ -489,8 +491,8 @@ export default function BangChiTietPage() {
                       <td className={dateCell}>{formatDate(r.ngay_hop_dong)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_cong_ty || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
-                      <td className={`${wrapCell} text-gray-700`}>{r.ten_theo_vat_tu || '—'}</td>
-                      <td className={`${wrapCell} text-gray-900`}>{r.ten_san_pham || '—'}</td>
+                      <td className={`${nameCell} text-gray-700`}><span className={nameText}>{r.ten_theo_vat_tu || '—'}</span></td>
+                      <td className={`${nameCell} text-gray-900`}><span className={nameText}>{r.ten_san_pham || '—'}</span></td>
                       <td className={`${moneyCell}`}>
                         {formatNumber(r.so_luong)} {r.don_vi || ''}
                       </td>
@@ -504,23 +506,23 @@ export default function BangChiTietPage() {
             )}
 
             {tab === 'hop-dong-mua' && (
-              <table className={tableClass}>
+              <table className={`${tableClass} min-w-0`} style={{ minWidth: 0 }}>
                 <colgroup>
-                  <col style={{ width: 132 }} />
+                  <col style={{ width: 188 }} />
                   <col style={{ width: 88 }} />
-                  <col style={{ width: '13%' }} />
-                  <col style={{ width: 78 }} />
                   <col />
-                  <col />
-                  <col style={{ width: 68 }} />
-                  <col style={{ width: 108 }} />
-                  <col style={{ width: 118 }} />
+                  <col style={{ width: 65 }} />
+                  <col style={{ width: 450 }} />
+                  <col style={{ width: 450 }} />
+                  <col style={{ width: 81 }} />
+                  <col style={{ width: 107 }} />
+                  <col style={{ width: 119 }} />
                   <col style={{ width: 44 }} />
                 </colgroup>
                 <thead>
                   <tr>
-                    <th className="table-header">Số HĐ mua</th>
-                    <th className="table-header">Ngày ký</th>
+                    <th className="table-header whitespace-nowrap">Số HĐ mua</th>
+                    <th className="table-header whitespace-nowrap">Ngày ký</th>
                     <th className="table-header">NCC</th>
                     <th className="table-header">Mã VT</th>
                     <th className="table-header">Tên SP</th>
@@ -538,8 +540,8 @@ export default function BangChiTietPage() {
                       <td className={dateCell}>{formatDate(r.ngay_ky)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_nha_cung_cap || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
-                      <td className={`${wrapCell} text-gray-900`}>{r.ten_san_pham || '—'}</td>
-                      <td className={`${wrapCell} text-gray-700`}>{r.ten_tren_hoa_don || '—'}</td>
+                      <td className={`${nameCell} text-gray-900`}><span className={nameText}>{r.ten_san_pham || '—'}</span></td>
+                      <td className={`${nameCell} text-gray-700`}><span className={nameText}>{r.ten_tren_hoa_don || '—'}</span></td>
                       <td className={moneyCell}>
                         {formatNumber(r.so_luong)} {r.don_vi || ''}
                       </td>
@@ -553,26 +555,26 @@ export default function BangChiTietPage() {
             )}
 
             {tab === 'hoa-don-nhap' && (
-              <table className={tableClass}>
+              <table className={`${tableClass} min-w-0`} style={{ minWidth: 0 }}>
                 <colgroup>
-                  <col style={{ width: 128 }} />
-                  <col style={{ width: 88 }} />
-                  <col style={{ width: '12%' }} />
-                  <col style={{ width: 118 }} />
                   <col style={{ width: 76 }} />
+                  <col style={{ width: 88 }} />
                   <col />
-                  <col />
-                  <col style={{ width: 64 }} />
-                  <col style={{ width: 100 }} />
-                  <col style={{ width: 112 }} />
-                  <col style={{ width: 42 }} />
+                  <col style={{ width: 185 }} />
+                  <col style={{ width: 63 }} />
+                  <col style={{ width: 450 }} />
+                  <col style={{ width: 450 }} />
+                  <col style={{ width: 81 }} />
+                  <col style={{ width: 95 }} />
+                  <col style={{ width: 119 }} />
+                  <col style={{ width: 40 }} />
                 </colgroup>
                 <thead>
                   <tr>
-                    <th className="table-header">Số HĐN</th>
-                    <th className="table-header">Ngày nhập</th>
+                    <th className="table-header whitespace-nowrap">Số HĐN</th>
+                    <th className="table-header whitespace-nowrap">Ngày nhập</th>
                     <th className="table-header">NCC</th>
-                    <th className="table-header">HĐ mua</th>
+                    <th className="table-header whitespace-nowrap">HĐ mua</th>
                     <th className="table-header">Mã VT</th>
                     <th className="table-header">Tên VT</th>
                     <th className="table-header">Tên trên HĐN</th>
@@ -588,10 +590,10 @@ export default function BangChiTietPage() {
                       <td className={docNoCell}>{r.so_hoa_don}</td>
                       <td className={dateCell}>{formatDate(r.ngay_nhap)}</td>
                       <td className={`${wrapCell} text-gray-700`}>{r.ten_nha_cung_cap || '—'}</td>
-                      <td className={`${wrapCell} text-gray-700`}>{r.so_hop_dong_mua || '—'}</td>
+                      <td className={`${docNoCell} text-gray-700`}>{r.so_hop_dong_mua || '—'}</td>
                       <td className={`${wrapCell} text-slate-600`}>{r.ma_vat_tu || '—'}</td>
-                      <td className={`${wrapCell} text-gray-700`}>{r.ten_vat_tu || '—'}</td>
-                      <td className={`${wrapCell} text-gray-900`}>{r.ten_tren_hoa_don || '—'}</td>
+                      <td className={`${nameCell} text-gray-700`}><span className={nameText}>{r.ten_vat_tu || '—'}</span></td>
+                      <td className={`${nameCell} text-gray-900`}><span className={nameText}>{r.ten_tren_hoa_don || '—'}</span></td>
                       <td className={moneyCell}>
                         {formatNumber(r.so_luong)} {r.don_vi || ''}
                       </td>
