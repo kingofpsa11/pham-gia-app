@@ -1314,7 +1314,15 @@ export default function CaiDatPage() {
                     Upload file .docx và chèn placeholder <code className="bg-gray-100 px-1 rounded">{'{{ten_bien}}'}</code> vào vị trí cần điền dữ liệu
                   </p>
                 </div>
-                <TemplateUploadCard configKey="mau_hop_dong" label="Mẫu hợp đồng" fileType="word" />
+                <TemplateUploadCard
+                  configKey="mau_hop_dong"
+                  label="Mẫu hợp đồng"
+                  fileType="word"
+                  builtinFallback={{
+                    name: 'Mau-hop-dong-Pham-Gia.docx',
+                    downloadUrl: '/api/cau-hinh/mau_hop_dong/file',
+                  }}
+                />
                 <TemplateUploadCard
                   configKey="mau_hop_dong_pidi"
                   label="Mẫu hợp đồng PIDI"
