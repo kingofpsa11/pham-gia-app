@@ -55,6 +55,10 @@ export interface HopDong {
   ngay_hop_dong: string;
   file_hop_dong_id?: string;
   mo_ta_noi_dung?: string;
+  /** Địa điểm giao hàng (in trên mẫu HĐ) */
+  dia_diem_giao_hang?: string;
+  /** Tiến độ sản xuất / giao hàng (in trên mẫu HĐ) */
+  tien_do_san_xuat?: string;
   trang_thai: string;
   phi_van_chuyen: number;
   che_do_van_chuyen: number;

@@ -266,6 +266,14 @@ function mergeHopDongUpdate(existing, body) {
     ten_folder_du_an: body.ten_folder_du_an !== undefined ? (body.ten_folder_du_an || '') : (existing.ten_folder_du_an || ''),
     id_folder_du_an: body.id_folder_du_an !== undefined ? (body.id_folder_du_an || '') : (existing.id_folder_du_an || ''),
     mo_ta_noi_dung: body.mo_ta_noi_dung !== undefined ? (body.mo_ta_noi_dung || '') : (existing.mo_ta_noi_dung || ''),
+    dia_diem_giao_hang:
+      body.dia_diem_giao_hang !== undefined
+        ? (body.dia_diem_giao_hang || '')
+        : (existing.dia_diem_giao_hang || ''),
+    tien_do_san_xuat:
+      body.tien_do_san_xuat !== undefined
+        ? (body.tien_do_san_xuat || '')
+        : (existing.tien_do_san_xuat || ''),
     trang_thai: body.trang_thai ?? existing.trang_thai ?? 'Hieu luc',
     phi_van_chuyen: body.phi_van_chuyen ?? existing.phi_van_chuyen ?? 0,
     che_do_van_chuyen: body.che_do_van_chuyen ?? existing.che_do_van_chuyen ?? 0,
@@ -489,8 +497,8 @@ router.post('/hop-dong', async (req, res) => {
     }
     const baoGiaId = Number(body.bao_gia_id) > 0 ? Number(body.bao_gia_id) : null;
     const result = await query(
-      `INSERT INTO hop_dong (khach_hang_id, bao_gia_id, ten_du_an, so_hop_dong, ngay_hop_dong, file_hop_dong_id, ten_folder_du_an, mo_ta_noi_dung, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO hop_dong (khach_hang_id, bao_gia_id, ten_du_an, so_hop_dong, ngay_hop_dong, file_hop_dong_id, ten_folder_du_an, mo_ta_noi_dung, dia_diem_giao_hang, tien_do_san_xuat, trang_thai, phi_van_chuyen, che_do_van_chuyen, ty_le_tam_ung, gia_tri_tam_ung)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         body.khach_hang_id,
         baoGiaId,
@@ -500,6 +508,8 @@ router.post('/hop-dong', async (req, res) => {
         body.file_hop_dong_id || '',
         body.ten_folder_du_an || '',
         body.mo_ta_noi_dung || '',
+        body.dia_diem_giao_hang || '',
+        body.tien_do_san_xuat || '',
         body.trang_thai || 'Hieu luc',
         body.phi_van_chuyen || 0,
         body.che_do_van_chuyen || 0,
@@ -596,7 +606,7 @@ router.put('/hop-dong/:id', async (req, res) => {
       return res.status(409).json({ error: messageHopDongTrung(String(merged.so_hop_dong).trim(), nam) });
     }
     await query(
-      `UPDATE hop_dong SET khach_hang_id=?, ten_du_an=?, so_hop_dong=?, ngay_hop_dong=?, file_hop_dong_id=?, ten_folder_du_an=?, id_folder_du_an=?, mo_ta_noi_dung=?, trang_thai=?, phi_van_chuyen=?, che_do_van_chuyen=?, ty_le_tam_ung=?, gia_tri_tam_ung=? WHERE id=?`,
+      `UPDATE hop_dong SET khach_hang_id=?, ten_du_an=?, so_hop_dong=?, ngay_hop_dong=?, file_hop_dong_id=?, ten_folder_du_an=?, id_folder_du_an=?, mo_ta_noi_dung=?, dia_diem_giao_hang=?, tien_do_san_xuat=?, trang_thai=?, phi_van_chuyen=?, che_do_van_chuyen=?, ty_le_tam_ung=?, gia_tri_tam_ung=? WHERE id=?`,
       [
         merged.khach_hang_id,
         merged.ten_du_an,
@@ -606,6 +616,8 @@ router.put('/hop-dong/:id', async (req, res) => {
         merged.ten_folder_du_an,
         merged.id_folder_du_an,
         merged.mo_ta_noi_dung,
+        merged.dia_diem_giao_hang,
+        merged.tien_do_san_xuat,
         merged.trang_thai,
         merged.phi_van_chuyen,
         merged.che_do_van_chuyen,
@@ -746,6 +758,10 @@ router.delete('/hop-dong/:id', async (req, res) => {
     const id = req.params.id;
     // Gỡ liên kết báo giá → trạng thái về "Chưa chuyển"
     await query('UPDATE bao_gia SET hop_dong_id = NULL WHERE hop_dong_id = ?', [id]);
+    // Gỡ liên kết dòng tiền: bảng mới (dong_tien_moi) và bảng cũ (dong_tien còn FK tới hop_dong)
+    // để không chặn xoá hợp đồng; khoản tiền vẫn được giữ lại trong Dòng tiền.
+    await query('UPDATE dong_tien_moi SET hop_dong_id = NULL WHERE hop_dong_id = ?', [id]);
+    await query('UPDATE dong_tien SET hop_dong_id = NULL WHERE hop_dong_id = ?', [id]);
     await query(
       `DELETE tp FROM hop_dong_chi_tiet_thanh_phan tp
        INNER JOIN hop_dong_chi_tiet hdct ON hdct.id = tp.hop_dong_chi_tiet_id
@@ -756,6 +772,11 @@ router.delete('/hop-dong/:id', async (req, res) => {
     await query('DELETE FROM hop_dong WHERE id = ?', [id]);
     return res.json({ success: true });
   } catch (err) {
+    if (err?.code === 'ER_ROW_IS_REFERENCED_2') {
+      return res.status(409).json({
+        error: 'Không thể xóa hợp đồng: còn dữ liệu khác đang tham chiếu tới hợp đồng này.',
+      });
+    }
     return dbErrorResponse(res, err, 'Không thể xóa hợp đồng');
   }
 });

@@ -338,6 +338,39 @@ export async function ensureSchema() {
     await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hop_dong_tam_ung_v1')`);
   }
 
+  const hopDongGiaoHangPatch = await queryOne(
+    `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'hop_dong_giao_hang_v1'`,
+  );
+  if (!hopDongGiaoHangPatch) {
+    const diaDiemCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'hop_dong' AND COLUMN_NAME = 'dia_diem_giao_hang'`,
+    );
+    if (!diaDiemCol) {
+      await query(
+        `ALTER TABLE hop_dong
+         ADD COLUMN dia_diem_giao_hang VARCHAR(500) NULL
+         COMMENT 'Địa điểm giao hàng (in trên mẫu HĐ)'
+         AFTER mo_ta_noi_dung`,
+      );
+      console.log('Schema: added hop_dong.dia_diem_giao_hang');
+    }
+    const tienDoCol = await queryOne(
+      `SELECT COLUMN_NAME AS name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'hop_dong' AND COLUMN_NAME = 'tien_do_san_xuat'`,
+    );
+    if (!tienDoCol) {
+      await query(
+        `ALTER TABLE hop_dong
+         ADD COLUMN tien_do_san_xuat TEXT NULL
+         COMMENT 'Tiến độ sản xuất / giao hàng (in trên mẫu HĐ)'
+         AFTER dia_diem_giao_hang`,
+      );
+      console.log('Schema: added hop_dong.tien_do_san_xuat');
+    }
+    await query(`INSERT INTO app_schema_patches (patch_key) VALUES ('hop_dong_giao_hang_v1')`);
+  }
+
   const phuLucPatch = await queryOne(
     `SELECT patch_key FROM app_schema_patches WHERE patch_key = 'phu_luc_hop_dong_v1'`,
   );

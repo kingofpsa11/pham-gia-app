@@ -583,11 +583,11 @@ export default function HopDongDetail() {
             </div>
           ))}
         </div>
-        <div className="hidden sm:grid grid-cols-2 lg:grid-cols-4 gap-4 px-4 py-4">
+        <div className="hidden sm:grid grid-cols-2 lg:grid-cols-4 3xl:grid-cols-7 items-start gap-x-3 gap-y-2 px-3 py-2.5">
           {hopDongInfoFields.map((field) => (
             <div key={field.label} className="min-w-0">
-              <p className="text-xs font-medium text-gray-500">{field.label}</p>
-              <div className="text-sm font-semibold text-gray-900 mt-0.5 break-words">{field.value}</div>
+              <p className="text-[11px] font-medium text-gray-500 leading-4">{field.label}</p>
+              <div className="text-[13px] font-semibold text-gray-900 leading-5 mt-0.5 break-words">{field.value}</div>
             </div>
           ))}
         </div>
@@ -775,6 +775,14 @@ export default function HopDongDetail() {
     },
     { label: 'Giá trị tạm ứng', value: formatVND(hopDong.gia_tri_tam_ung || 0) },
     { label: 'Mô tả', value: hopDong.mo_ta_noi_dung || '--' },
+    {
+      label: 'Địa điểm giao hàng',
+      value: <span className="whitespace-pre-line">{hopDong.dia_diem_giao_hang || '--'}</span>,
+    },
+    {
+      label: 'Tiến độ sản xuất',
+      value: <span className="whitespace-pre-line">{hopDong.tien_do_san_xuat || '--'}</span>,
+    },
   ];
 
   return (

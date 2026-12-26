@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, type DragEvent } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { hopDongApi, khachHangApi, baoGiaApi, nhaCungCapApi, vatTuApi } from '../../lib/api';
 import { apiFetch } from '../../lib/apiFetch';
@@ -255,6 +255,50 @@ const emptyChiTiet = (): ChiTietRow => ({
 
 const inputCls = 'w-full px-1 py-0.5 text-[13px] border border-transparent rounded focus:border-blue-400 focus:ring-1 focus:ring-blue-400 focus:outline-none bg-transparent hover:bg-white hover:border-gray-300 transition-all';
 
+/**
+ * Ô nhập 1 dòng nhưng tự giãn khi nội dung xuống dòng (giữ \n để xuất Word),
+ * cao bằng các ô input khác trong cùng hàng.
+ */
+function AutoGrowTextarea({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const resize = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    // scrollHeight không gồm viền → cộng thêm để cao đúng bằng input (box-sizing: border-box)
+    const borders = el.offsetHeight - el.clientHeight;
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight + borders}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    resize();
+  }, [value, resize]);
+
+  useEffect(() => {
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [resize]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="input-field text-sm w-full resize-none overflow-hidden leading-5"
+    />
+  );
+}
+
 
 function NhaCungCapPicker({
   valueId,
@@ -381,6 +425,8 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
   const [cheDoVanChuyen, setCheDoVanChuyen] = useState<number>(0);
   const [phiVanChuyen, setPhiVanChuyen] = useState(0);
   const [moTaNoiDung, setMoTaNoiDung] = useState('');
+  const [diaDiemGiaoHang, setDiaDiemGiaoHang] = useState('');
+  const [tienDoSanXuat, setTienDoSanXuat] = useState('');
   const [tenFolder, setTenFolder] = useState('');
   const [idFolder, setIdFolder] = useState('');
   const [driveEmail, setDriveEmail] = useState('');
@@ -561,6 +607,8 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
     setCheDoVanChuyen(cheDo);
     setPhiVanChuyen(phi);
     setMoTaNoiDung(hd.mo_ta_noi_dung || '');
+    setDiaDiemGiaoHang(hd.dia_diem_giao_hang || '');
+    setTienDoSanXuat(hd.tien_do_san_xuat || '');
     setTenFolder((hd as any).ten_folder_du_an || '');
     setIdFolder((hd as any).id_folder_du_an || '');
     folderTouchedRef.current = Boolean((hd as any).ten_folder_du_an);
@@ -1243,6 +1291,8 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
         che_do_van_chuyen: cheDoVanChuyen,
         phi_van_chuyen: phiVCNum,
         mo_ta_noi_dung: moTaNoiDung.trim() || null,
+        dia_diem_giao_hang: diaDiemGiaoHang.trim() || null,
+        tien_do_san_xuat: tienDoSanXuat.trim() || null,
         ty_le_tam_ung: tyLeTamUng,
         gia_tri_tam_ung: giaTriTamUng,
         ten_folder_du_an: tenFolder.trim() || null,
@@ -1326,9 +1376,9 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
-      <EntityFormMetaSection>
-        <EntityFormMetaRow>
-          <EntityFormField label="Số hợp đồng" required className="sm:col-span-1 lg:col-span-2">
+      <EntityFormMetaSection dense>
+        <EntityFormMetaRow align="start" dense className="3xl:grid-cols-[repeat(16,minmax(0,1fr))]">
+          <EntityFormField label="Số hợp đồng" required className="sm:col-span-1 lg:col-span-2 3xl:col-span-3">
             <input
               type="text"
               value={soHopDong}
@@ -1338,12 +1388,12 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             />
           </EntityFormField>
 
-          <EntityFormField label="Ngày ký" className="sm:col-span-1 lg:col-span-2">
+          <EntityFormField label="Ngày ký" className="sm:col-span-1 lg:col-span-2 3xl:col-span-2">
             <VnDateInput value={ngayHopDong} onChange={setNgayHopDong} />
           </EntityFormField>
 
           {mode === 'edit' && (
-            <EntityFormField label="Trạng thái" className="sm:col-span-1 lg:col-span-2">
+            <EntityFormField label="Trạng thái" className="sm:col-span-1 lg:col-span-2 3xl:col-span-2">
               <select
                 value={trangThai}
                 onChange={(e) => setTrangThai(e.target.value)}
@@ -1360,7 +1410,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           <EntityFormField
             label="Khách hàng"
             required
-            className={`sm:col-span-2 relative ${mode === 'edit' ? 'lg:col-span-3' : 'lg:col-span-4'}`}
+            className={`sm:col-span-2 relative ${mode === 'edit' ? 'lg:col-span-3 3xl:col-span-5' : 'lg:col-span-4 3xl:col-span-6'}`}
           >
             <div className="relative" ref={khDropRef}>
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
@@ -1421,7 +1471,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
 
           <EntityFormField
             label="Tên dự án"
-            className={`sm:col-span-2 ${mode === 'edit' ? 'lg:col-span-3' : 'lg:col-span-4'}`}
+            className={`sm:col-span-2 ${mode === 'edit' ? 'lg:col-span-3 3xl:col-span-4' : 'lg:col-span-4 3xl:col-span-5'}`}
           >
             <input
               type="text"
@@ -1433,8 +1483,8 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
           </EntityFormField>
         </EntityFormMetaRow>
 
-        <EntityFormMetaRow>
-          <EntityFormField label="Mô tả nội dung" className="sm:col-span-2 lg:col-span-4">
+        <EntityFormMetaRow align="start" dense className="3xl:grid-cols-[repeat(16,minmax(0,1fr))]">
+          <EntityFormField label="Mô tả nội dung" className="sm:col-span-2 lg:col-span-3 3xl:col-span-2">
             <input
               type="text"
               value={moTaNoiDung}
@@ -1444,7 +1494,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             />
           </EntityFormField>
 
-          <EntityFormField label="Thư mục Drive" className="sm:col-span-2 lg:col-span-4 min-w-0">
+          <EntityFormField label="Thư mục Drive" className="sm:col-span-2 lg:col-span-4 3xl:col-span-5 min-w-0">
             <div className="flex gap-2">
               <input
                 type="text"
@@ -1483,7 +1533,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             </p>
           </EntityFormField>
 
-          <EntityFormField label="Chế độ vận chuyển" className="sm:col-span-1 lg:col-span-2">
+          <EntityFormField label="Chế độ vận chuyển" className="sm:col-span-1 lg:col-span-2 3xl:col-span-2">
             <select
               value={cheDoVanChuyen}
               onChange={(e) => handleCheDoVanChuyenChange(Number(e.target.value))}
@@ -1495,7 +1545,7 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
             </select>
           </EntityFormField>
 
-          <EntityFormField label="Phí vận chuyển (giá vốn)" className="sm:col-span-1 lg:col-span-2">
+          <EntityFormField label="Phí vận chuyển (giá vốn)" className="sm:col-span-1 lg:col-span-3 3xl:col-span-2">
             <NumInput
               value={phiVanChuyen}
               onChange={handlePhiVanChuyenChange}
@@ -1504,6 +1554,22 @@ export default function HopDongForm({ mode, hopDongId, initialData, fromBaoGia, 
               isInteger
               format="money"
               disabled={cheDoVanChuyen === 0}
+            />
+          </EntityFormField>
+
+          <EntityFormField label="Địa điểm giao hàng" className="sm:col-span-1 lg:col-span-6 3xl:col-span-3">
+            <AutoGrowTextarea
+              value={diaDiemGiaoHang}
+              onChange={setDiaDiemGiaoHang}
+              placeholder="VD: Kho Bên A - KĐT Cam Ranh, Khánh Hòa"
+            />
+          </EntityFormField>
+
+          <EntityFormField label="Tiến độ sản xuất" className="sm:col-span-1 lg:col-span-6 3xl:col-span-2">
+            <AutoGrowTextarea
+              value={tienDoSanXuat}
+              onChange={setTienDoSanXuat}
+              placeholder="VD: 20 ngày sau khi nhận tạm ứng"
             />
           </EntityFormField>
         </EntityFormMetaRow>

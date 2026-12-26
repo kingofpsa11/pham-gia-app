@@ -3,6 +3,10 @@ export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
+      // Màn hình rộng (32" ~2560px): xếp nhiều cột hơn cho khối thông tin form
+      screens: {
+        '3xl': '2000px',
+      },
       colors: {
         primary: {
           50: '#eff6ff',

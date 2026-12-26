@@ -1338,7 +1338,15 @@ export default function CaiDatPage() {
                     <code>{'{{so_hop_dong}}'}</code>, <code>{'{{ngay_hop_dong}}'}</code>, <code>{'{{ten_du_an}}'}</code>,{' '}
                     <code>{'{{ten_cong_ty}}'}</code>, <code>{'{{ma_so_thue}}'}</code>, <code>{'{{dia_chi}}'}</code>,{' '}
                     <code>{'{{nguoi_dai_dien}}'}</code>, <code>{'{{chuc_vu}}'}</code>, <code>{'{{tong_thanh_toan}}'}</code>,{' '}
-                    <code>{'{{tong_bang_chu}}'}</code>, ...
+                    <code>{'{{tong_bang_chu}}'}</code>, <code>{'{{dia_diem_giao_hang}}'}</code>,{' '}
+                    <code>{'{{tien_do_san_xuat}}'}</code>, <code>{'{{ty_le_tam_ung}}'}</code>,{' '}
+                    <code>{'{{gia_tri_tam_ung}}'}</code>, <code>{'{{gia_tri_tam_ung_bang_chu}}'}</code>, ...
+                  </p>
+                  <p>
+                    Mẫu viết HOA (hợp đồng Phạm Gia / PIDI) dùng biến tương đương:{' '}
+                    <code>{'{{SO_HD}}'}</code>, <code>{'{{DIA_DIEM_GIAO_HANG}}'}</code>,{' '}
+                    <code>{'{{TIEN_DO_SAN_XUAT}}'}</code>, <code>{'{{TY_LE_TAM_UNG}}'}</code>,{' '}
+                    <code>{'{{GIA_TRI_TAM_UNG}}'}</code>, <code>{'{{GIA_TRI_TAM_UNG_BANG_CHU}}'}</code>, ...
                   </p>
                   <p>
                     Bảng chi tiết: một dòng mẫu trong bảng Word gồm{' '}
